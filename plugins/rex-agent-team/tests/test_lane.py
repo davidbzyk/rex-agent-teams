@@ -284,6 +284,31 @@ def test_a_row_saved_late_is_copied(tmp_path, pg_dsn, pg_cluster):
     assert sql(mac, "select count(*) from messages") == sql(pg_dsn, "select count(*) from messages") == "151"
 
 
+def test_the_lane_row_lists_each_seats_sessions_oldest_first(tmp_path, pg_dsn, pg_cluster):
+    lane_in(tmp_path)
+
+    def sql(dsn, text):
+        return subprocess.run(["psql", "-XqAt", "-d", dsn, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
+
+    name = "mac" + pg_dsn.split("/")[3].split("?")[0]
+    sql(pg_cluster, f"create database {name}")
+    env = fake(
+        tmp_path,
+        sbx="""echo '[{"name": "x", "id": "sbx_1"}]'""",
+        ssh=f"exec psql -XqAt -v ON_ERROR_STOP=1 -d '{pg_dsn}' -f -",
+        createdb="", pgrep="",
+    )  # fmt: skip
+    env["LANE_DB"] = pg_cluster.replace("/postgres?", f"/{name}?")
+    sql(pg_dsn, "insert into sessions (team, seat, session_id, started) values "
+                "('t', 'agent3', 'b', now()), ('t', 'orchestrator', 'o', now()), ('t', 'agent3', 'a', now() - interval '1 hour')")  # fmt: skip
+    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
+    got = sql(env["LANE_DB"], "select agents from lane where vm = 'sbx_1'")
+    assert json.loads(got) == {"agent3": ["a", "b"], "orchestrator": ["o"]}
+    sql(pg_dsn, "drop table sessions; insert into messages (team, body) values ('t', '{}')")  # a lane from an older image
+    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
+    assert sql(env["LANE_DB"], "select count(*) from messages") == "1"
+
+
 ROW = "{0},ssh://{1}@sbx_cloud,ssh {1}@sbx_cloud,http://127.0.0.1:1/,t\n"
 
 

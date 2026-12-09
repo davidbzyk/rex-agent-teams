@@ -359,6 +359,17 @@ def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, 
         assert out["hookEventName"] == "SessionStart" and says in out["additionalContext"]
 
 
+def test_a_session_that_starts_is_recorded_as_its_seats(run, monkeypatch, capsys):
+    started(run)
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id": "s1"}'))
+    team_start.main()
+    capsys.readouterr()
+    rows = [json.loads(ln) for ln in (run / "sessions.jsonl").read_text().splitlines()]
+    assert [(r["seat"], r["session_id"]) for r in rows] == [("agent2", "s1")]
+
+
 @functools.cache
 def node_loads_ts() -> bool:
     """Whether this machine's node imports a .ts file, as Pi's does: one with types in it, asked once."""

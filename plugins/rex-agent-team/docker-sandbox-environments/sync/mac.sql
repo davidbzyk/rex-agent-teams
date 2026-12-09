@@ -11,4 +11,10 @@ insert into record (vm, tbl, key, row)
 insert into lane (vm, name, seen)
     select :'vm', :'name', key::bigint from incoming where tbl = 'end'
     on conflict (vm) do update set copied = now(), seen = excluded.seen;
+update lane set agents = coalesce((
+    select jsonb_object_agg(seat, ids) from (
+        select row->>'seat' as seat, jsonb_agg(row->>'session_id' order by (row->>'started')::timestamptz, key) as ids
+        from record where vm = :'vm' and tbl = 'sessions' group by 1
+    ) s), '{}')
+    where vm = :'vm';
 commit;
