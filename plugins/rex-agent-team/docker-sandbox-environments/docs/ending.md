@@ -33,7 +33,7 @@ Each lane gets a folder in `~/.local/share/rex-lanes` (or `LANE_SAVED`), named `
 | `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
 | `atif/` | the converted logs |
 
-The board and messages are in the Mac's Postgres, database `lanes`. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
+The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` table says which session logs are whose: `agents` lists each seat's CLI sessions, oldest first, as `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, so `select name, agents from lane` matches every log to its seat. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
 
 Work inside a git submodule stops the save: the lane stays up until you push that work yourself.
 

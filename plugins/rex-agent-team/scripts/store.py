@@ -121,6 +121,21 @@ class FileStore:
     def append_ledger(self, row: dict[str, Any]) -> None:
         append_lines(self.run / "ledger.jsonl", [row])
 
+    def add_session(self, seat: str, session: str) -> None:
+        """A CLI session the seat started, a line of sessions.jsonl; a resumed one keeps its first line."""
+        path, row = self.run / "sessions.jsonl", {"seat": seat, "session_id": session}
+        try:
+            seen = path.read_text(errors="replace").split("\n")  # a write cut mid-character spoils only its line
+        except OSError:
+            seen = []
+        for ln in seen:
+            try:
+                if {k: json.loads(ln).get(k) for k in row} == row:
+                    return
+            except (ValueError, AttributeError):  # a torn or foreign line
+                continue
+        append_lines(path, [{**row, "started": datetime.now().astimezone().isoformat()}])
+
     def log_rows(self, n: int) -> list[str]:
         try:
             lines = (self.run / "logbook.md").read_text().split("\n")
@@ -241,6 +256,14 @@ class PgStore:
                     r["event"], r["detail"])
             for r in got
         ]
+
+    def add_session(self, seat: str, session: str) -> None:
+        """A CLI session the seat started; a resumed one keeps its first row."""
+        self._run(
+            "insert into sessions (team, run_id, seat, session_id) values (:'team', :'run', :'seat', :'sid') "
+            "on conflict do nothing;",
+            seat=seat, sid=session,
+        )
 
     def append_comment(self, ticket: str, by: str, body: str) -> None:
         self._run(

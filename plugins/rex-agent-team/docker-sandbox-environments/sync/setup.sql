@@ -7,6 +7,9 @@ create table if not exists lane (
     copied timestamptz not null default now()  -- the last full copy
 );
 alter table lane add column if not exists seen bigint not null default 0;  -- what lane.sql starts from at the next copy
+-- Each seat's CLI sessions, oldest first, as {"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}:
+-- the saved session logs that are that seat's. mac.sql sets it from the copied rows at every copy.
+alter table lane add column if not exists agents jsonb not null default '{}';
 create table if not exists record (
     vm text not null,
     tbl text not null,   -- the lane's table

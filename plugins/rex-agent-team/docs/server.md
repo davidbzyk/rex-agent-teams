@@ -182,7 +182,7 @@ select ts, by, body from comments where team = 'server' and ticket = 'T12' order
 select id, started, scratch from runs where team = 'server' order by started desc;
 ```
 
-The team name is the lineup's `lineup` value (`server` here, `mac` on the Mac). Tables: `runs`; `seats` (one row per seat, with its run, model, command and Rex block); `events` (board events, the same JSON a file run keeps in `tickets.jsonl`); `ledger`; `messages`; `logbook`; `notes` (free form, for the orchestrator); and `comments`.
+The team name is the lineup's `lineup` value (`server` here, `mac` on the Mac). Tables: `runs`; `seats` (one row per seat, with its run, model, command and Rex block); `events` (board events, the same JSON a file run keeps in `tickets.jsonl`); `ledger`; `messages`; `logbook`; `notes` (free form, for the orchestrator); `comments`; and `sessions` (each CLI session a seat started, so its saved log can be matched to the seat).
 
 ## Change a model
 
