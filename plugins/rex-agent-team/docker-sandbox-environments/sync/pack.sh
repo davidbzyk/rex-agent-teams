@@ -1,0 +1,90 @@
+# Runs in a lane, on the bash that ./lane starts there: stops the team, then prints what is worth keeping as a .tgz.
+# In it: every CLI's session logs, the team's run folders, and lane-saved/, which holds
+#   files.sha256   the checksum of every other file, for the Mac to check its copy against
+#   session        the orchestrator's session id
+#   counts         how many rows each table of the record has
+#   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
+# No login files. Nothing is written to the disk, which may be full.
+set -euo pipefail
+main() {
+exec 3>&1 >&2
+cd ~
+keep=/dev/shm/lane-saved
+mkdir -p "$keep"
+# Two saves at once would each delete what the other has gathered.
+exec 9>/dev/shm/lane-pack.lock
+flock -n 9 || { echo "this lane is already being saved"; exit 1; }
+
+seat_of() { { tr '\0' '\n' < "/proc/$1/environ"; } 2>/dev/null | sed -n 's/^TEAM_SEAT=//p' | head -1; }
+for p in $(pgrep -x claude || true); do
+    [[ $(seat_of "$p") == orchestrator && -f ~/.claude/sessions/$p.json ]] || continue
+    id=$(jq -r 'select(.kind == "interactive").sessionId' ~/.claude/sessions/"$p".json)
+    # An orchestrator that was never prompted has no log.
+    [[ -z $id ]] || ! compgen -G "$HOME/.claude/projects/*/$id.jsonl" >/dev/null || echo "$id" > "$keep/session"
+done
+
+# A log that is still growing would not match its checksum.
+for signal in TERM KILL; do
+    for p in /proc/[0-9]*; do
+        p=${p#/proc/}
+        [[ -z $(seat_of "$p") ]] || kill -s "$signal" "$p" 2>/dev/null || true
+    done
+    sleep 5
+done
+
+export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
+# Every answer from git is assigned before it is tested: inside [[ ]] its failure would read as "nothing to save".
+rm -rf "$keep/unpushed"
+for repo in ~/workspace/*/; do
+    [[ -d $repo/.git ]] || continue
+    out=$keep/unpushed/$(basename "$repo")
+    mkdir -p "$out"
+    # A bundle takes only the newest stash unless each has a name, which a full disk cannot give it.
+    git -C "$repo" stash list --format=%H | while read -r c; do
+        git -C "$repo" update-ref "refs/stashes/$c" "$c" || git -C "$repo" stash show -p --binary --include-untracked "$c" > "$out/stash-$c.patch"
+    done
+    # What is not on the main branch, which your clone will have. Any other branch may be gone from GitHub, and a bundle
+    # that builds on one cannot be opened.
+    main=$(git -C "$repo" rev-parse -q --verify refs/remotes/origin/HEAD || true)
+    ours=(--exclude='refs/remotes/*' --all ${main:+--not "$main"})
+    new=$(git -C "$repo" rev-list -n 1 "${ours[@]}")
+    [[ -z $new ]] || git -C "$repo" bundle create -q "$out/commits.bundle" "${ours[@]}"
+    git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do
+        [[ -d $tree ]] || continue
+        # Work inside a submodule is not saved, so a lane that has any is kept.
+        new=$(git -C "$tree" submodule foreach -q --recursive 'git status --porcelain && git rev-list -n 1 --all --not --remotes')
+        [[ -z $new ]] || { echo "a submodule of $tree has work that is not on GitHub"; exit 1; }
+        new=$(git -C "$tree" status --porcelain)
+        [[ -n $new ]] || continue
+        name=$out/${tree#"$HOME/"}
+        mkdir -p "$(dirname "$name")"
+        base=$(git -C "$tree" rev-parse -q --verify HEAD || git hash-object -t tree /dev/null)  # or it has no commits yet
+        git -C "$tree" diff --binary "$base" > "$name.patch"
+        git -C "$tree" ls-files -oz --exclude-standard | tar -C "$tree" --null -T - -cf "$name.new-files.tar"
+    done
+done
+
+# A lane that was stopped may come back without its Postgres.
+pg_isready -q -p 5433 || /opt/lane/plugin/server/setup-db 9>&-
+psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" > "$keep/counts" <<'SQL'
+select 'events', count(*) from events union all select 'ledger', count(*) from ledger
+union all select 'messages', count(*) from messages union all select 'logbook', count(*) from logbook
+union all select 'comments', count(*) from comments;
+SQL
+
+# Paths under the home folder and under /dev/shm, which the Mac unpacks into one folder.
+home=() && for d in .claude/projects .codex/sessions .pi/agent/sessions .grok/sessions .grok/agent-host/projects \
+    .grok/agent-host/sessions .gemini/antigravity-cli/{conversations,brain,implicit} .local/state/rex-agent-team; do
+    [[ ! -d $d ]] || home+=("$d")
+done
+: "${home[0]:?nothing to save}"
+find "${home[@]}" -type f ! -name antigravity-oauth-token ! -name auth.json ! -name .credentials.json -print0 > /dev/shm/lane-home
+cd /dev/shm
+find lane-saved -type f ! -name files.sha256 -print0 > lane-shm
+(cd ~ && xargs -0r sha256sum < /dev/shm/lane-home) > lane-saved/files.sha256
+xargs -0r sha256sum < lane-shm >> lane-saved/files.sha256
+printf 'lane-saved/files.sha256\0' >> lane-shm
+# tar's 1 is "a file changed as I read it", which the checksums catch.
+tar -cz --null -C ~ -T /dev/shm/lane-home -C /dev/shm -T /dev/shm/lane-shm >&3 || [[ $? == 1 ]]
+}
+main </dev/null

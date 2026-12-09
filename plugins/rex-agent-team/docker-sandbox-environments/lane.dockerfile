@@ -1,0 +1,59 @@
+# A lane: Docker's plain sandbox image, five bare agent CLIs, Rex and one plugin.
+# Built by ./build, which passes in only what is listed there.
+FROM docker.io/sbx/shell-image:latest AS lane
+
+USER root
+RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh -o /tmp/rex.sh && sh /tmp/rex.sh && rm /tmp/rex.sh
+# For LANE_PROXY only: nothing starts it until lane-join does.
+RUN curl -fsSL https://tailscale.com/install.sh -o /tmp/i && sh /tmp/i && rm /tmp/i
+# Postgres is the team's record; lane-start makes its database, so the package must not make one.
+RUN mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf
+# What a repo's own checks and hooks call that Docker's image lacks. Pi downloads fd if it is missing.
+RUN apt-get update && apt-get install -y --no-install-recommends fd-find build-essential perl postgresql tmux \
+ && rm -rf /var/lib/apt/lists/*
+
+# The CLIs, each from its own installer, newest version, as the user that runs them.
+USER agent
+ENV PATH=/home/agent/.local/bin:/home/agent/.grok/bin:$PATH
+RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i
+RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i && rm /tmp/i
+RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i
+# Grok's unified build, the one that takes a Cursor login. The lineup starts it by its Cursor name.
+RUN curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i \
+ && ln -sf ~/.grok/bin/agent-host ~/.local/bin/cursor-agent
+RUN npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent
+# The seats' browser, with no screen (lane-browser). certutil is how lane-start has it trust Docker's proxy.
+RUN npm install -g --no-fund --no-audit @playwright/cli && sudo apt-get update \
+ && playwright-cli install-browser chromium --with-deps --only-shell \
+ && sudo apt-get install -y --no-install-recommends libnss3-tools && sudo rm -rf /var/lib/apt/lists/*
+
+# mise and bun, and pnpm at the version each repo names. mise.lock is left alone: this image is ARM, and a
+# repo may lock only Intel Linux; the versions stay the ones in its mise.toml.
+RUN curl -fsSL https://mise.run -o /tmp/i && sh /tmp/i && rm /tmp/i
+RUN npm install -g --no-fund --no-audit bun corepack n && corepack enable pnpm
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 MISE_LOCKED=0 MISE_LOCKFILE=0
+
+# No update checks, and no connectors that arrive with an account's login.
+ENV IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
+    GROK_DISABLE_AUTOUPDATER=1 GROK_WORKFLOWS=0 GROK_SUBAGENTS=0 \
+    PI_SKIP_VERSION_CHECK=1 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true
+
+# Each CLI's settings (home/ and etc/), the lane's commands (bin/) and the one plugin. Nothing else.
+COPY --chown=agent:agent home/ /home/agent/
+COPY --chown=agent:agent bin/ /home/agent/.local/bin/
+COPY --chown=agent:agent plugin/ /opt/lane/plugin/
+COPY --chown=agent:agent lane.json /opt/lane/lane.json
+COPY --chown=agent:agent sandbox.md /opt/lane/sandbox.md
+COPY etc/ /etc/
+# Codex, Antigravity, Grok and Pi read skills here, one folder each. Claude loads the plugin when it starts.
+RUN mkdir -p ~/.agents/skills && for s in /opt/lane/plugin/skills/*/SKILL.md /opt/lane/plugin/skills/*/*/SKILL.md; do \
+    ln -s "${s%/SKILL.md}" ~/.agents/skills/ || exit 1; done
+# Every seat's brief says it is in a sandbox, and the headless review is lane-review, if local/bin has one.
+RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt/lane/sandbox.md' brief.md && grep -q lane-done brief.md \
+ && if command -v lane-review; then sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml \
+ && grep -q '^review_command = "lane-review"' team.toml; fi
+RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt
+
+# ./build check only; never part of the image.
+FROM lane AS check
+RUN --mount=type=bind,source=check,target=/tmp/check bash /tmp/check

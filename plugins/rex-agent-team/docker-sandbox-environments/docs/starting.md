@@ -1,0 +1,76 @@
+# Starting a lane
+
+First, the [one-time setup](../README.md#set-up-once-per-mac).
+
+## Start one
+
+```
+./lane up my-lane                    # the repo in LANE_REPO
+./lane up my-lane owner/other-repo   # or another one
+```
+
+Then, in the Rex app:
+
+1. Press **Shift-Cmd-P**, choose **Add Remote Host…** and paste the `ssh://` address it printed. A new lane has a new address, even under an old name.
+2. Press **Cmd-K** and choose the lane.
+3. In the `orchestrator` pane, type `/rex-agent-team:start-team here's an issue: <url>`.
+
+You can connect while `./lane up` is still working: it starts Rex first, then clones the repo, installs its tools and opens the seats.
+
+This goes over Docker's own SSH. It needs no Tailscale and no open port. Do not publish a lane's Rex port: anyone who reaches it can run anything in the lane.
+
+## While it runs
+
+**The record** is a Postgres database inside the lane: the board, its comments, and every message between seats. `./lane up` copies it into the Mac's own Postgres, the database `lanes`, about every 10 seconds. After a Mac restart or a pause, `./lane sync <lane>` starts that again. To read it:
+
+```
+psql lanes -c "select utc, sender, seat, text from messages where lane = 'my-lane' order by n"
+```
+
+`logbook`, `comments` and `events` read the same way. A lane's name can come back, so `vm` tells two lanes of one name apart.
+
+**The board** is a live page. `./lane board <lane>` opens it through a tunnel only your Mac can use. A comment there reaches the seat on that ticket.
+
+**The orchestrator on a phone:** `./watch <lane>` in a Rex terminal on the Mac mirrors the orchestrator's screen, for a phone that reaches only the Mac's Rex. Any key lets you write to it.
+
+**Linear:** connect it once on the MCP page of Docker's site (agentic-platform.docker.com/mcp). The lane's Claude seats then have its tools with no sign-in. They can change things in Linear as well as read them. Docker adds these servers only when a lane is created, so first put `LANE_MCP=linear` in `.env`, or `LANE_MCP=linear,notion` for more than one.
+
+## How long it lasts
+
+Docker stops a lane after 4 hours, counted again from each moment something on your Mac is connected to it, and after 24 hours whatever happens. `LANE_TTL=8h ./lane up ...` sets another limit, and `sbx --cloud ttl <lane>` shows when it stops. After an hour with nothing new in the record, your Mac disconnects, so that time can run out. `./lane sync <lane>` connects it again.
+
+A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex window left open on it may do that. So to stop paying, [end it](ending.md).
+
+## Keys
+
+| | How a lane gets it | Can an agent in the lane read it? |
+|---|---|---|
+| GitHub, and the keys in `.env` | Docker's proxy adds it to each request | No, it sees a stand-in |
+| Whatever your own `local/secrets` hands over | `./lane up` pipes it in, into `~/.lane-env` | Yes, until the lane is deleted |
+| `LANE_PROXY_KEY` | The same | Yes, until the lane is deleted |
+| `LANE_TAILSCALE_KEY` | `./lane up` pipes it in, to join the network | It is not kept, but a seat can use the network |
+
+Seats run with permission prompts off, so assume they use whatever they can read. Keep your app's own `.env` out of a lane: writing code and opening PRs needs only GitHub. Never save a lane as an image.
+
+Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their seats out. To use them, take them off that list and use your own CLI API proxy. With `LANE_PROXY` set, a lane drops every model key or login `local/secrets` hands over, but not a GitHub token.
+
+## Making it yours
+
+Start with [`.env.example`](../.env.example), which lists every setting. For what does not fit on one line, git ignores a `local/` folder here:
+
+| File | What it does |
+|---|---|
+| `local/bin/lane-setup` | Runs in the freshly cloned repo, if `LANE_SETUP` is not set |
+| `local/bin/lane-review` | Reviews a ticket before its first push, if `LANE_REVIEW` is not set |
+| `local/home/`, `local/etc/` | Copied over the image's own settings for each CLI |
+| `local/secrets` | Runs in place of `./secrets`, with `--cloud` (send to Docker) or `--lane` (print shell exports for the lane) |
+
+Make the `bin` files and `secrets` executable. Keep logins out of `bin`, `home` and `etc`, which go into the image.
+
+After changing anything in `local/` but `secrets`, or the plugin, run `./build && ./lane upload`. The plugin goes in as last committed. New lanes use the new image, and running ones keep theirs.
+
+## Not tried yet
+
+- A lane on API keys alone. The real runs so far used CLI logins, handed over by a `local/secrets`.
+- A team doing real work through your own CLI API proxy. In one lane, all 11 seats opened through one, and one seat of each CLI answered a prompt.
+- Several lanes working at once. They share one GitHub account's hourly API allowance.

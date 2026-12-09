@@ -1,0 +1,21 @@
+{
+  "lineup": "lanes",
+  "host": "this Mac (built on a 16 GB one): one Rex session, `lanes`, with a window per seat (agent-team's launch/lanes, lanes_up.py), with a watch seat for the machine and the board.",
+  "roster": "lanes-roster.json",
+  "seat": "lane",
+  "extra": {
+    "watch": "haiku"
+  },
+  "workspace": "Issue Lanes",
+  "store": "postgresql:///rex_agent_team",
+  "templates": "../templates/lanes",
+  "paths": {
+    "pr_round": "../scripts/pr_round.py"
+  },
+  "rungs": {
+    "XHIGH": ["opus", "neon", "sol"],
+    "HIGH": ["opus", "neon", "sol"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"],
+    "LOW": ["haiku", "luna"]
+  }
+}

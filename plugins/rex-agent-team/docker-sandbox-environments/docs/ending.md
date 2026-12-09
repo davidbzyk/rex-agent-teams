@@ -1,0 +1,56 @@
+# Ending a lane
+
+**Usually you do nothing.** The team's brief tells it that the lane is temporary. When its work is finished, or you tell the orchestrator to wind down, it pushes its branches, puts a handoff in Linear or GitHub, and runs `lane-done`. Your Mac does the rest, in about two minutes:
+
+1. Stops the team, so the logs stop changing.
+2. Copies every seat's session logs, the run folder, and any work that was not pushed.
+3. Checks the copy: every file against its checksum in the lane, and the board and messages against the lane's own count.
+4. Deletes the lane.
+5. Converts the logs to ATIF, one shared format for every CLI's logs, if `.env` sets `LANE_CONVERT`.
+
+**If any check fails, the lane stays up**, still billing, and the Mac shows a notification. `sync/<lane>.log` says why. Run `./lane rm <lane>` to try again.
+
+The Mac has to be awake, and copying the lane's record. `./lane up` starts that, and `./lane sync <lane>` starts it again after a Mac restart or a quiet hour.
+
+A `lane-done` that the Mac missed still counts: the lane ends when the copying starts again, even if you have since given the team more work.
+
+## Ending one yourself
+
+```
+./lane rm <lane>
+```
+
+It asks first, then does the same five steps. If a check fails, it asks whether to delete the lane anyway.
+
+## What is saved
+
+Each lane gets a folder in `~/.local/share/rex-lanes` (or `LANE_SAVED`), named `<orchestrator's session id>-<lane>-<date>`:
+
+| Path | What |
+|---|---|
+| `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.pi/` | each CLI's session logs |
+| `.local/state/rex-agent-team/` | the run folder: plans, handoffs, messages |
+| `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
+| `atif/` | the converted logs |
+
+The board and messages are in the Mac's Postgres, database `lanes`. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
+
+Work inside a git submodule stops the save: the lane stays up until you push that work yourself.
+
+Not saved: files git ignores, `~/.cache`, and anything else on the lane's disk.
+
+## Getting unpushed work back
+
+In a clone of the repo, with `U` set to that run's `lane-saved/unpushed/<repo>`:
+
+```
+git fetch origin                                                   # the bundle builds on the main branch
+git fetch "$U/commits.bundle" 'refs/heads/*:refs/heads/lane/*'     # its commits, as branches under lane/
+git fetch "$U/commits.bundle" 'refs/stashes/*:refs/heads/lane-stash/*'  # its stashes, each as a branch
+git apply "$U/<worktree>.patch"                                    # changes that were never committed
+mkdir "$U/new" && tar -xf "$U/<worktree>.new-files.tar" -C "$U/new"  # files that were never added: copy over what you want
+```
+
+`git bundle list-heads "$U/commits.bundle"` lists everything in it, commits on no branch included. A stash that the lane had no disk space for is a `stash-<id>.patch`.
+
+Never unpack the `.tar` in your clone: the lane wrote it, and a file it put under `.git` could run on your Mac.

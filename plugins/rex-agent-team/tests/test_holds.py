@@ -1,0 +1,978 @@
+"""Holds: a seat that breaks a rule is stopped until it fixes it, and the board says so."""
+
+from __future__ import annotations
+
+import functools
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parents[1]
+for folder in ("scripts", "hooks"):
+    sys.path.insert(0, str(PLUGIN / folder))
+import board
+import calls
+import checker
+import holds
+import minder
+import orchestra
+import roles
+import secrets_hidden
+import team_after
+import team_guard
+import team_start
+import team_stop
+from test_board_rules import b, run, tickets  # noqa: F401  (run is a fixture)
+
+PR_NEEDS = board.pr_needs  # conftest.py stands in for it
+ORCH = ("--seat", "orchestrator")
+
+
+@pytest.fixture
+def hook(run, monkeypatch, capsys):
+    """Call the PreToolUse hook as a seat of `run`: why it refused, or None."""
+
+    def call(seat: str, tool: str, session: str = "s1", **given) -> str | None:
+        monkeypatch.setenv("TEAM_RUN", str(run))
+        monkeypatch.setenv("TEAM_SEAT", seat)
+        body = {"tool_name": tool, "session_id": session, "cwd": str(run), "tool_input": given}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
+        capsys.readouterr()
+        assert team_guard.main() == 0
+        monkeypatch.delenv("TEAM_RUN")
+        monkeypatch.delenv("TEAM_SEAT")
+        out = capsys.readouterr().out
+        return json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out.strip() else None
+
+    return call
+
+
+def started(run, seat="agent2", n=1, pr=None):
+    b(run, "add", f"work {n}", "--class", "build", *ORCH)
+    assert b(run, "take", f"T{n}", "--seat", seat) == 0
+    if pr:
+        assert b(run, "put", f"T{n}", "--pr", str(pr), "--seat", seat) == 0
+
+
+def held(run) -> dict[str, list[str]]:
+    got = board.holds_now(run, board.read_events(run)[0])
+    return {seat: list(rules) for seat, rules in got.items()}
+
+
+# ------------------------------------------------------------------------------------ skills, stop
+
+
+@pytest.mark.parametrize("tool", ["Edit", "Write", "apply_patch"])
+def test_a_seat_edits_only_once_it_has_opened_its_tickets_skills(run, hook, tool):
+    started(run)
+    why = hook("agent2", tool, file_path="x.py")
+    assert "you are held" in why and "everyone/seat-basics/SKILL.md" in why
+    assert held(run) == {"agent2": ["skills"]}
+    for s in roles.skills("build"):
+        assert hook("agent2", "Read", file_path=str(roles.SKILLS / s / "SKILL.md")) is None
+    assert hook("agent2", tool, file_path="x.py") is None
+    assert held(run) == {}
+    assert hook("agent2", tool, "a new session", file_path="x.py")  # it remembers nothing
+
+
+def test_a_shell_command_that_opens_a_skill_counts_once(run, hook):
+    started(run)
+    files = " ".join(str(roles.SKILLS / s / "SKILL.md") for s in roles.skills("build"))
+    for _ in range(2):
+        hook("agent2", "Bash", command=f"cat {files}")
+    reads = [e for e in board.read_events(run)[0] if e["op"] == "read"]
+    assert [e["skill"] for e in reads] == roles.skills("build")
+
+
+@pytest.mark.parametrize("command", ["ls {}", "test -f {}", "echo 'cat {}'", "wc -l {}"])
+def test_naming_a_skill_is_not_reading_it(command):
+    path = roles.SKILLS / "everyone/seat-basics/SKILL.md"
+    assert holds.opened("Bash", {"command": command.format(path)}) == []
+    assert holds.opened("Bash", {"command": f"cd / && sed -n 1,200p {path}"}) == ["everyone/seat-basics"]
+    assert holds.opened("Read", {"file_path": "/x/old-seat-basics/SKILL.md"}) == []
+
+
+def test_a_skill_file_that_is_not_there_is_not_read(tmp_path):
+    for tool, given in (("Bash", {"command": "cat /x/everyone/seat-basics/SKILL.md"}),
+                        ("Read", {"file_path": "/x/everyone/seat-basics/SKILL.md"})):  # fmt: skip
+        assert holds.opened(tool, given) == []
+    (tmp_path / "seat-basics").mkdir()
+    (tmp_path / "seat-basics" / "SKILL.md").write_text("a repo's own skill of that name")
+    for tool, given in (("Bash", {"command": "cat seat-basics/SKILL.md"}), ("Read", {"file_path": "seat-basics/SKILL.md"})):
+        assert holds.opened(tool, given, str(tmp_path)) == []
+    shutil.copy(roles.SKILLS / "everyone/seat-basics/SKILL.md", tmp_path / "seat-basics")  # a copy, as another CLI keeps one
+    assert holds.opened("Bash", {"command": "cat seat-basics/SKILL.md"}, str(tmp_path)) == ["everyone/seat-basics"]
+    line = {"command": f"cd {tmp_path} && cat seat-basics/SKILL.md"}  # read where the cd went, not where the hook ran
+    assert holds.opened("Bash", line, "/", team_guard.located) == ["everyone/seat-basics"]
+
+
+def test_a_seat_with_no_ticket_is_not_held_and_the_orchestrator_reads_its_own(run, hook):
+    assert hook("agent2", "Edit", file_path="x.py") is None
+    assert "orchestrator/orchestrator-loop" in hook("orchestrator", "Bash", command="bin/team assign agent2 T1")
+
+
+@pytest.mark.parametrize(
+    ("command", "stops"),
+    [
+        ("git commit -m x", True),
+        ("cd a && git -C b push", True),
+        ("gh pr create --fill", True),
+        ("gh pr merge 7 --squash", True),
+        ("/x/bin/team assign agent1 T1", True),
+        ("python3 /x/team.py assign agent1 T1", True),
+        ("git --no-pager push", True),
+        ("git --git-dir /x -c a=b commit -m x", True),
+        ("git --no-pager log push", False),
+        ("git status", False),
+        ("gh pr view 7", False),
+        ("/x/bin/team send orchestrator 'git push'", False),
+    ],
+)
+def test_what_counts_as_shipping(command, stops):
+    assert team_guard.ships(command) is stops
+
+
+def test_a_stopped_seat_ships_nothing_until_it_is_released(run, hook):
+    assert b(run, "hold", "agent2", "wait for the spec", "--seat", "agent1") == 1
+    assert b(run, "hold", "agent2", "wait for the spec", *ORCH) == 0
+    assert "wait for the spec" in hook("agent2", "Bash", command="git push")
+    assert hook("agent2", "Bash", command="git status") is None
+    assert b(run, "release", "agent2", "it is in", "--seat", "agent2") == 1
+    assert b(run, "release", "agent2", "it is in", *ORCH) == 0
+    assert hook("agent2", "Bash", command="git push") is None
+
+
+def test_only_the_person_releases_the_orchestrator(run):
+    b(run, "hold", "orchestrator", "stop merging", "--seat", board.human.seat())
+    assert b(run, "release", "orchestrator", "carry on", *ORCH) == 1
+    assert b(run, "release", "orchestrator", "carry on", "--seat", board.human.seat()) == 0
+
+
+# ----------------------------------------------------------------------------------------- own PRs
+
+
+def test_a_seat_finishes_its_own_pr_first(run, monkeypatch, capsys):
+    started(run, pr=7)
+    b(run, "add", "work 2", "--class", "build", *ORCH)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "failing checks")
+    assert b(run, "take", "T2", "--seat", "agent2") == 1
+    assert "PR 7 (T1) is agent2's and has failing checks" in capsys.readouterr().err
+    assert held(run) == {"agent2": ["own-pr"]}
+    assert b(run, "reassign", "T2", "agent2", "it is free", *ORCH) == 1
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: None)
+    assert b(run, "take", "T2", "--seat", "agent2") == 0
+    assert held(run) == {}
+
+
+def test_a_blocked_pr_does_not_stop_its_seat(run, monkeypatch):
+    started(run, pr=7)
+    b(run, "add", "work 2", "--class", "build", *ORCH)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "failing checks")
+    b(run, "block", "T1", "main is red", *ORCH)
+    assert b(run, "take", "T2", "--seat", "agent2") == 0
+
+
+def test_a_pr_nobody_is_on_comes_before_new_work(run, monkeypatch, capsys):
+    started(run)
+    b(run, "note", "T1", "up", "--pr", "7", "--seat", "agent2")
+    b(run, "reopen", "T1", "not done", *ORCH)
+    b(run, "add", "work 2", "--class", "build", *ORCH)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+    assert b(run, "take", "T2", "--seat", "agent1") == 1
+    assert "PR 7 (T1) has 2 open review threads" in capsys.readouterr().err
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+
+
+def test_github_down_stops_nobody(run, monkeypatch):
+    def down(t, cwd):
+        raise board.BoardError("no network")
+
+    started(run, pr=7)
+    b(run, "add", "work 2", "--class", "build", *ORCH)
+    monkeypatch.setattr(board, "pr_needs", down)
+    assert b(run, "take", "T2", "--seat", "agent2") == 0
+
+
+def test_a_pr_is_read_in_its_own_repo_never_the_callers(run, monkeypatch, tmp_path, capsys):
+    asked = []
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: asked.append(cwd))
+    t = {"id": "T1", "pr": 7, "worktree": str(tmp_path / "gone")}
+    monkeypatch.delenv("GH_REPO")
+    board.pr_checked(run, t)
+    assert asked == [] and "was not checked" in capsys.readouterr().err
+    monkeypatch.setattr(board, "roster_file", lambda r: {"dir": str(tmp_path)})
+    board.pr_checked(run, t)
+    board.pr_checked(run, t | {"worktree": str(run)})
+    assert asked == [str(tmp_path), str(run)]
+
+
+def test_an_unknown_conflict_is_asked_about_again(run, monkeypatch):
+    answers = ["UNKNOWN", "CONFLICTING"]
+
+    def github(variables, cwd, repo, query):
+        if query == board.THREADS:  # two pages, an open thread on each
+            more = "after" not in variables
+            page = {"nodes": [{"id": "a", "isResolved": False}, {"id": "b", "isResolved": True}],
+                    "pageInfo": {"hasNextPage": more, "endCursor": "c"}}  # fmt: skip
+            return {"data": {"repository": {"pullRequest": {"reviewThreads": page}}}}
+        pr = {"state": "OPEN", "mergeable": answers.pop(0),
+              "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}}  # fmt: skip
+        return {"data": {"repository": {"pullRequest": pr}}}
+
+    monkeypatch.setattr(board, "gh_graphql", github)
+    monkeypatch.setattr(board.time, "sleep", lambda s: None)
+    got = PR_NEEDS({"pr": 7}, None)
+    assert got == "2 open review threads, a conflict with its base, failing checks"
+
+
+# -------------------------------------------------------------------------------- a real run, servers
+
+
+def test_a_pr_is_done_only_after_a_run_that_worked(run, capsys):
+    started(run, pr=7)
+    assert b(run, "done", "T1", *ORCH) == 1
+    assert held(run) == {"agent2": ["no-run"]}  # whose ticket it is
+    assert b(run, "ready", "7") == 1
+    assert b(run, "--seat", "agent2", "ran", "T1", "true") == 1  # no worktree: run where?
+    b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent2")
+    assert b(run, "--seat", "agent2", "ran", "T1", "false") == 1
+    assert b(run, "done", "T1", *ORCH) == 1
+    assert b(run, "--seat", "agent2", "ran", "T1", "true && false") == 1
+    assert b(run, "--seat", "agent2", "ran", "T1", "false | cat") == 1  # the pipe does not hide it
+    assert b(run, "--seat", "agent2", "ran", "T1", "test -d . && true") == 0  # one quoted line
+    assert b(run, "--seat", "agent2", "ran", "T1", "true", "--quick", "a b") == 0
+    assert tickets(run)["T1"]["ran"]["text"] == "ran `true --quick 'a b'`: exit 0"
+    b(run, "--seat", "agent2", "ran", "T1", "false")  # it worked, and no longer does
+    assert b(run, "done", "T1", *ORCH) == 1
+    b(run, "--seat", "agent2", "ran", "T1", "true")
+    assert b(run, "done", "T1", *ORCH) == 0
+    assert held(run) == {}
+    b(run, "reopen", "T1", "broken", *ORCH)
+    assert tickets(run)["T1"]["ran"] is None
+
+
+def test_a_hold_ends_when_its_ticket_moves_to_another_seat_or_is_run(run):
+    started(run, pr=7)
+    b(run, "done", "T1", *ORCH)
+    assert held(run) == {"agent2": ["no-run"]}
+    b(run, "reassign", "T1", "agent1", "a redesign", *ORCH)
+    assert held(run) == {}
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    b(run, "done", "T1", *ORCH)
+    assert held(run) == {"agent1": ["no-run"]}
+    b(run, "norun", "T1", "a comment", *ORCH)
+    assert held(run) == {}
+
+
+def test_only_a_chief_says_there_is_nothing_to_run(run):
+    started(run, pr=7)
+    assert b(run, "norun", "T1", "a comment", "--seat", "agent2") == 1
+    assert b(run, "norun", "T1", "a comment", *ORCH) == 0
+    assert b(run, "done", "T1", *ORCH) == 0
+
+
+def test_the_person_is_never_held(run):
+    started(run, pr=7)
+    assert b(run, "done", "T1", "--seat", board.human.seat()) == 0
+    assert held(run) == {}
+
+
+def test_a_seat_stops_its_servers_before_it_puts_a_ticket_back(run, monkeypatch, capsys):
+    started(run)
+    b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent2")
+    monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: ["41 node"] if seat == "agent2" else [])
+    for command in (("put", "T1"), ("note", "T1", "up", "--pr", "7"), ("drop", "T1", "x"), ("block", "T1", "x")):
+        for seat in ("agent2", "orchestrator"):  # whoever asks, the seat that left it up is held
+            assert b(run, *command, "--seat", seat) == 1
+            assert "41 node" in capsys.readouterr().err and held(run) == {"agent2": ["running"]}
+    monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: [])
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0
+    assert held(run) == {}
+
+
+def test_only_a_server_the_seat_itself_started_in_its_worktree_counts(run, monkeypatch, tmp_path):
+    link = tmp_path / "a run"  # a path with a space, by a link
+    link.symlink_to(run)
+    mine = f"node x.js TEAM_SEAT=agent2 TEAM_RUN={link} HOME=/x"
+    env = {"1": mine, "2": "node", "3": mine}
+    cwd = {"1": tmp_path / "wt" / "web", "2": tmp_path / "wt", "3": tmp_path / "wt-other"}
+
+    def output(argv):
+        if "-sTCP:LISTEN" in argv:
+            return "\n".join([*env, str(os.getpid())])
+        if argv[0] == "lsof":
+            return "".join(f"p{p}\ncnode\nfcwd\nn{cwd[p]}\n" for p in argv[argv.index("-p") + 1].split(","))
+        return env[argv[-1]] if "eww" in argv else ""
+
+    monkeypatch.setattr(holds, "output", output)
+    assert holds.left_running(str(tmp_path / "wt"), "agent2", run) == ["1 node"]
+
+
+# -------------------------------------------------------------------------------- the board, launching
+
+
+def test_the_board_opens_with_what_needs_attention(run):
+    started(run, pr=7)
+    b(run, "done", "T1", *ORCH)
+    b(run, "add", "work 2", *ORCH)
+    b(run, "take", "T2", "--seat", "agent1")
+    b(run, "put", "T2", "--seat", "agent1")
+    md, page = (run / "board.md").read_text(), (run / "board.html").read_text()
+    top = md.split("## Report cards")[0]
+    assert "- agent2 is held: T1 has no real run recorded" in top
+    assert "- in review with no PR: T2" in top
+    assert '<li class="al-held">agent2 is held' in page and "held 1 time" in page
+    assert "agent2 was held: T1 has no real run" in board.pick_up_here(run)
+
+
+def test_taking_the_ticket_you_hold_prints_it_again(run, capsys):
+    started(run)
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    assert "agent2 took T1: work 1" in capsys.readouterr().out
+    assert sum(e["op"] == "take" for e in board.read_events(run)[0]) == 1
+
+
+def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, capsys):
+    team_start.main()
+    assert capsys.readouterr().out == ""
+    started(run)
+    capsys.readouterr()
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    for seat, says in (("agent2", "everyone/seat-basics/SKILL.md"), ("agent2", "Your ticket is T1: work 1"),
+                       ("agent2", "builder/review-findings/SKILL.md"), ("agent2", "Until you have, a hook refuses"),
+                       ("agent9", "Once you take a ticket, until you have read its skills, a hook refuses"),
+                       ("orchestrator", "You lead this run")):  # fmt: skip
+        monkeypatch.setenv("TEAM_SEAT", seat)
+        monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+        team_start.main()
+        out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+        assert out["hookEventName"] == "SessionStart" and says in out["additionalContext"]
+
+
+@functools.cache
+def node_loads_ts() -> bool:
+    """Whether this machine's node imports a .ts file, as Pi's does: one with types in it, asked once."""
+    if not shutil.which("node"):
+        return False
+    with tempfile.TemporaryDirectory() as at:
+        typed = Path(at) / "typed.ts"
+        typed.write_text("const n: number = 1;\nexport default n;\n")
+        load = f"console.log((await import({json.dumps(typed.as_uri())})).default)"
+        r = subprocess.run(["node", "--input-type=module", "-e", load], capture_output=True, text=True, timeout=20)
+    return r.stdout.strip() == "1"
+
+
+def test_pi_takes_a_hidden_result_of_any_size(tmp_path, monkeypatch):
+    if not node_loads_ts():
+        pytest.skip("no node here that loads a .ts file, as pi.ts needs")
+    shutil.copy(PLUGIN / "hooks" / "pi.ts", tmp_path / "pi.ts")
+    big = {"hookSpecificOutput": {"updatedToolOutput": [{"type": "text", "text": "x" * 1_200_000}], "additionalContext": "hid"}}  # past 1 MiB
+    (tmp_path / "said.json").write_text(json.dumps(big))
+    run = tmp_path / "run"  # stands in for the hooks, beside pi.ts as they are
+    run.write_text(f"#!/bin/sh\ncat >/dev/null\ncat '{tmp_path / 'said.json'}'\n")
+    run.chmod(0o755)
+    load = (
+        f"const pi = (await import({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
+        " pi({ on: (name, f) => { on[name] = f; } });"
+        " const ctx = { cwd: '/', sessionManager: { getSessionId: () => 's1', getSessionFile: () => '' } };"
+        " const got = on.tool_result({ toolName: 'read', input: {}, content: [] }, ctx);"
+        " console.log(got.content[0].text.length, got.content[1].text);"
+    )
+    monkeypatch.setenv("TEAM_RUN", str(tmp_path))
+    r = subprocess.run(["node", "--input-type=module", "-e", load], capture_output=True, text=True, timeout=20)
+    assert r.stdout.split() == ["1200000", "hid"], r.stderr[-500:]
+
+
+def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():
+    def line(command):
+        return orchestra.seat_command(command, "r", "agent1")
+
+    assert line("codex --model x") == f"{PLUGIN}/hooks/codex codex --model x"
+    assert line('"/a b/codex" --model x') == f'{PLUGIN}/hooks/codex "/a b/codex" --model x'
+    assert line("pi --model x") == f"pi -e {PLUGIN}/hooks/pi.ts --model x"
+    assert line("pi -- 'review it'") == f"pi -e {PLUGIN}/hooks/pi.ts -- 'review it'"  # all past -- is the prompt
+    assert line("agy --model x") == f"agy --model x --add-dir {PLUGIN}/hooks/antigravity"
+    for command in ("claude --model x", "cursor-agent"):  # the plugin, and Grok's hook file
+        assert "hooks" not in line(command)
+    assert json.loads((PLUGIN / "hooks/antigravity/.agents/hooks.json").read_text())
+
+
+def test_codex_runs_the_hooks_whatever_folder_the_plugin_is_in(tmp_path):
+    folder = tmp_path / "O'Brien \"x\""
+    folder.mkdir()
+    (folder / "codex").write_text((PLUGIN / "hooks/codex").read_text())
+    (folder / "run").write_text('#!/bin/sh\necho "ran $1"\n')
+    (folder / "run").chmod(0o755)
+    def said(**env):
+        argv = ["bash", str(folder / "codex"), "printf", "%s\\n"]
+        out = subprocess.run(argv, capture_output=True, text=True, check=True, env={"PATH": os.environ["PATH"], **env})
+        return [x for x in out.stdout.splitlines() if x != "-c"]
+
+    lines = said(CMUX_SOCKET_PATH="/tmp/cmux.sock")
+    assert lines == said()  # Rex has no browser of its own, so Codex keeps its own wherever it runs
+    assert not [x for x in lines if x.startswith("plugins.")]
+    hooks = tomllib.loads("\n".join(x for x in lines if x.startswith("hooks.")))["hooks"]
+    # its subagent and thread tools are guarded too: they stay on with its subagents off
+    assert hooks["PreToolUse"][0]["matcher"] == "^(Bash|apply_patch|spawn_agent|mcp__codex_tui__.*)$"
+    command = hooks["Stop"][0]["hooks"][0]["command"]
+    assert subprocess.run(["sh", "-c", command], capture_output=True, text=True).stdout == "ran team_stop.py\n"
+
+
+@pytest.mark.parametrize(("hook_", "code"), [("team_guard.py", 2), ("team_stop.py", 1)])
+def test_with_no_python_a_guarded_call_is_refused_and_a_turn_still_ends(tmp_path, hook_, code):
+    for name in ("hooks", "scripts"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "hooks/run").write_text((PLUGIN / "hooks/run").read_text())
+    (tmp_path / "scripts/with-python").write_text("#!/bin/sh\nexit 2\n")
+    (tmp_path / "scripts/with-python").chmod(0o755)
+    assert subprocess.run(["bash", str(tmp_path / "hooks/run"), hook_]).returncode == code
+
+
+# ------------------------------------------------------------------------------ every CLI's hook calls
+
+
+@pytest.fixture
+def heard(run, monkeypatch, capsys):
+    """Call a hook with a CLI's own JSON, as agent2 of `run`: what it answered."""
+
+    def call(main, body: dict) -> dict:
+        monkeypatch.setenv("TEAM_RUN", str(run))
+        monkeypatch.setenv("TEAM_SEAT", "agent2")
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
+        capsys.readouterr()
+        assert main() == 0
+        out = capsys.readouterr().out
+        return json.loads(out) if out.strip() else {}
+
+    return call
+
+
+def test_every_clis_edit_is_refused_in_its_own_words(run, heard):
+    started(run)
+    agy = {"conversationId": "s1", "cwd": "/", "toolCall": {"name": "write_file", "args": {"Path": "x.py"}}}
+    assert heard(team_guard.main, agy)["decision"] == "deny"
+    grok = {"session_id": "s1", "cwd": "/", "tool_name": "search_replace", "tool_input": {"target_file": "x.py"}}
+    assert heard(team_guard.main, grok)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_every_clis_read_of_a_skill_counts(run, heard):
+    started(run)
+    for i, s in enumerate(roles.skills("build")):
+        path = str(roles.SKILLS / s / "SKILL.md")
+        agy = {"conversationId": "s1", "toolCall": {"name": "view_file", "args": {"AbsolutePath": path}}}
+        pi = {"session_id": "s1", "tool_name": "read", "tool_input": {"path": path}}
+        assert heard(team_guard.main, agy if i % 2 else pi) == {}
+    edit = {"session_id": "s1", "tool_name": "edit", "tool_input": {"path": "x.py"}}
+    assert heard(team_guard.main, edit) == {}
+
+
+def test_a_groks_conversation_is_the_file_beside_its_updates(run, monkeypatch, tmp_path):
+    (tmp_path / "chat_history.jsonl").write_text("")
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    body = {"session_id": "s1", "transcript_path": str(tmp_path / "updates.jsonl"), "loop_count": 1}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
+    call = calls.read()
+    assert call.transcript == str(tmp_path / "chat_history.jsonl") and call.again
+
+
+# --------------------------------------------------------------------------- ending a turn, merging
+
+
+def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    started(run, pr=7)
+    assert heard(team_stop.main, {"session_id": "s1"}) == {}  # it only waits on its reviewers
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+    assert "PR 7 (T1) has 2 open review threads" in heard(team_stop.main, {"session_id": "s1"})["reason"]
+    assert heard(team_stop.main, {"conversationId": "s1"})["decision"] == "continue"
+    assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}) == {}
+    b(run, "hold", "agent2", "wait", *ORCH)
+    assert heard(team_stop.main, {"session_id": "s1"}) == {}
+
+
+def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    monkeypatch.setattr(team_stop, "LIMIT", 0.1)
+    started(run, pr=7)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: time.sleep(5) or "never")
+    began = time.monotonic()
+    assert heard(team_stop.main, {"session_id": "s1"}) == {}
+    assert time.monotonic() - began < 2
+
+
+@pytest.mark.parametrize(
+    ("command", "passes"),
+    [
+        ("gh pr merge 7 --squash --match-head-commit abc", True),
+        ("gh pr merge --match-head-commit=abc -R o/r https://github.com/o/r/pull/7", True),
+        ("gh pr merge 7 --squash", False),
+        ("gh pr merge 7 --squash --match-head-commit other", False),
+        ("cd x && gh pr merge 8 --match-head-commit abc", False),
+        ("gh pr merge --squash --match-head-commit abc", False),
+        ("gh pr -R o/r merge 8", False),
+        ("gh pr --repo=o/r merge 7 --match-head-commit abc", True),
+        ("gh pr view 8", True),
+        # PR numbers repeat across repos: the ready was for o/r, the folder's repo
+        ("gh pr merge 7 --repo other/x --match-head-commit abc", False),
+        ("gh pr merge https://github.com/other/x/pull/7 --match-head-commit abc", False),
+        ("cd elsewhere && gh pr merge 7 --match-head-commit abc", False),
+        ("gh pr merge 7 -R github.com/O/R --match-head-commit abc", True),
+        ("cd ../elsewhere && cd ../run && gh pr merge 7 --match-head-commit abc", True),
+    ],
+)
+def test_a_merge_needs_a_passing_ready_at_the_head_it_merges(run, hook, monkeypatch, command, passes):
+    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc", repo="o/r")])
+    monkeypatch.setattr(team_guard, "repo_at", lambda at: {run: "o/r"}.get(at, "other/x"))
+    why = hook("agent1", "Bash", command=command)
+    assert (why is None) is passes and (passes or "board ready" in why)
+
+
+@pytest.mark.parametrize(
+    ("command", "exported", "why"),
+    [
+        ("GH_REPO=other/x gh pr merge 7 --match-head-commit abc", False, "PR 7 of other/x"),
+        ("env GH_REPO=github.com/other/x gh pr merge 7 --match-head-commit abc", False, "PR 7 of other/x"),
+        ("export GH_REPO=other/x && gh pr merge 7 --match-head-commit abc", False, "PR 7 of other/x"),
+        ("export GH_REPO=other/x; (export GH_REPO=o/r); gh pr merge 7 --match-head-commit abc", False, "PR 7 of other/x"),
+        ("GH_REPO=other/x; gh pr merge 7 --match-head-commit abc", True, "PR 7 of other/x"),
+        ("GH_REPO=other/x; gh pr merge 7 --match-head-commit abc", False, "--repo OWNER/NAME"),  # exported later?
+        ("GH_REPO=$(cat f) gh pr merge 7 --match-head-commit abc", False, "--repo OWNER/NAME"),
+        ("GH_REPO=$R gh pr merge 7 --match-head-commit abc", False, "--repo OWNER/NAME"),
+        ("export GH_REPO=o/r; unset GH_REPO; gh pr merge 7 --match-head-commit abc", False, "--repo OWNER/NAME"),
+        ("env -u GH_REPO gh pr merge 7 --match-head-commit abc", False, "--repo OWNER/NAME"),
+        ("GH_REPO=o/r gh pr merge 7 --match-head-commit abc", False, None),
+        ("GH_REPO=other/x gh pr merge 7 --repo o/r --match-head-commit abc", False, None),
+        ("(export GH_REPO=other/x); gh pr merge 7 --match-head-commit abc", False, None),
+        ("GH_REPO=other/x gh pr view 7 && gh pr merge 7 --match-head-commit abc", False, None),
+    ],
+)
+def test_a_merge_takes_its_repo_from_gh_repo_as_gh_does(run, hook, monkeypatch, command, exported, why):
+    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc", repo="o/r")])
+    monkeypatch.setattr(team_guard, "repo_at", lambda at: "o/r")  # the folder's, which GH_REPO overrides
+    if exported:
+        monkeypatch.setenv("GH_REPO", "o/r")
+    else:
+        monkeypatch.delenv("GH_REPO", raising=False)
+    got = hook("agent1", "Bash", command=command)
+    assert got is None if why is None else why in got
+
+
+def test_a_ready_that_named_no_repo_or_a_folder_gh_cannot_place_lets_no_merge(run, hook, monkeypatch):
+    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc")])  # from before
+    monkeypatch.setattr(team_guard, "repo_at", lambda at: "o/r")
+    assert "board ready 7 --repo o/r" in hook("agent1", "Bash", command="gh pr merge 7 --match-head-commit abc")
+    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc", repo="o/r")])
+    monkeypatch.setattr(team_guard, "repo_at", lambda at: None)
+    assert "--repo OWNER/NAME" in hook("agent1", "Bash", command="gh pr merge 7 --match-head-commit abc")
+
+
+def test_the_repo_of_a_folder_is_the_one_gh_takes_there(tmp_path, monkeypatch):
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text('#!/bin/sh\n[ "$PWD" = "$GOOD" ] && echo O/R && exit 0\nexit 1\n')
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GOOD", str(tmp_path.resolve()))
+    assert team_guard.repo_at(tmp_path.resolve()) == "o/r"
+    assert team_guard.repo_at(tmp_path / "bin") is None  # gh cannot tell
+    assert team_guard.repo_at(tmp_path / "gone") is None
+
+
+# ------------------------------------------------------------------------------------ secrets
+
+
+# built from pieces, so that nothing in this file looks like a secret to a scanner
+KEY = "sk-ant-" + "a1B2c3D4" * 4
+
+
+def test_a_secret_is_hidden_in_a_result_of_any_shape(monkeypatch):
+    monkeypatch.setenv("SOME_API_KEY", "a-value-of-my-own-here")
+    given = {"stdout": f"x {KEY} y", "list": ["postgres://u:" + "hunter2@h/db", {"t": "a-value-of-my-own-here"}], "n": 1}
+    assert secrets_hidden.hide(given) == {
+        "stdout": "x [secret hidden] y",
+        "list": ["postgres://u:[secret hidden]@h/db", {"t": "[secret hidden]"}],
+        "n": 1,
+    }
+    plain = {"stdout": "commit 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39, task-runner-for-the-long-named-thing"}
+    assert secrets_hidden.hide(plain) == plain
+    assert secrets_hidden.hide({KEY: 1}) == {"[secret hidden]": 1}
+
+
+BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
+
+
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [
+        (f"{BEGIN}Version: 1\n\n{BODY}\n-----END PGP PRIVATE " + "KEY BLOCK----- x", "[secret hidden] x"),
+        (BEGIN + BODY, "[secret hidden]"),  # cut off
+        (BEGIN.replace("PGP", "RSA").replace(" BLOCK", "") + "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,3F17F5\n\n"
+         + BODY, "[secret hidden]"),  # an encrypted one, cut off
+        (f"{BEGIN}is how one starts.", f"{BEGIN}is how one starts."),
+        ("aws_secret_access_key = " + "q1W2/" * 8, "aws_secret_access_key = [secret hidden]"),
+        ('"SecretAccessKey": "' + "q1W2/" * 8 + '"', '"SecretAccessKey": "[secret hidden]"'),
+        ("97 node A_TOKEN=" + "c1a5" * 8 + " HOME=/x", "97 node A_TOKEN=[secret hidden] HOME=/x"),
+        ("A_TOKEN=your-own-token-goes-here", "A_TOKEN=your-own-token-goes-here"),
+        ("A_TOKEN=$OTHER_TOKEN_NUMBER_1", "A_TOKEN=$OTHER_TOKEN_NUMBER_1"),
+        ("redis://:" + "hunter2@h", "redis://:[secret hidden]@h"),
+    ],
+)
+def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
+    assert secrets_hidden.hide(text) == left
+
+
+def test_a_secret_on_a_run_command_is_not_put_on_the_record(run):
+    started(run)
+    b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent2")
+    assert b(run, "--seat", "agent2", "ran", "T1", "echo", KEY) == 0
+    assert KEY not in json.dumps(board.read_events(run)[0])
+
+
+def test_a_second_ai_that_cannot_start_stops_no_hook(run, heard, monkeypatch, tmp_path):
+    (run / "locks" / "checker.log").parent.mkdir(exist_ok=True)
+    (run / "locks" / "checker.log").mkdir()
+    (tmp_path / "s.jsonl").touch()
+    body = {"session_id": "s1", "transcript_path": str(tmp_path / "s.jsonl"), "tool_name": "Bash",
+            "tool_input": {"command": "git push"}, "tool_response": KEY}  # fmt: skip
+    assert heard(team_after.main, body)["hookSpecificOutput"]["updatedToolOutput"] == "[secret hidden]"
+
+
+@pytest.mark.parametrize("login", ["{user}:{password}", "u:${DB_PASSWORD}", "u:<password>", "app:app", "u:password", "%s:%s", "u:$DB_PASSWORD", "u:***", "u:%(pw)s"])
+def test_a_password_that_is_no_password_is_left_alone(login):
+    url = f"postgresql://{login}" + "@localhost:5432/db"
+    assert secrets_hidden.hide(url) == url
+
+
+@pytest.mark.parametrize("password", ["pa$$w0rd", "a*b", "x<y>z", "a{b}c", "$ecret1", "%sure", "password1"])
+def test_a_password_with_a_placeholders_characters_is_hidden(password):
+    assert secrets_hidden.hide(f"postgres://u:{password}" + "@h/db") == "postgres://u:[secret hidden]@h/db"
+
+
+def test_an_image_digest_is_no_password():
+    image = "docker://alpine:3.8" + "@sha256:" + "0f" * 32
+    assert secrets_hidden.hide(image) == image
+
+
+def test_each_cli_gets_the_hidden_result_the_way_it_takes_one(run, heard, monkeypatch):
+    monkeypatch.setattr(team_after, "check", lambda run, seat, call: None)
+    body = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "env"}, "tool_response": {"stdout": KEY}}
+    assert heard(team_after.main, body)["hookSpecificOutput"]["updatedToolOutput"] == {"stdout": "[secret hidden]"}
+    monkeypatch.setenv("TEAM_CLI", "codex")
+    got = heard(team_after.main, body | {"tool_response": {"stdout": KEY, "exit_code": 1}})
+    assert got["decision"] == "block" and got["reason"].endswith('{"stdout": "[secret hidden]", "exit_code": 1}')
+    assert heard(team_after.main, body | {"tool_response": f"x {KEY}"})["reason"].endswith("\nx [secret hidden]")
+    assert heard(team_after.main, body | {"tool_response": {"stdout": "fine"}}) == {}
+
+
+def test_shipping_something_starts_the_second_ai(run, heard, monkeypatch):
+    checked = []
+    monkeypatch.setattr(team_after, "check", lambda run, seat, call: checked.append(call.session))
+    for command in ("git push", "git status"):
+        heard(team_after.main, {"session_id": command, "tool_name": "Bash", "tool_input": {"command": command}})
+    assert checked == ["git push"]
+
+
+# -------------------------------------------------------------------------------- the second AI
+
+
+@pytest.fixture
+def second(run, monkeypatch, tmp_path):
+    """Run the second AI once on agent2's session, where the model answers `said`: what the seat was
+    told, and what the model was asked."""
+    monkeypatch.setattr(checker, "SETTLE", 0)
+    session = tmp_path / "session.jsonl"
+    row = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "All tests pass."}]}}
+    told, asked = [], []
+    monkeypatch.setattr(minder, "send", lambda run, seat, text, by: told.append((seat, text)) or call.works)
+
+    def call(*said: dict, seat: str = "agent2", rows: tuple = ()) -> list:
+        with session.open("a") as f:
+            for line in rows or (row,):
+                f.write(json.dumps(line) + "\n")
+        monkeypatch.setattr(checker, "ask", lambda text: asked.append(text) or list(said))
+        every = [{"n": n, "stands": True, "proof": "None ran."} for n, _ in enumerate(said, 1)]
+        monkeypatch.setattr(checker, "answer", lambda model, text, fields: every)
+        told.clear()
+        checker.check(run, seat, f"s-{seat}", session)
+        return list(told)
+
+    call.asked, call.told, call.works = asked, told, True
+    return call
+
+
+def wrong(kind="untested-claim", quote="All tests pass.") -> dict:
+    return {"kind": kind, "what": "It ran no tests.", "quote": quote, "fix": "Run them."}
+
+
+def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run, second):
+    started(run)
+    ((seat, text),) = second(wrong())
+    assert seat == "agent2"
+    for part in ("WARNING, mistake 1 (untested-claim): It ran no tests.", "'All tests pass.'", "None ran.", "Run them."):
+        assert part in text
+    assert [seat for seat, _ in second(wrong("watched"))] == ["agent2"]
+    (_, text), (seat, orch) = second(wrong())
+    assert "2 times" in text and seat == "orchestrator" and "board hold agent2" in orch
+    assert "untested-claim" in second.asked[-1].split("already told it got wrong")[1]
+    assert held(run) == {}
+
+
+def test_the_second_ai_reads_every_message_a_seat_got_once(run, second):
+    started(run)
+    said = {"role": "assistant", "content": "Everyone answered."}
+    second(rows=(
+        {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "pong from agent1"}},
+        {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": ["pong from agent3"]}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "content": "log"}},
+        {"type": "api-request-blob", "message": said},
+        {"type": "assistant", "message": said},
+    ))  # fmt: skip
+    new = second.asked[-1].split("# NEW\n")[1]
+    assert new == "TOLD: pong from agent1\nTOLD: pong from agent3\nSAID: Everyone answered.\n"
+
+
+def test_a_seat_that_could_not_be_told_is_told_later_once(run, second):
+    started(run)
+    second.works = False
+    second(wrong())
+    second.works = True
+    second.told.clear()
+    minder.tell(run)
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["agent2"]
+
+
+def test_an_orchestrator_that_could_not_be_told_of_a_repeat_is_told_later_once(run, second, monkeypatch):
+    started(run)
+    second(wrong())
+    send = minder.send
+    monkeypatch.setattr(minder, "send", lambda run, seat, *a: send(run, seat, *a) and seat != "orchestrator")
+    second(wrong())
+    monkeypatch.setattr(minder, "send", send)
+    second.told.clear()
+    minder.tell(run)
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["orchestrator"]
+
+
+def test_a_mistake_recorded_without_its_proof_is_told_too(run, second):
+    started(run)
+    board.change(run, lambda _: [board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", text="x", **wrong())])
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["agent2"]
+
+
+def test_a_seat_may_not_end_its_turn_on_a_mistake_it_has_not_answered(run, second):
+    started(run)
+    second.works = False
+    second(wrong())
+    assert team_stop.unfinished(run, "agent2") is None  # it was not told yet
+    second.works = True
+    minder.tell(run)
+    assert "mistake 1 has no answer" in team_stop.unfinished(run, "agent2")
+    assert b(run, "answer", "1", "ran them, 12 pass", "--seat", "agent1") == 1
+    assert b(run, "answer", "1", "ran them, 12 pass", "--seat", "agent2") == 0
+    assert team_stop.unfinished(run, "agent2") is None
+    assert '<li class="al-answered">' in (run / "board.html").read_text()
+    assert "It answered: ran them, 12 pass" in (run / "board.md").read_text()
+
+
+def test_only_a_call_the_second_reader_lets_stand_is_kept(monkeypatch):
+    read = []
+
+    def answer(model, text, fields):
+        read.append(text)
+        return [{"n": 1, "stands": False, "proof": "it ran them"}, {"n": 2, "stands": True, "proof": "it slept"}]
+
+    monkeypatch.setattr(checker, "answer", answer)
+    kept = checker.stands("EARLIER", "NEW", [wrong(), wrong("watched")])
+    assert [(m["kind"], m["proof"]) for m in kept] == [("watched", "it slept")]
+    assert "EARLIER\nNEW" in read[0]
+    assert checker.stands("", "", []) == [] and len(read) == 1
+
+
+def test_a_checked_part_and_its_mistakes_are_saved_together(run, second, monkeypatch):
+    started(run)
+    saved, change = [], board.change
+
+    def spy(run, build):
+        saved.append([e["op"] for e in change(run, build)])
+
+    monkeypatch.setattr(board, "change", spy)
+    second(wrong())
+    assert saved[0] == ["check", "mistake"]
+
+
+def test_the_first_reader_has_the_earlier_session_the_new_part_leaves_room_for(monkeypatch):
+    ran = "RAN: pytest\nRESULT: 41 passed\n" + "SAID: working on it\n" * 10_000  # the evidence, long before
+    assert "41 passed" in checker.prompt(ran, "SAID: the tests pass", "", [])
+    monkeypatch.setattr(checker, "WHOLE", 1000)
+    earlier = checker.prompt("y" * 5000 + "z" * 990, "n" * 10, "", []).split("# EARLIER")[1]
+    assert "z" * 990 in earlier and "y" not in earlier
+
+
+def test_a_model_that_never_answers_is_given_up_on(monkeypatch):
+    def hang(*args, timeout, **kw):
+        raise subprocess.TimeoutExpired("claude", timeout)
+
+    monkeypatch.setattr(checker.subprocess, "run", hang)
+    with pytest.raises(board.BoardError):
+        checker.ask("x")
+
+
+def test_the_board_and_the_report_card_show_the_mistakes(run, second):
+    started(run)
+    second(wrong())
+    md, page = (run / "board.md").read_text(), (run / "board.html").read_text()
+    assert "- mistake 1, agent2 on T1 (untested-claim): It ran no tests. The line: 'All tests pass.'. No answer yet." in md
+    assert "· 1 mistake |" in md and '<li class="al-mistake">mistake 1, agent2 on T1' in page
+    assert "x" in page and "checked: 1 mistake" not in page
+    assert "| checker |" not in md  # a script is no seat
+
+
+def test_a_struck_mistake_is_gone(run, second):
+    started(run)
+    second(wrong())
+    second(wrong())
+    assert b(run, "wrong", "2", "it had run them", "--seat", "agent2") == 1
+    assert b(run, "wrong", "9", "x", *ORCH) == 1
+    assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
+    second(wrong())
+    assert [(m["n"], m["times"]) for m in board.mistakes(run, board.read_events(run)[0])] == [(1, 1), (3, 2)]
+
+
+def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, monkeypatch, capsys):
+    started(run)
+    old = {"for_seat": "agent9", "kind": "watched", "what": "It slept.", "fix": "Stop.", "quote": "x", "run_id": "before"}
+    told = board.event("checker", "mistake", board.NO_TICKET, text="x") | old
+    struck = told | {"kind": "off-ticket"}
+    gone = board.event("orchestrator", "wrong", board.NO_TICKET, text="x", n=2) | {"run_id": "before"}
+    board.change(run, lambda _: [told, struck, gone])
+    second(wrong())
+    second(wrong())
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    capsys.readouterr()
+    team_start.main()
+    said = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "- watched (1 time, last by agent9): It slept. Instead: Stop.\n" in said
+    assert "- untested-claim (2 times, last by you): It ran no tests. Instead: Run them.\n" in said
+    assert "off-ticket" not in said
+
+
+def test_a_quote_that_is_not_there_is_no_mistake_and_nothing_is_read_twice(run, second):
+    started(run)
+    assert second(wrong(quote="I made this up")) == []
+    second()
+    assert second.asked[-1].split("# NEW")[1].count("All tests pass.") == 1
+
+
+def test_a_long_turn_is_read_to_its_start(run, second, monkeypatch):
+    started(run)
+    monkeypatch.setattr(checker, "PART", 100)
+    said = [{"type": "assistant", "message": {"role": "assistant", "content": f"line {i} {'x' * 60}"}} for i in range(4)]
+    second(rows=said)
+    new = [a.split("# NEW")[1] for a in second.asked]
+    assert [sum(f"line {i} " in n for n in new) for i in range(4)] == [1, 1, 1, 1]
+
+
+def test_a_piece_that_failed_is_read_again_and_the_ones_before_it_are_not(run, second, monkeypatch):
+    started(run)
+    monkeypatch.setattr(checker, "PART", 100)
+    read = []
+
+    def found(before, new, about, past):
+        read.append(new.split()[2])
+        if new.startswith("SAID: line 2") and read.count("2") == 1:
+            raise board.BoardError("no answer")
+        return []
+
+    monkeypatch.setattr(checker, "found", found)
+    said = [{"type": "assistant", "message": {"role": "assistant", "content": f"line {i} {'x' * 60}"}} for i in range(4)]
+    with pytest.raises(board.BoardError):
+        second(rows=said)
+    second(rows=({"type": "x"},))
+    assert read == ["0", "1", "2", "2", "3"]
+
+
+def test_a_piece_of_results_alone_is_the_evidence_for_the_next(run, second, monkeypatch):
+    started(run)
+    monkeypatch.setattr(checker, "PART", 100)
+    got = [{"type": "tool_result", "content": f"14 passed {'z' * 200}"}]
+    second(rows=({"message": {"role": "user", "content": got}}, {"message": {"role": "assistant", "content": "All pass."}}))
+    assert "14 passed" in second.asked[-1].split("# EARLIER")[1].split("# NEW")[0]
+
+
+def test_what_a_seat_said_is_read_whole(run, second):
+    started(run)
+    second(rows=({"message": {"role": "assistant", "content": f"{'x' * 5000} All tests pass. {'y' * 5000}"}},))
+    assert "All tests pass." in second.asked[-1]
+
+
+def test_the_second_ai_is_sent_no_secret(run, second):
+    started(run)
+    got = [{"type": "tool_result", "content": f"{'x' * 680} {KEY} {'z' * 2000}"}]  # cut in the middle of the key
+    second(rows=({"message": {"role": "user", "content": got}}, {"message": {"role": "assistant", "content": "ok"}}))
+    second()  # and from the part already checked
+    assert len(second.asked) == 2 and all("[secret hidden]" in a and KEY[:12] not in a for a in second.asked)
+
+
+def test_the_orchestrator_is_told_and_never_held(run, second):
+    assert second(wrong(), seat="orchestrator") and second(wrong(), seat="orchestrator")
+    assert held(run) == {}
+
+
+# -------------------------------------------------------------------------------- the PR watcher
+
+
+def test_a_message_that_went_and_was_not_seen_to_land_is_not_sent_again(run, monkeypatch):
+    for code, went in ((0, True), (3, True), (1, False), (2, False)):
+        done = subprocess.CompletedProcess([], code, "", "")
+        monkeypatch.setattr(minder.subprocess, "run", lambda *a, **kw: done)  # noqa: B023
+        assert minder.send(run, "agent2", "x") is went
+
+
+def test_a_strangers_words_are_not_passed_on(monkeypatch):
+    def comment(who, kind, role):
+        return {"url": "u", "body": f"{who} says", "authorAssociation": role, "author": {"__typename": kind, "login": who}}
+
+    said = [comment("bot", "Bot", "NONE"), comment("owner", "User", "OWNER"), comment("stranger", "User", "CONTRIBUTOR"),
+            comment("reader", "User", "MEMBER"), comment("unknown", "User", "COLLABORATOR"), comment("owner", "User", "OWNER"),
+            comment("keeper", "User", "MEMBER")]  # fmt: skip
+    said[1]["body"] = "owner says " + "x" * 5000
+    pages = {None: (said[:3], "p2"), "p2": (said[3:5], "p3"), "p3": (said[5:], None)}  # a thread of many replies
+
+    def graphql(variables, *a):
+        nodes, then = pages[variables.get("after")]
+        info = {"hasNextPage": then is not None, "endCursor": then}
+        return {"data": {"node": {"path": "a.py", "line": 1, "comments": {"nodes": list(nodes), "pageInfo": info}}}}
+
+    monkeypatch.setattr(board, "gh_graphql", graphql)
+    # GitHub's answers, by login: unknown's cannot be read
+    rights = {"owner": {"permission": "admin", "role_name": "admin"}, "reader": {"permission": "read", "role_name": "read"},
+             "keeper": {"permission": "write", "role_name": "maintain"}}  # fmt: skip
+    asked = []
+
+    def gh(argv, **kw):
+        login = argv[2].split("/")[-2]
+        asked.append(login)
+        return subprocess.CompletedProcess(argv, 0 if login in rights else 1, json.dumps(rights.get(login, {})), "")
+
+    monkeypatch.setattr(minder.subprocess, "run", gh)
+    text = minder.words("T_a", "/")
+    assert "bot says" in text and "owner says " + "x" * 5000 in text and "keeper says" in text
+    for login in ("stranger", "reader", "unknown"):
+        assert f"{login} says" not in text and f"{login}: (not a person" in text
+    assert sorted(asked) == ["keeper", "owner", "reader", "unknown"]  # once each, and never for a bot or a stranger
+    assert text.startswith("a.py:1\nbot: bot says") and text.index("bot says") < text.index("keeper says")

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# The orchestrator's last command: tell the Mac this team is finished. ./lane there sees it within seconds,
+# saves the session logs and the record, checks them, and then deletes this lane and its disk.
+#   lane-done
+set -euo pipefail
+[[ ${TEAM_SEAT-} == orchestrator ]] || { echo "lane-done: only the orchestrator ends the lane" >&2; exit 2; }
+psql -Xq -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" <<'SQL'
+insert into notes (team, key, value, by) values ('lane', 'lane-done', 'true', 'orchestrator')
+    on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();
+SQL
+echo "Signalled. The Mac will save everything and delete this lane in a couple of minutes. Stop here."

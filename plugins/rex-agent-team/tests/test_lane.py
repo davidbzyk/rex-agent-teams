@@ -1,0 +1,341 @@
+"""`./lane` and its helpers with stand-ins for Docker's cloud, its SSH and Postgres. A lane is deleted only when its copy passes every check."""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parents[1] / "docker-sandbox-environments"
+LOG = ".claude/projects/p/a.jsonl"
+GOOD = {LOG: b"log", "lane-saved/counts": b"events|5\n"}
+
+
+def copy_of(files, listed=None, link=None):
+    """The .tgz a lane sends: its files, and the checksums of those it says it sent."""
+    sums = {p: hashlib.sha256(b).hexdigest() for p, b in (files if listed is None else listed).items()}
+    files = files | {"lane-saved/files.sha256": "".join(f"{s}  {p}\n" for p, s in sums.items()).encode()}
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for path, body in files.items():
+            info = tarfile.TarInfo(path)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+        if link:
+            info = tarfile.TarInfo("link")
+            info.type, info.linkname = tarfile.SYMTYPE, link
+            tar.addfile(info)
+    return out.getvalue()
+
+
+def lane_in(tmp):
+    """The scripts that run on the Mac, in a folder with no one's own .env."""
+    for f in ("lane", "watch", "settings"):
+        shutil.copy(HERE / f, tmp)
+    shutil.copytree(HERE / "sync", tmp / "sync", ignore=shutil.ignore_patterns("*.log"))
+
+
+def fake(tmp, **commands):
+    """Stand-ins for commands, and an environment that finds them first."""
+    (tmp / "bin").mkdir()
+    for name, body in commands.items():
+        if not body:
+            (tmp / "bin" / name).symlink_to(shutil.which("true"))
+            continue
+        (tmp / "bin" / name).write_text(f"#!/bin/bash\n{body}\n")
+        (tmp / "bin" / name).chmod(0o755)
+    return {"PATH": f"{tmp}/bin:{os.environ['PATH']}", "HOME": str(tmp), "LANE_SAVED": str(tmp / "saved")}
+
+
+def end(tmp, tgz, ssh_exit=0):
+    """Run ./lane rm, saying no to "Delete anyway?", and return what it asked Docker to delete."""
+    lane_in(tmp)
+    (tmp / "tgz").write_bytes(tgz)
+    env = fake(
+        tmp,
+        sbx=f'echo "$*" >> {tmp}/sbx; [[ $* != *"ls --json"* ]] || echo \'[{{"name": "x", "id": "sbx_1"}}]\'',
+        ssh=f'[[ $* != *"bash -s" ]] || cat {tmp}/tgz; cat >/dev/null; exit {ssh_exit}',
+        psql='q=$(cat); [[ $q != *"count(*)"* ]] || echo 5',
+        createdb="", rex="", pkill="",
+    )  # fmt: skip
+    run = subprocess.run([tmp / "lane", "rm", "x"], check=False, input="y\nn\n", env=env, capture_output=True, text=True)
+    return [c for c in (tmp / "sbx").read_text().splitlines() if " rm " in c], run
+
+
+def test_a_good_copy_is_kept_and_the_lane_deleted(tmp_path):
+    deleted, run = end(tmp_path, copy_of(GOOD))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    (kept,) = (tmp_path / "saved").iterdir()
+    assert (kept / LOG).read_bytes() == b"log"
+
+
+@pytest.mark.parametrize(
+    "tgz, ssh_exit",
+    [
+        pytest.param(copy_of(GOOD), 255, id="the connection failed"),
+        pytest.param(copy_of(GOOD)[:60], 0, id="cut off"),
+        pytest.param(copy_of(GOOD, listed=GOOD | {LOG: b"other"}), 0, id="a file changed"),
+        pytest.param(copy_of(GOOD, listed=GOOD | {"gone": b""}), 0, id="a file is missing"),
+        pytest.param(copy_of(GOOD, listed={}), 0, id="no file is listed"),
+        pytest.param(copy_of(GOOD, link="/etc/passwd"), 0, id="a link"),
+        pytest.param(copy_of({LOG: b"log"}), 0, id="no counts"),
+        pytest.param(copy_of(GOOD | {"lane-saved/counts": b"events|6\n"}), 0, id="the record is short"),
+        pytest.param(copy_of(GOOD | {"lane-saved/session": b"0" * 36}), 0, id="no orchestrator log"),
+    ],
+)
+def test_a_bad_copy_never_deletes_the_lane(tmp_path, tgz, ssh_exit):
+    deleted, run = end(tmp_path, tgz, ssh_exit)
+    assert not deleted
+    assert "x was NOT deleted" in run.stderr
+
+
+def test_the_board_is_closed_while_docker_does_not_answer(tmp_path):
+    lane_in(tmp_path)
+    log, calls = tmp_path / "log", tmp_path / "calls"
+    env = fake(
+        tmp_path,
+        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > 60)) || exit 1; echo answered >> {log}; echo '[]'",
+        pkill=f"echo closed >> {log}",
+        sleep="", osascript="",
+    )  # fmt: skip
+    subprocess.run([tmp_path / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True)
+    assert log.read_text().split() == ["closed", "answered", "closed"]
+
+
+def test_watch_looks_up_the_orchestrators_pane_each_time(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / ".env").write_text("LANE_DB=mine\n")
+    log, calls = tmp_path / "log", tmp_path / "calls"
+    env = fake(
+        tmp_path,
+        psql=f"echo \"$*\" >> {tmp_path}/asked; echo >> {calls}; echo block:$(($(wc -l < {calls})))",
+        rex=f'echo "$5" >> {log}',
+        clear=f"(($(wc -l < {log}) < 2)) || kill $PPID",
+        tput="echo 80", pgrep="",
+    )  # fmt: skip
+    subprocess.run([tmp_path / "watch", "x"], check=False, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    first, second = log.read_text().split()[:2]
+    assert first != second
+    assert (tmp_path / "asked").read_text().startswith("-XqAt -d mine ")
+
+
+def test_lane_repo_refuses_a_folder_that_holds_another_repo(tmp_path):
+    env = fake(tmp_path)
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n")
+    for owner in ("one", "two"):
+        repo = tmp_path / owner / "project"
+        subprocess.run(["git", "init", "-q", repo], check=True, env=env)
+        subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", owner], check=True, env=env)
+
+    def lane_repo(owner):
+        return subprocess.run([HERE / "bin/lane-repo", f"file://{tmp_path}/{owner}/project"], check=False, env=env, capture_output=True, text=True)  # fmt: skip
+
+    env["LANE_SETUP"] = "echo \"$PWD\" > ~/set-up-in"
+    assert lane_repo("one").returncode == 0
+    assert (tmp_path / "set-up-in").read_text().strip().endswith("/workspace/project")
+    assert lane_repo("one").returncode == 0
+    other = lane_repo("two")
+    assert other.returncode == 1
+    assert "already holds" in other.stderr
+
+
+def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path):
+    lane_in(tmp_path)
+    calls, log = tmp_path / "calls", tmp_path / "log"
+    running = '[{"id": "sbx_1", "status": "running"}]'
+    env = fake(
+        tmp_path,
+        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > 61)) && echo '[]' || echo '{running}'",
+        psql="exit 1",
+        osascript=f'echo "$2" >> {log}',
+        sleep="", pkill="",
+    )  # fmt: skip
+    subprocess.run([tmp_path / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True)
+    said = log.read_text().splitlines()
+    assert "not been copied" in said[0]
+    assert "is deleted" in said[1]
+
+
+def up(tmp, dotenv, *args, given=None):
+    """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in."""
+    lane_in(tmp)
+    (tmp / ".env").write_text(dotenv)
+    (tmp / "secrets").write_text("#!/bin/bash\necho export KEY=stand-in\n")
+    (tmp / "secrets").chmod(0o755)
+    log = tmp / "log"
+    templates = '[{"name": "lane-20260101-000000"}, {"name": "img-20260101-000000"}]'
+    env = fake(
+        tmp,
+        sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
+            *"template ls"*) echo '{templates}' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) cat >> {log} ;; esac""",
+        psql="cat >/dev/null", ssh="cat >/dev/null", createdb="", rex="", pgrep="",
+    )  # fmt: skip
+    run = subprocess.run([tmp / "lane", "up", "x", *args], check=False, env=env | (given or {}), capture_output=True, text=True)
+    return (log.read_text() if log.exists() else ""), run
+
+
+@pytest.mark.parametrize(
+    "args, given, repo, ttl",
+    [
+        ([], {}, "owner/mine", "2h"),
+        (["owner/other"], {"LANE_TTL": "8h"}, "owner/other", "8h"),
+    ],
+    ids=["from .env", "the command line wins"],
+)
+def test_up_reads_the_build_from_env_file(tmp_path, args, given, repo, ttl):
+    did, run = up(tmp_path, 'LANE_REPO=owner/mine\nLANE_TTL=2h\nLANE_SETUP="make it"\nLANE_IMAGE=img\n', *args, given=given)
+    assert run.returncode == 0, run.stderr
+    assert f"create --name x -t img-20260101-000000 --static-mcp linear --ttl {ttl} " in did
+    assert f"</dev/null x {repo}\n" in did
+    assert "export KEY=stand-in\nexport LANE_SETUP=make\\ it\n" in did
+
+
+PROXY = "LANE_REPO=o/r\nLANE_PROXY=https://Box.example.ts.net:8317/\nLANE_PROXY_KEY=client\n"
+
+
+def test_a_lane_joins_the_network_of_your_own_proxy(tmp_path):
+    did, run = up(tmp_path, PROXY + "LANE_TAILSCALE_KEY=tskey-auth-x\n")
+    assert run.returncode == 0, run.stderr
+    (join,) = [c for c in did.split("\n> ") if "lane-join" in c]
+    (start,) = [c for c in did.split("\n> ") if "lane-start" in c]
+    assert join.endswith(" x box.example.ts.net\ntskey-auth-x")
+    assert "export LANE_PROXY=https://box.example.ts.net:8317\nexport LANE_PROXY_KEY=client\n" in start
+    assert "tskey" not in start
+    assert did.index("lane-join") < did.index("lane-start")
+
+
+@pytest.mark.parametrize(
+    "dotenv",
+    [PROXY, PROXY.replace(".example.ts.net", "") + "LANE_TAILSCALE_KEY=tskey-auth-x\n"],
+    ids=["half its settings", "a short name, which no lane could find"],
+)
+def test_a_proxy_that_cannot_work_starts_no_lane(tmp_path, dotenv):
+    did, run = up(tmp_path, dotenv)
+    assert run.returncode == 2
+    assert "create" not in did
+
+
+def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
+    env = fake(tmp_path, sudo=f'echo "$*" > {tmp_path}/sudo; cat > {tmp_path}/etc-codex')
+    agy = tmp_path / ".gemini/antigravity-cli/settings.json"
+    agy.parent.mkdir(parents=True)
+    agy.write_text('{"colorScheme": "dark"}')
+    (tmp_path / ".grok").mkdir()
+    old = '[network]\nhttp_compatibility = "http1.1"\n\n[model."grok-4.7-medium"]\nmodel = "old"\n\n[ui]\nscroll_speed = 50\n'
+    (tmp_path / ".grok/config.toml").write_text(old)
+    roster = HERE.parent / "lineups/mac-roster.json"
+    proxy = {"LANE_PROXY": "https://box.example.ts.net:8317", "LANE_PROXY_KEY": "client"}
+    run = subprocess.run([HERE / "bin/lane-proxy", roster], env=env | proxy, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+
+    shell = (tmp_path / ".lane-env").read_text()
+    for v in ("LANE_PROXY_KEY", "ANTHROPIC_AUTH_TOKEN", "DEEPSEEK_API_KEY", "GEMINI_API_KEY"):
+        assert f"export {v}=client\n" in shell
+    assert "export GOOGLE_GEMINI_BASE_URL=https://box.example.ts.net:8317\n" in shell
+    assert (tmp_path / "sudo").read_text() == "tee /etc/codex/config.toml\n"
+    codex = (tmp_path / "etc-codex").read_text()
+    assert 'base_url = "https://box.example.ts.net:8317/v1"\nenv_key = "LANE_PROXY_KEY"\n' in codex
+    assert json.loads(agy.read_text()) == {"colorScheme": "dark", "modelProvider": "gemini"}
+    grok = (tmp_path / ".grok/config.toml").read_text()
+    assert grok.startswith("[network]\n") and "[ui]\nscroll_speed = 50\n" in grok
+    assert grok.count('[model."grok-4.7-medium"]') == 1 and '"old"' not in grok
+    assert '[model."grok-4.7-medium"]\nmodel = "grok-4.7"\nbase_url = "https://box.example.ts.net:8317/v1"\n' in grok
+    before, after = json.loads(roster.read_text()), json.loads((tmp_path / ".lane-roster.json").read_text())
+    for was, now in zip(before["seats"], after["seats"], strict=True):
+        moved = "gemini-api://{model}" if was["cli"] == "agy" else "{model}"
+        assert now == was | {"command": was["command"].replace("{model}", moved)}
+    assert any(s["cli"] == "agy" for s in after["seats"])
+
+
+def test_a_row_saved_late_is_copied(tmp_path, pg_dsn, pg_cluster):
+    """Its number comes from before another copy, by when 150 later rows were already saved."""
+    lane_in(tmp_path)
+
+    def sql(dsn, text):
+        return subprocess.run(["psql", "-XqAt", "-d", dsn, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
+
+    name = "mac" + pg_dsn.split("/")[3].split("?")[0]
+    sql(pg_cluster, f"create database {name}")
+    mac = pg_cluster.replace("/postgres?", f"/{name}?")
+    env = fake(
+        tmp_path,
+        sbx="""echo '[{"name": "x", "id": "sbx_1"}]'""",
+        ssh=f"exec psql -XqAt -v ON_ERROR_STOP=1 -d '{pg_dsn}' -f -",
+        createdb="", pgrep="",
+    )  # fmt: skip
+    env["LANE_DB"] = mac
+
+    def copy():
+        subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
+
+    row = "insert into messages (team, body) select 't', '{}'"
+    late = subprocess.Popen(["psql", "-XqAt", "-d", pg_dsn], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    print(f"begin; {row}; select 'saving';", file=late.stdin, flush=True)
+    assert late.stdout.readline() == "saving\n"
+    sql(pg_dsn, f"{row} from generate_series(1, 150)")
+    copy()
+    late.communicate("commit;\n")
+    copy()
+    assert sql(mac, "select count(*) from messages") == sql(pg_dsn, "select count(*) from messages") == "151"
+
+
+ROW = "{0},ssh://{1}@sbx_cloud,ssh {1}@sbx_cloud,http://127.0.0.1:1/,t\n"
+
+
+def test_lanes_started_at_once_each_keep_a_row(tmp_path):
+    lane_in(tmp_path)
+    names = [f"l{i}" for i in range(3)]
+    listed = json.dumps([{"name": n, "id": f"sbx_{n}"} for n in names])
+    env = fake(tmp_path, sbx=f"echo '{listed}'", rex="")
+    shows = [subprocess.Popen([tmp_path / "lane", "show", n], env=env, stdout=subprocess.DEVNULL) for n in names]
+    assert all(p.wait() == 0 for p in shows)
+    rows = (tmp_path / "lanes.csv").read_text().splitlines()[1:]
+    assert sorted(r.split(",")[:2] for r in rows) == sorted([n, f"ssh://sbx_{n}@sbx_cloud"] for n in names)
+
+
+@pytest.mark.parametrize(("vm", "kept"), [("sbx_1", []), ("sbx_2", ["x"])], ids=["its own row", "a newer lane's row"])
+def test_deleting_a_lane_removes_only_its_own_row(tmp_path, vm, kept):
+    (tmp_path / "lanes.csv").write_text("lane,rex,ssh,board,updated\n" + ROW.format("x", vm) + ROW.format("y", "sbx_9"))
+    deleted, run = end(tmp_path, copy_of(GOOD))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    rows = (tmp_path / "lanes.csv").read_text().splitlines()[1:]
+    assert [r.split(",")[0] for r in rows] == [*kept, "y"]
+
+
+def test_a_lane_deleted_while_it_is_shown_keeps_no_row(tmp_path):
+    lane_in(tmp_path)
+    calls = tmp_path / "calls"
+    env = fake(  # the second look finds another VM by that name: the first was deleted in between
+        tmp_path,
+        sbx=f'echo >> {calls}; n=$(wc -l < {calls}); echo "[{{\\"name\\": \\"x\\", \\"id\\": \\"sbx_$n\\"}}]"',
+        rex="",
+    )  # fmt: skip
+    subprocess.run([tmp_path / "lane", "show", "x"], check=True, env=env, capture_output=True)
+    listed = tmp_path / "lanes.csv"
+    assert not listed.exists() or listed.read_text().splitlines()[1:] == []
+
+
+def test_a_list_in_a_missing_folder_fails_at_once(tmp_path):
+    lane_in(tmp_path)
+    env = fake(tmp_path, sbx='echo \'[{"name": "x", "id": "sbx_1"}]\'', rex="")
+    env["LANE_LIST"] = str(tmp_path / "missing" / "lanes.csv")
+    run = subprocess.run([tmp_path / "lane", "show", "x"], env=env, capture_output=True, text=True, timeout=10)
+    assert run.returncode == 0  # the lane goes on starting
+    assert "is not a folder this can write to" in run.stderr
+
+
+def test_a_row_is_not_dropped_when_docker_does_not_answer(tmp_path):
+    lane_in(tmp_path)
+    calls = tmp_path / "calls"
+    env = fake(  # Docker answers show's lookup, then fails
+        tmp_path,
+        sbx=f'echo >> {calls}; (( $(wc -l < {calls}) == 1 )) || exit 1; echo \'[{{"name": "x", "id": "sbx_1"}}]\'',
+        rex="",
+    )  # fmt: skip
+    run = subprocess.run([tmp_path / "lane", "show", "x"], env=env, capture_output=True, text=True, timeout=10)
+    assert "Docker did not say which VM x is" in run.stderr

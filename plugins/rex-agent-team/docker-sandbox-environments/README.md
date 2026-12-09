@@ -1,0 +1,83 @@
+# Cloud lanes
+
+A lane is one VM in Docker's cloud (8 CPUs and 16 GB, unless you say otherwise) with one repo in it and the whole agent team open in Rex. The agents don't run on your Mac: you watch their terminals in its Rex app, and it keeps a copy of their record. When the team is finished, it ends its own lane, and your Mac keeps the logs. **A running lane spends Docker credits, working or not.**
+
+```
+./lane up <lane> [owner/repo]     # start one, in about a minute; prints the address to open in Rex
+./lane board <lane>               # open its board in your browser
+./lane ls                         # what is running; lanes.csv keeps each lane's ssh address and board link
+./lane rm <lane>                  # end one yourself: save its logs, check them, delete it
+```
+
+- [Starting a lane](docs/starting.md): opening a lane in Rex, who can read your keys, changing the image
+- [Ending a lane](docs/ending.md): how a lane ends, what is saved and where
+- [Fixing problems](docs/problems.md): what you see, why, and what to do
+
+## Set up, once per Mac
+
+You need an Apple silicon Mac, a git clone of this repo, Docker, Docker's [`sbx`](https://docs.docker.com/ai/sandboxes/) command, the Rex app and its `rex` command, `jq`, Postgres 18 running on the Mac, and `gh` signed in. Run everything from this folder, `plugins/rex-agent-team/docker-sandbox-environments`, in the clone: an installed plugin's folder is replaced at each update, and your keys in it would go too.
+
+1. Sign in to Docker and let SSH reach its cloud. The second command adds one `Include` line to `~/.ssh/config`.
+   ```
+   sbx login
+   sbx --cloud setup ssh
+   ```
+2. Make your settings file, `.env`, and fill it in. The [next section](#your-settings) says what goes in it.
+   ```
+   cp .env.example .env && chmod 600 .env
+   ```
+3. Give lanes your keys. A lane gets them only when it is created, so do this first.
+   ```
+   ./secrets
+   ```
+4. Build the image and upload it.
+   ```
+   ./build
+   ./lane upload
+   ```
+
+Then [start one](docs/starting.md#start-one).
+
+## Your settings
+
+Everything about your build is in `.env`, which git ignores. Only `LANE_REPO` and a key for each model you use are needed. [`.env.example`](.env.example) explains every setting.
+
+| To choose | Set |
+|---|---|
+| The GitHub repo a lane clones | `LANE_REPO=owner/my-repo` |
+| What to run in the fresh clone | `LANE_SETUP="make install"` |
+| How a ticket is reviewed before its first push | `LANE_REVIEW="make review"` |
+| Which agents to leave out | `LANE_WITHOUT=neon,hydrogen,grok` |
+| Your API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` |
+| Your own CLI API proxy | `LANE_PROXY`, `LANE_PROXY_KEY`, `LANE_TAILSCALE_KEY` ([below](#your-own-cli-api-proxy)) |
+
+GitHub needs no setting: `./secrets` uses your `gh` sign-in.
+
+**Python:** the team's own scripts need 3.14, which Docker's image has. If your repo has a `uv.lock`, its code runs on the version it asks for, which `uv` installs.
+
+**Browser:** every agent has a headless one, `lane-browser`. It is signed in to nothing.
+
+**Second AI:** it runs inside the lane, on the lane's own Claude login (your proxy, when the lane uses one), and what it calls out is part of the record your Mac copies. See [A second AI checks every seat](../../../README.md#a-second-ai-checks-every-seat).
+
+## Your own CLI API proxy
+
+Optional. If you run a proxy that answers with your CLI logins, such as [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), lanes can call it over [Tailscale](https://tailscale.com). Every agent then uses it, with its one key, and the lane gets no other model key or login. A GitHub token that `local/secrets` hands over still goes in. It has to answer every model in the roster. Antigravity calls it as the Gemini API, so its models get a `gemini-api://` name in the lane.
+
+1. In Tailscale's [access controls](https://login.tailscale.com/admin/acls), make a tag for lanes and let it reach only the proxy:
+   ```
+   "tagOwners": {"tag:lanes": ["autogroup:admin"]},
+   "grants": [
+     {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+     {"src": ["tag:lanes"], "dst": ["<the proxy's Tailscale IP>"], "ip": ["tcp:8317"]},
+   ],
+   ```
+   **Take out the rule Tailscale starts you with**, from `*` to `*`. With it, an agent in a lane can reach every machine you have. If other machines of yours have tags, give those their own rules.
+2. Make an [auth key](https://login.tailscale.com/admin/settings/keys): **Reusable**, **Ephemeral**, and tagged `tag:lanes`. It lasts 90 days at most.
+3. Put all three in `.env`:
+   ```
+   LANE_PROXY=https://my-server.my-tailnet.ts.net:8317
+   LANE_PROXY_KEY=<a key the proxy gives its users>
+   LANE_TAILSCALE_KEY=tskey-auth-...
+   ```
+
+Every new lane uses them. To stop, empty `LANE_PROXY`. A lane that is already running keeps its access until you end it. An image from before this needs a new `./build && ./lane upload`.
