@@ -125,7 +125,7 @@ class FileStore:
         """A CLI session the seat started, a line of sessions.jsonl; a resumed one keeps its first line."""
         path, row = self.run / "sessions.jsonl", {"seat": seat, "session_id": session}
         try:
-            seen = path.read_text().split("\n")
+            seen = path.read_text(errors="replace").split("\n")  # a write cut mid-character spoils only its line
         except OSError:
             seen = []
         for ln in seen:

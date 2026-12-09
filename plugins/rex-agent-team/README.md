@@ -20,7 +20,7 @@ The deeper setup pages are [docs/mac.md](docs/mac.md), [docs/server.md](docs/ser
 1. **A launcher starts the seats.** It reads a lineup (which seats, which session, where the record lives) and a roster (which model and command each seat runs). It types each seat's start line and nothing else. Run again, it starts only the seats that are missing and leaves running ones alone, so the same command also brings a team back.
 2. **You kick off the orchestrator.** In the `orchestrator` seat you type a slash command with what you want done. The orchestrator turns it into tickets, hands them out by model, approves plans and diffs, and grades what comes back.
 3. **Seats work through the board.** A seat takes a ticket, writes a plan and waits for approval, builds in its own worktree, opens a PR and puts the ticket back for review. `board.py` and `team.py` know which seat and run they are in from `TEAM_SEAT` and `TEAM_RUN`, which the launcher sets in every seat.
-4. **The record stays.** The board, comments, logbook, ledger and messages live in Postgres and roll from run to run. Without Postgres they live in the run folder as files. Either way a restart loses nothing but the agents' conversations.
+4. **The record stays.** The board, comments, logbook, ledger and messages live in Postgres and roll from run to run. Without Postgres they live in the run folder as files. Either way a restart loses nothing but the agents' conversations, and those are saved by each CLI: every session a seat starts, clears or restarts is recorded (the `sessions` table, or `sessions.jsonl` in the run folder), so each saved log can be matched to its seat.
 
 ## Before you run it
 

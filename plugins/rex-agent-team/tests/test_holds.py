@@ -404,6 +404,26 @@ def test_pi_takes_a_hidden_result_of_any_size(tmp_path, monkeypatch):
     assert r.stdout.split() == ["1200000", "hid"], r.stderr[-500:]
 
 
+def test_pi_tells_each_new_session_its_seat_once(tmp_path, monkeypatch):
+    if not node_loads_ts():
+        pytest.skip("no node here that loads a .ts file, as pi.ts needs")
+    shutil.copy(PLUGIN / "hooks" / "pi.ts", tmp_path / "pi.ts")
+    run = tmp_path / "run"  # stands in for the hooks: notes each call's session
+    run.write_text(f"#!/bin/sh\ncat >>'{tmp_path / 'calls'}'\necho >>'{tmp_path / 'calls'}'\n")
+    run.chmod(0o755)
+    load = (
+        f"const pi = (await import({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
+        " pi({ on: (name, f) => { on[name] = f; } });"
+        " const ctx = (s) => ({ cwd: '/', sessionManager: { getSessionId: () => s, getSessionFile: () => '' } });"
+        " for (const s of ['s1', 's1', 's2', 's2']) on.before_agent_start({}, ctx(s));"
+    )
+    monkeypatch.setenv("TEAM_RUN", str(tmp_path))
+    r = subprocess.run(["node", "--input-type=module", "-e", load], capture_output=True, text=True, timeout=20)
+    assert r.returncode == 0, r.stderr[-500:]
+    calls = [json.loads(ln)["session_id"] for ln in (tmp_path / "calls").read_text().splitlines()]
+    assert calls == ["s1", "s2"]
+
+
 def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():
     def line(command):
         return orchestra.seat_command(command, "r", "agent1")

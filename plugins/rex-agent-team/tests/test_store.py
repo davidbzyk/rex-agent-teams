@@ -180,3 +180,12 @@ def test_a_resumed_session_is_kept_once_and_a_new_one_after_it(tmp_path, request
     else:
         rows = [(r["seat"], r["session_id"]) for r in map(json.loads, (tmp_path / "sessions.jsonl").read_text().splitlines())]
     assert rows == [("agent3", "a"), ("agent3", "b"), ("orchestrator", "a")]
+
+
+def test_a_session_file_cut_mid_character_still_takes_sessions(tmp_path):
+    (tmp_path / "sessions.jsonl").write_bytes(b'{"seat": "agent3", "session_id": "a"}\n{"seat": "\xc3')
+    st = store.FileStore(tmp_path)
+    st.add_session("agent3", "a")
+    st.add_session("agent3", "b")
+    lines = (tmp_path / "sessions.jsonl").read_bytes().splitlines()
+    assert len(lines) == 3 and json.loads(lines[2])["session_id"] == "b"
