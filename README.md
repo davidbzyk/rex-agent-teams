@@ -1,5 +1,7 @@
 # rex-agent-teams
 
+[![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/davidbzyk/rex-agent-teams?utm_source=oss&utm_medium=github&utm_campaign=davidbzyk%2Frex-agent-teams&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
+
 Run a whole team of coding agents in the [Rex](https://superlogical.com/rex) terminal, on your Mac, on a Linux server, or in throwaway VMs in Docker's cloud, and watch every one of them work from the Rex app.
 
 One agent is the orchestrator: it hands out the tickets, checks the work and merges the PRs. The others are seats, any mix of Claude Code, Codex, Antigravity, Grok and Pi, each in its own Rex terminal. They share a board, send each other messages, and leave a record of the run. The orchestrator grades each agent, so you can see which model does what best.

@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- GitHub social preview, 1280×640. Render: open at 1280×640 and screenshot the svg to social-card.png. -->
+<meta charset="utf-8">
+<style>*{margin:0}body{background:#0d1117}svg{display:block}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640"
+     font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/><stop offset="1" stop-color="#161b22"/>
+    </linearGradient>
+    <style>
+      .pane{fill:#0b0f14;stroke:#30363d;stroke-width:2}
+      .bar{fill:#161b22}
+      .name{fill:#e6edf3;font-size:19px;font-weight:700}
+      .line{fill:#8b949e;font-size:16px}
+      .ok{fill:#3fb950}.run{fill:#d29922}.msg{fill:#58a6ff}
+    </style>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+
+  <!-- left: the pitch -->
+  <text x="72" y="150" fill="#e6edf3" font-size="58" font-weight="800">rex-agent-teams</text>
+  <text x="72" y="214" fill="#c9d1d9" font-size="27">A whole team of coding agents,</text>
+  <text x="72" y="252" fill="#c9d1d9" font-size="27">each in its own terminal.</text>
+  <text x="72" y="326" fill="#8b949e" font-size="21">One orchestrator hands out tickets,</text>
+  <text x="72" y="356" fill="#8b949e" font-size="21">checks the work and merges the PRs.</text>
+  <text x="72" y="410" fill="#8b949e" font-size="21">On your Mac, a Linux server,</text>
+  <text x="72" y="440" fill="#8b949e" font-size="21">or throwaway cloud VMs.</text>
+  <rect x="72" y="500" width="500" height="74" rx="10" fill="#1f2a1f" stroke="#3fb950" stroke-width="2"/>
+  <text x="94" y="531" fill="#3fb950" font-size="21" font-weight="700">Trace to Skill to Eval</text>
+  <text x="94" y="559" fill="#c9d1d9" font-size="17">optional: logs into skills and Harbor evals</text>
+
+  <!-- right: the team as terminal panes -->
+  <g transform="translate(640 64)">
+    <rect class="pane" width="568" height="150" rx="10"/>
+    <rect class="bar" x="1" y="1" width="566" height="38" rx="9"/>
+    <circle cx="22" cy="20" r="7" class="msg"/>
+    <text x="40" y="27" class="name">orchestrator</text>
+    <text x="20" y="72" class="line"><tspan class="ok">✓</tspan> merged #41 · graded seat-2 A</text>
+    <text x="20" y="100" class="line"><tspan class="msg">→</tspan> seat-4: take the board ticket</text>
+    <text x="20" y="128" class="line"><tspan class="run">●</tspan> 5 seats busy · 0 waiting</text>
+  </g>
+  <g class="line">
+    <g transform="translate(640 230)">
+      <rect class="pane" width="276" height="104" rx="10"/><rect class="bar" x="1" y="1" width="274" height="36" rx="9"/>
+      <circle cx="22" cy="19" r="7" class="run"/><text x="38" y="26" class="name">Claude Code</text>
+      <text x="18" y="72">writing the migration</text>
+    </g>
+    <g transform="translate(932 230)">
+      <rect class="pane" width="276" height="104" rx="10"/><rect class="bar" x="1" y="1" width="274" height="36" rx="9"/>
+      <circle cx="22" cy="19" r="7" class="ok"/><text x="38" y="26" class="name">Codex</text>
+      <text x="18" y="72">PR ready, 0 threads</text>
+    </g>
+    <g transform="translate(640 350)">
+      <rect class="pane" width="276" height="104" rx="10"/><rect class="bar" x="1" y="1" width="274" height="36" rx="9"/>
+      <circle cx="22" cy="19" r="7" class="run"/><text x="38" y="26" class="name">Antigravity</text>
+      <text x="18" y="72">fixing review finding</text>
+    </g>
+    <g transform="translate(932 350)">
+      <rect class="pane" width="276" height="104" rx="10"/><rect class="bar" x="1" y="1" width="274" height="36" rx="9"/>
+      <circle cx="22" cy="19" r="7" class="run"/><text x="38" y="26" class="name">Grok</text>
+      <text x="18" y="72">running the tests</text>
+    </g>
+    <g transform="translate(640 470)">
+      <rect class="pane" width="568" height="104" rx="10"/><rect class="bar" x="1" y="1" width="566" height="36" rx="9"/>
+      <circle cx="22" cy="19" r="7" class="msg"/><text x="38" y="26" class="name">Pi</text>
+      <text x="18" y="72">asking the orchestrator about the schema</text>
+    </g>
+  </g>
+</svg>
