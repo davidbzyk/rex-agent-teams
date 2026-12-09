@@ -6,6 +6,8 @@ Run a whole team of coding agents in the [Rex](https://superlogical.com/rex) ter
 
 One agent is the orchestrator: it hands out the tickets, checks the work and merges the PRs. The others are seats, any mix of Claude Code, Codex, Antigravity, Grok and Pi, each in its own Rex terminal. They share a board, send each other messages, and leave a record of the run. The orchestrator grades each agent, so you can see which model does what best.
 
+![A team at work in Rex: the orchestrator on the left, ten seats beside it, and the cloud lanes in the sidebar](docs/images/team-in-rex.png)
+
 ## Where a team runs
 
 | | Where the agents run | Use it for | Start here |
