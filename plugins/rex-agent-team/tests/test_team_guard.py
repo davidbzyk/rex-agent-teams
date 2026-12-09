@@ -530,5 +530,8 @@ def test_a_search_of_the_whole_disk_is_refused_with_or_without_a_pattern(run, co
 
 
 @pytest.mark.parametrize("command", ["rg --files docs", "rg --type-list", "rg -n x docs"])
-def test_a_search_of_the_project_folder_passes(run, command):
-    assert guard(bash(command, str(Path.home() / "work")), run) is None
+def test_a_search_of_the_project_folder_passes(run, command, tmp_path, monkeypatch):
+    # A repo of its own under a home of its own: a real ~/work without .git (as on CI runners) is too wide.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "work" / ".git").mkdir(parents=True)
+    assert guard(bash(command, str(tmp_path / "work")), run) is None
