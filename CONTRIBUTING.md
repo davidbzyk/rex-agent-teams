@@ -1,10 +1,10 @@
 # Contributing
 
-Thanks for helping. Bug reports, fixes, new lineups for other machines and better docs are all welcome.
+Thanks for helping. Issues are welcome: bug reports, questions, and ideas for lineups on other machines or better docs. Pull requests are open to collaborators only for now, so describe a change in an issue rather than opening a PR.
 
 ## Before you start
 
-- For anything bigger than a small fix, open an issue first and say what you want to change and why. It saves you building something that doesn't fit.
+- Open an issue and say what you want changed and why.
 - Security problems go through private reporting, as [SECURITY.md](SECURITY.md) describes, never a public issue.
 
 ## Running the tests
@@ -32,7 +32,7 @@ CI does not run the tests, to save its minutes: run the suite yourself before yo
 
 ## Lineups and rosters
 
-A new lineup for another kind of machine is a good first contribution. Put the machine's description in `host`, keep its models in its own roster file, and check `launch/<setup> --dry-run` prints the tabs you expect.
+A lineup for another kind of machine is a good issue to open. A lineup puts the machine's description in `host` and keeps its models in its own roster file, and `launch/<setup> --dry-run` prints the tabs it would open.
 
 ## Code of conduct
 

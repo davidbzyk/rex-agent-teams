@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The README shows a team at work in Rex, `docs/images/team-in-rex.png`. CONTRIBUTING says issues are welcome and pull requests are open to collaborators only for now.
 - Pull requests from this repository's own branches get two AI reviews on GitHub's hosted runners, the code-review action and Open Code Review, both pinned by commit, each skipped while its card is Off in Settings, Plugins. Drafts, Dependabot and pull requests from forks are not reviewed (forks get no secrets). The README shows a CodeRabbit reviews badge. The repo has a 1280×640 social preview card, `docs/images/social-card.png`, made from `social-card.html`. The project-folder search test no longer passes only where `~/work` is missing: it makes its own home with a repo in `work`.
 - The learning loop names Trace to Skill to Eval. The overview and life-of-a-lane pictures say it turns what went right and wrong into skills and into Harbor evals, and the architecture page says the logs are converted for it when `.env` sets `LANE_CONVERT`.
 - The README has a section on the second AI, with a real call from a cloud lane. The issue-to-merge picture has a Second AI row and shows that `board ready` gates the merge, and the inside-a-lane picture names the second AI among the hooks.
