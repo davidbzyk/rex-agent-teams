@@ -533,5 +533,6 @@ def test_a_search_of_the_whole_disk_is_refused_with_or_without_a_pattern(run, co
 def test_a_search_of_the_project_folder_passes(run, command, tmp_path, monkeypatch):
     # A repo of its own under a home of its own: a real ~/work without .git (as on CI runners) is too wide.
     monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / "work" / ".git").mkdir(parents=True)
+    for folder in (".git", "docs"):  # docs exists, so the search reaches the guard's check
+        (tmp_path / "work" / folder).mkdir(parents=True)
     assert guard(bash(command, str(tmp_path / "work")), run) is None
