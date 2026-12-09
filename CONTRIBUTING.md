@@ -19,7 +19,7 @@ or, with your own environment, `python3 -m pytest -q plugins/rex-agent-team/test
 
 The Postgres tests make a throwaway cluster with `initdb` in a temp folder, listening on a unix socket only. Without Postgres server binaries on your machine, those tests skip. The tests use fakes for the agent CLIs, cmux, tmux and Tailscale, so they run anywhere.
 
-CI does not run the tests, to save its minutes: run the suite yourself before you open or update a PR.
+CI does not run the tests, to save its minutes: run the suite yourself before you open or update a PR. CI runs only the two AI review workflows, and only on branches of this repository, since a fork's PR gets no secrets.
 
 ## Making a change
 
