@@ -2,8 +2,8 @@
 
 **Usually you do nothing.** The team's brief tells it that the lane is temporary. When its work is finished, or you tell the orchestrator to wind down, it pushes its branches, puts a handoff in Linear or GitHub, and runs `lane-done`. Your Mac does the rest, in about two minutes:
 
-1. Saves every Rex pane's screen and scrollback, then stops the team, so the logs stop changing.
-2. Copies every seat's session logs and pane, the run folder, and any work that was not pushed.
+1. Saves each Rex pane's screen and scrollback that it can read, then stops the team, so the logs stop changing. A pane it cannot read is left out, and doesn't stop the lane being saved and deleted.
+2. Copies every seat's session logs, the panes, the run folder, and any work that was not pushed.
 3. Checks the copy: every file against its checksum in the lane, and the board and messages against the lane's own count.
 4. Deletes the lane.
 5. Converts the logs to ATIF, one shared format for every CLI's logs, if `.env` sets `LANE_CONVERT`.
@@ -31,7 +31,7 @@ Each lane gets a folder in `~/.local/share/rex-lanes` (or `LANE_SAVED`), named `
 | `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.pi/` | each CLI's session logs |
 | `.local/state/rex-agent-team/` | the run folder: plans, handoffs, messages |
 | `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
-| `lane-saved/panes/` | each Rex pane as HTML, named by its seat's window, as it looked before the team stopped |
+| `lane-saved/panes/` | each Rex pane that could be read, as HTML, named by its seat's window, as it looked before the team stopped |
 | `atif/` | the converted logs |
 
 The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` table says which session logs are whose: `agents` lists each seat's CLI sessions, oldest first, as `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, so `select name, agents from lane` matches every log to its seat. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.

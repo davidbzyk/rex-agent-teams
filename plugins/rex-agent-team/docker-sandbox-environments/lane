@@ -148,9 +148,12 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
         fi
         if [[ -z $why ]] && ((SECONDS > ${LANE_IDLE:-1200})); then
             echo "$(date) $1 has had nothing new for $SECONDS seconds: poking its orchestrator"
-            poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, wind down and run lane-done. If not, say on the board what each seat is doing, and get the stuck ones going." ||
+            if poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, wind down and run lane-done. If not, say on the board what each seat is doing, and get the stuck ones going."; then
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator was poked"
+            else
                 echo "$(date) could not reach $1's orchestrator"
-            tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator was poked"
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator could NOT be reached"
+            fi
             SECONDS=0
         fi
         [[ -n $why ]] || sleep 10

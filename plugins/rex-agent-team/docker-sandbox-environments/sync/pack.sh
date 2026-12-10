@@ -25,17 +25,21 @@ for p in $(pgrep -x claude || true); do
 done
 
 # Each pane's screen and scrollback as its seat left it, named by its window (the seat), while the seats still run.
+# A save that is tried again keeps what an earlier try captured: by then the seats may be stopped, or Rex gone.
 panes() {
-    local s names b w f
-    rm -rf "$keep/panes" && mkdir -p "$keep/panes"
+    local s names list b w f failed=0
+    mkdir -p "$keep/panes"
     for s in $(rex --autostart=false ls -q --short=false); do  # a lane with no Rex server has no panes
-        names=$(rex window ls -s "$s" --json | jq -c '[.windows[] | {(.window_id): .label}] | add // {}') || continue
-        rex block ls -s "$s" --json | jq -r --argjson n "$names" '.blocks[] | [.block_id, ($n[.window_id] // "pane")] | @tsv' |
-            while IFS=$'\t' read -r b w; do
-                f=$keep/panes/${w//[^A-Za-z0-9_-]/_}-${b##*-}.html
-                rex capture -b "$b" --format html > "$f" || rm -f "$f"
-            done
+        names=$(rex window ls -s "$s" --json | jq -c '[.windows[] | {(.window_id): .label}] | add // {}') &&
+            list=$(rex block ls -s "$s" --json | jq -r --argjson n "$names" '.blocks[] | [.block_id, ($n[.window_id] // "pane")] | @tsv') ||
+            { failed=1; continue; }
+        while IFS=$'\t' read -r b w; do
+            [[ -n $b ]] || continue
+            f=$keep/panes/${w//[^A-Za-z0-9_-]/_}-${b##*-}.html
+            if rex capture -b "$b" --format html > "$f.part"; then mv "$f.part" "$f"; else rm -f "$f.part"; failed=1; fi
+        done <<<"$list"
     done
+    return "$failed"
 }
 panes || echo "some panes could not be captured; the logs still are"
 

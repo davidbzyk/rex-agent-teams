@@ -42,6 +42,8 @@ Then [start one](docs/starting.md#start-one).
 
 Everything about your build is in `.env`, which git ignores. Only `LANE_REPO` and a key for each model you use are needed. [`.env.example`](.env.example) explains every setting.
 
+**A quiet lane:** your Mac stays connected to a running lane, however quiet, so it keeps billing and a late `lane-done` still ends it. With nothing new in its record for `LANE_IDLE` seconds (1200 by default), your Mac types a nudge to its orchestrator and shows a notification, and again each time that passes. When a lane ends, each pane it can read is saved as HTML in `lane-saved/panes/` (see [Ending a lane](docs/ending.md)).
+
 | To choose | Set |
 |---|---|
 | The GitHub repo a lane clones | `LANE_REPO=owner/my-repo` |
