@@ -1010,6 +1010,7 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
 
 
 def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})  # every pane idle
     assert minder.counts(run) == ""  # nothing to take, nothing held: no line at all
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
     line = minder.counts(run)
@@ -1026,6 +1027,7 @@ def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, 
 
 
 def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
     gate = board.before_take
 
@@ -1037,3 +1039,19 @@ def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
     monkeypatch.setattr(board, "before_take", own_pr_first)
     line = minder.counts(run)
     assert "1 free seat(s) with a ticket they may take: agent2" in line
+
+
+def test_a_seat_whose_pane_is_busy_is_not_counted_free(run, monkeypatch):
+    assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
+    state = {"agent1": "busy", "agent2": "idle", "agent3": "idle"}
+    roster = type("R", (), {"agents": [type("A", (), {"tab": t}) for t in state]})
+    monkeypatch.setattr(minder.team, "run_roster", lambda run_: roster)
+    monkeypatch.setattr(minder.team, "terminal", lambda roster_: None)
+    monkeypatch.setattr(minder.team, "pane_state", lambda tmux, a: state[a.tab])
+    assert "1 free seat(s) with a ticket they may take: agent2" in minder.counts(run)  # assign refuses a busy pane
+
+
+def test_a_minder_message_that_went_but_was_not_logged_counts_as_sent(run, monkeypatch):
+    went = type("R", (), {"returncode": minder.team.UNLOGGED, "stdout": "", "stderr": "sent, but cannot log"})
+    monkeypatch.setattr(minder.subprocess, "run", lambda *a, **kw: went)
+    assert minder.send(run, "orchestrator", "PR 7 is clear") is True  # its board row is written: no resend

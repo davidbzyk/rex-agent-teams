@@ -108,7 +108,7 @@ def send(run: Path, seat: str, text: str, by: str = "minder") -> bool:
     r = subprocess.run(argv, input=text, capture_output=True, text=True, check=False)
     if r.returncode:
         complain(f"{seat}: {(r.stderr or r.stdout).strip()}")
-    return r.returncode in (0, team.UNSEEN)
+    return r.returncode in (0, team.UNSEEN, team.UNLOGGED)
 
 
 def record(run: Path, op: str, text: str, **fields: Any) -> None:
@@ -204,6 +204,17 @@ def assignable(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool
     return t is not None
 
 
+def ready(run: Path) -> set[str]:
+    """The seats whose pane `team assign` would type into now: not missing, busy or blocked.
+    None of them when the panes cannot be read, as assign could not reach them either."""
+    try:
+        roster = team.run_roster(run)
+        tmux = team.terminal(roster)
+        return {a.tab for a in roster.agents if team.pane_state(tmux, a) not in ("missing", "busy", "blocked")}
+    except (team.TeamError, OSError):
+        return set()
+
+
 def counts(run: Path) -> str:
     """The orchestrator's line of counts, or "" when every count is zero."""
     events, seats = board.read_events(run)[0], board.roster(run)
@@ -213,6 +224,9 @@ def counts(run: Path) -> str:
         s for s, r in seats.items()
         if r.get("role") != "orchestrator" and s not in holding and assignable(run, s, tickets)
     ]  # fmt: skip
+    if free:  # read the panes once, and only when a seat could be named
+        typable = ready(run)
+        free = [s for s in free if s in typable]
     quiet = [f"{t['id']} ({t['seat']})" for t in tickets.values() if board.quiet(t, at)]
     late = sorted(
         {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
