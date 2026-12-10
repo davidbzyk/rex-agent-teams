@@ -42,6 +42,8 @@ Then [start one](docs/starting.md#start-one).
 
 Everything about your build is in `.env`, which git ignores. Only `LANE_REPO` and a key for each model you use are needed. [`.env.example`](.env.example) explains every setting.
 
+**A quiet lane:** your Mac stays connected to a running lane, however quiet, so it keeps billing and a late `lane-done` still ends it. With nothing new in its record for `LANE_IDLE` seconds (1200 by default), your Mac types a nudge to its orchestrator and shows a notification, and again each time that passes. When a lane ends, each pane it can read is saved as HTML in `lane-saved/panes/` (see [Ending a lane](docs/ending.md)).
+
 | To choose | Set |
 |---|---|
 | The GitHub repo a lane clones | `LANE_REPO=owner/my-repo` |
@@ -55,7 +57,14 @@ GitHub needs no setting: `./secrets` uses your `gh` sign-in.
 
 **Python:** the team's own scripts need 3.14, which Docker's image has. If your repo has a `uv.lock`, its code runs on the version it asks for, which `uv` installs.
 
-**Browser:** every agent has a headless one, `lane-browser`. It is signed in to nothing.
+**Browser:** every agent has a headless one, `lane-browser`. It is signed in to nothing until you hand it your own sign-ins, one admin and one ordinary user, which the brief tells every seat to load. On your Mac, sign in to the site in a visible browser (with its two-factor step) and save it, once for each user:
+
+```
+PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 open --headed https://<site>
+PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 state-save local/auth-admin.json
+```
+
+The same with `user` and `local/auth-user.json`. `local/` stays out of git. After `./lane up`, copy both in: `sbx --cloud cp local/auth-admin.json <lane>:/home/agent/auth-admin.json` (and the user one), then `sbx --cloud exec <lane> chmod 600 /home/agent/auth-admin.json /home/agent/auth-user.json`, as a cloud copy drops permissions. Each file is a live session that any seat can use, and some sites tie a session to the machine or address that made it. A lane's save never takes them.
 
 **Second AI:** it runs inside the lane, on the lane's own Claude login (your proxy, when the lane uses one), and what it calls out is part of the record your Mac copies. See [A second AI checks every seat](../../../README.md#a-second-ai-checks-every-seat).
 

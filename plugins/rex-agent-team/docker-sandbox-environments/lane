@@ -112,10 +112,19 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     [[ ! -d $dir/atif ]] || echo "Converted its logs to ATIF in $dir/atif"
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
-# Two ways a connection from here, this or the board's, costs money: it puts off the time Docker stops a lane, and it
-# wakes a stopped one. So this closes both after an hour (LANE_IDLE seconds) with nothing new copied, and it asks Docker
-# whether the lane is running before every connection. While Docker does not answer, it closes the board's and keeps asking.
-follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, stops, is deleted or goes quiet
+poke() {  # <lane> <vm id> <text>: type a line to the lane's orchestrator, as ./watch does
+    # Only into Claude Code, which queues a line typed during a turn; another CLI could take it as an interruption.
+    local b
+    b=$(psql -XqAt -v vm="$2" -d "$db" <<<"select row->'body'->>'block' from record
+        where vm = :'vm' and tbl = 'seats' and row->>'tab' = 'orchestrator' and row->'body'->>'cli' = 'claude' limit 1") &&
+        [[ -n $b ]] &&
+        rex -S "$1" send -s "$b" -b "$b" "$3" && sleep 1 && rex -S "$1" send-key -s "$b" -b "$b" enter
+}
+# A connection from here costs money: it puts off the time Docker stops a lane, and it wakes a stopped one. So this asks
+# Docker whether the lane is running before every connection. While Docker does not answer, it closes the board's and
+# keeps asking. A running lane with nothing new in its record for 20 minutes (LANE_IDLE seconds) has nobody working:
+# this pokes its orchestrator and tells you, and does so again every 20 minutes it stays quiet.
+follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, stops or is deleted
     local state new last= why= lost=0 bad=0 said tried=  # lost, bad: how many times in a row Docker, or a copy, has failed
     SECONDS=0
     while [[ -z $why ]]; do
@@ -139,8 +148,17 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
         else
             ((++bad != 60)) || tell "$1 has not been copied for 10 minutes, and is running and billing. Still trying: see sync/$1.log"
         fi
-        [[ -n $why ]] || ((SECONDS <= ${LANE_IDLE:-3600})) || why="has had nothing new to copy for $SECONDS seconds, and is STILL RUNNING and billing"
-        sleep 10
+        if [[ -z $why ]] && ((SECONDS > ${LANE_IDLE:-1200})); then
+            echo "$(date) $1 has had nothing new for $SECONDS seconds: poking its orchestrator"
+            if poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, wind down and run lane-done. If not, say on the board what each seat is doing, and get the stuck ones going."; then
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator was poked"
+            else
+                echo "$(date) could not reach $1's orchestrator"
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator could NOT be reached"
+            fi
+            SECONDS=0
+        fi
+        [[ -n $why ]] || sleep 10
     done
     unboard "$2"
     echo "$(date) $1 $why: no longer copying"

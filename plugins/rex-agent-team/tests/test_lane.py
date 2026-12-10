@@ -161,6 +161,46 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
+def quiet_lane(tmp, said_after, seat="block:orch"):
+    """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
+    until Docker reports it deleted. Return what it printed, what it told the user, typed to the lane, and closed."""
+    lane_in(tmp)
+    looks, told, typed, closed, sbx_calls = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls"))
+    run = subprocess.run(
+        [tmp / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True, text=True,
+        env=fake(
+            tmp,
+            sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 8)) && echo '[]' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
+            ssh='cat >/dev/null; [[ $* != *"bash -s" ]]',  # copies work, saving the lane does not
+            psql=f'q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
+                 f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
+            rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
+            sleep="", createdb="",
+        ) | {"LANE_IDLE": "-1"},
+    )  # fmt: skip
+    typed = typed.read_text() if typed.exists() else ""  # nothing typed when no orchestrator is found
+    return run.stdout, told.read_text(), typed, closed.read_text().split()
+
+
+def test_a_quiet_lane_gets_its_orchestrator_poked_and_keeps_its_board(tmp_path):
+    out, told, typed, closed = quiet_lane(tmp_path, 0)
+    assert "-S x send -s block:orch -b block:orch Nothing new has reached the board" in typed
+    assert "-S x send-key -s block:orch -b block:orch enter" in typed
+    assert "Its orchestrator was poked" in told
+    assert closed == ["closed"]  # only once the lane is gone
+    assert "is deleted: no longer copying" in out
+
+
+def test_a_poke_that_finds_no_orchestrator_says_so(tmp_path):
+    _, told, *_ = quiet_lane(tmp_path, 0, seat="")
+    assert "could NOT be reached" in told and "was poked" not in told
+
+
+def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
+    out, *_ = quiet_lane(tmp_path, 3)
+    assert "x says it is finished" in out  # though saving it fails here
+
+
 def up(tmp, dotenv, *args, given=None):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in."""
     lane_in(tmp)

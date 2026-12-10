@@ -4,6 +4,7 @@
 #   session        the orchestrator's session id
 #   counts         how many rows each table of the record has
 #   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
+#   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
 # No login files. Nothing is written to the disk, which may be full.
 set -euo pipefail
 main() {
@@ -22,6 +23,27 @@ for p in $(pgrep -x claude || true); do
     # An orchestrator that was never prompted has no log.
     [[ -z $id ]] || ! compgen -G "$HOME/.claude/projects/*/$id.jsonl" >/dev/null || echo "$id" > "$keep/session"
 done
+
+# Each pane's screen and scrollback as its seat left it, named by its window (the seat), while the seats still run.
+# A save that is tried again keeps what an earlier try captured: by then the seats may be stopped, or Rex gone.
+panes() {
+    local s sessions names list b w f failed=0
+    mkdir -p "$keep/panes"
+    sessions=$(rex --autostart=false ls -q --short=false) || return 1  # Rex gone or failing: its panes are not saved
+    for s in $sessions; do
+        names=$(rex window ls -s "$s" --json | jq -c '[.windows[] | {(.window_id): .label}] | add // {}') &&
+            list=$(rex block ls -s "$s" --json | jq -r --argjson n "$names" '.blocks[] | [.block_id, ($n[.window_id] // "pane")] | @tsv') ||
+            { failed=1; continue; }
+        while IFS=$'\t' read -r b w; do
+            [[ -n $b ]] || continue
+            f=$keep/panes/${w//[^A-Za-z0-9_-]/_}-${b##*-}.html
+            [[ ! -e $f ]] || continue  # saved by an earlier try, before the seats stopped
+            if rex capture -b "$b" --format html > "$f.part" && mv "$f.part" "$f"; then :; else rm -f "$f.part"; failed=1; fi
+        done <<<"$list"
+    done
+    return "$failed"
+}
+panes || echo "some panes could not be captured; the logs still are"
 
 # A log that is still growing would not match its checksum.
 for signal in TERM KILL; do
