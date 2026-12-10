@@ -33,3 +33,14 @@ def test_every_seat_sits_on_one_rung_or_on_both_top_rungs(path):
     named = {n for names in rungs.values() for n in names}
     windows = {s["model_window"] for s in seats if s["role"] != "orchestrator"}
     assert named == windows
+
+
+@pytest.mark.parametrize("path", LINEUPS, ids=lambda p: p.stem)
+def test_every_model_listed_on_both_top_rungs_launches_on_xhigh(path):
+    # 2026-12-09: with Opus alone on XHIGH, a database ticket waited 193 minutes for it while Neon
+    # and Sol, launched at high, could not take it. On XHIGH they still take HIGH work.
+    _, seats = orchestra.load_lineup(path)
+    rungs = json.loads(path.read_text())["rungs"]
+    top = set(rungs["XHIGH"]) & set(rungs["HIGH"])
+    efforts = {s["model_window"]: s["reasoning"] for s in seats if s["role"] != "orchestrator"}
+    assert {w: efforts[w] for w in top if efforts[w] not in ("xhigh", "max")} == {}

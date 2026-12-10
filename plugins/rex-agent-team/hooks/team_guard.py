@@ -4,6 +4,8 @@ whose environment has TEAM_RUN (the launchers export it in every seat, the orche
 
 There it refuses:
   - the Agent, Task and Workflow tools: the team is the network, so a seat starts no subagents;
+  - AskUserQuestion in the orchestrator's seat: a menu that waits on the person stops every
+    assignment, so the question goes on the board and the orchestrator keeps working;
   - a Bash command that starts a headless agent CLI (`claude -p`, `codex exec`, `cursor-agent -p`,
     `grok -p`, `gemini -p`, `pi -p`): the one local review per ticket runs through
     scripts/review.py, which this check lets pass. It reads the command line (shell_commands.py),
@@ -503,6 +505,8 @@ def main() -> int:
             f"{tool} is off in a team run: the team is the network. Hand the work to a seat "
             "through the orchestrator, or do it in this session.",
         )
+    if tool == "AskUserQuestion" and os.environ.get("TEAM_SEAT") == "orchestrator":
+        return calls.deny(call, "put it on the board: board block --human, then keep working")
     text = str(call.given.get("command") or "") if tool == "Bash" else ""
     why = never(text, call.cwd)
     if tool in EDIT_TOOLS or tool == "Read":

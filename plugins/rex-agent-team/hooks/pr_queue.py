@@ -14,9 +14,10 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
-  2. The ping: each `clear` row the orchestrator has not been told goes to it in one message, with what
-     the reviewers wrote on each open thread, and a `pinged` row with the same key is written once the
-     message has gone. One that does not go is sent at the next minute.
+  2. The ping: each `clear` row the orchestrator has not been told, of a PR on one of the run's
+     tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
+     `pinged` row with the same key is written once the message has gone. One that does not go is
+     sent at the next minute. A PR on no ticket of the run is on the board page only.
 
 A read GitHub refuses is asked again at the next minute. One per run; each launcher starts it, and it
 ends when the run's workspace is another run's.
@@ -157,19 +158,22 @@ def ticket(run: Path, tickets: Any, number: int) -> dict[str, Any] | None:
 
 
 def ping(run: Path, prs: list[dict[str, Any]]) -> None:
-    """Step 2: tell the orchestrator each clear row it has not been told."""
+    """Step 2: tell the orchestrator each clear row it has not been told about a PR on one of the
+    run's tickets. Any other PR is on the board page only: it is not the run's work. Its row is read
+    again each minute, so it is told once a ticket names that PR."""
     every, mine = ours(run)
     told = {e.get("key") for e in mine if e["op"] == "pinged"}
     tickets = board.fold(every).values()
     here = os.environ["GH_REPO"].lower()  # a row of another repo waits until that repo is watched again
     for e in [e for e in mine if e["op"] == "clear" and e.get("repo") == here and e.get("key") not in told]:
         t = ticket(run, tickets, e["pr"])
-        who = t and (t["seat"] or t["owner"])
-        whose = "on no ticket" if not t else f"{t['id']}, {who}'s" if who else f"{t['id']}, no seat on it"
+        if not t:
+            continue
+        who = t["seat"] or t["owner"]
+        whose = f"{t['id']}, {who}'s" if who else f"{t['id']}, no seat on it"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
         now = next((p for p in prs if p["number"] == e["pr"]), None)
-        # reviewers' words only for a PR on one of the run's tickets: a run's messages folder can be served
-        said = [minder.words(i, None) for i in e.get("open") or [] if t and now and i in now["open"]]
+        said = [minder.words(i, None) for i in e.get("open") or [] if now and i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
         if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)

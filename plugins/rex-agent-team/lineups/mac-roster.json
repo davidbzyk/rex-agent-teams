@@ -32,7 +32,7 @@
     {
       "cli": "codex",
       "model": "gpt-6.2-sol",
-      "reasoning": "high",
+      "reasoning": "xhigh",
       "model_window": "sol",
       "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
     },
@@ -67,7 +67,7 @@
     {
       "cli": "agy",
       "model": "gemini-4-neon-{reasoning}",
-      "reasoning": "high",
+      "reasoning": "xhigh",
       "model_window": "neon",
       "command": "agy --dangerously-skip-permissions --model {model}"
     },

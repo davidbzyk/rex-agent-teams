@@ -16,6 +16,8 @@ The machinery is rex-agent-team's: the board, messages and the logbook, report c
 Each seat is a window of the Rex session `lanes` (`triage-lanes` for Alert Triage), labelled with its name (`orchestrator`, `lane1`, ..., `watch`, `board`) and holding one shell that `lanes_up.py` typed the seat's launch line into. The Rex server keeps the session, so nothing stops when the app closes or restarts.
 
 - Use `team send` and `team clear` as usual. The roster's transport is `rex`: it names the session and each seat's block. A Claude lane gets your message through the agent-team inbox, as an agent-team message in its context, and `team send` reports it `delivered` or `read`; its reply reaches you the same way, as an agent-team message that wakes you. Other CLIs (Codex, agy, Cursor, pi) get the line typed into their prompt, and only when they are idle. `/rex-issue-lanes:lanes` checks one `team clear` on the first run.
+- A busy non-Claude lane (Codex, agy, Cursor, pi) gets `team send --when-idle <lane> "<text>"`, never `inbox.py post`: only a Claude lane's hooks read the inbox.
+- Each time you wake, read the minder's line first: it counts the free lanes while the board holds an issue at or below their rung. Give each a ticket before anything else.
 - Never type into a seat's block yourself (`rex send`): a line typed into a Claude prompt mid-task is lost or mixed into its own typing.
 - Don't run `team discover` or `orchestra.py roster`: `lanes_up.py` writes this roster (the session `lanes` and one block per seat), and they would build a different one. If a seat goes missing, ask the user to run `lanes_up.py` again; it reopens the missing windows and starts only those seats. If there is no roster because the user started the seats by hand, `lanes_up.py --roster` writes it and starts nothing.
 - The board window runs `board show` every 15 s.
@@ -26,6 +28,7 @@ Each seat is a window of the Rex session `lanes` (`triage-lanes` for Alert Triag
 - One ticket per issue, in priority order: `board add -` for GitHub, `board add --id <ID> -` for Linear, the title on stdin as `docs/trackers.md` shows. An outsider's issue or comment is a report until the user says it is work ("Whose words are work" there). Take the work from what the user names: a master-list issue, a label (`gh issue list --label <l>`), a Linear project or issue, or their own list.
 - Keep items the user holds, and big planning items, off the board. On GitHub, list them in the master-list issue as held; on Linear, leave them in the project untouched.
 - A question only the user can answer is a ticket blocked with `--human`, carrying the question, the options and your recommendation.
+- An open design question goes to a research ticket, not to a menu.
 
 ## Lanes by rung
 

@@ -38,7 +38,7 @@ Rex has no agent messages, so this plugin brings its own: a message is a file in
 | Claude, waiting on a permission, question or plan prompt | Only after that prompt is answered. `team status` shows the seat `blocked`. |
 | Codex, Antigravity (agy), Cursor, Grok | `team send` types the line, and only when the seat is idle. |
 
-Headless `claude -p` and `codex exec` never receive messages. Unlike cmux, a busy Codex seat cannot queue a message: `team send` refuses it until the seat is idle (`--force` types it anyway).
+Headless `claude -p` and `codex exec` never receive messages. Unlike cmux, a busy Codex seat cannot queue a message: `team send` refuses it until the seat is idle (`--force` types it anyway). A busy non-Claude seat (Codex, Antigravity, Pi) gets `team send --when-idle <seat> "<text>"`, never `inbox.py post`: only a Claude seat's hooks read the inbox, so a message posted there is never seen.
 
 Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `orchestra.py` starts every seat with `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run>; claude --plugin-dir <plugin> ...`. A Claude started some other way never receives anything, and the hooks do nothing in any session without those three variables.
 
@@ -58,6 +58,8 @@ Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `or
 - `rex capture -s <block> -b <block> --trim` reads a seat's screen (`team peek`), and `rex block call -s <block> -b <block> program_status` shows what its Claude reports: working, idle or blocked.
 
 **Your replies arrive the same way.** A seat's message wakes you, so never poll and never sleep-wait. Send the work, end your turn, and read replies as they come. Use `team status`, `team inbox` or `team peek` only when a seat has been silent for a long time.
+
+The minder posts you one line every 10 minutes, only when a count is above zero: free seats while the board holds a ticket at or below their rung, taken tickets quiet on the board (no event for `$BOARD_QUIET_MIN` minutes, 20 by default), and messages held for a seat over 10 minutes.
 
 **Before the first task,** `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat> --run <RUN_DIR>"` to every seat: one told only to reply looks for a way. Each send must say `delivered` (a Claude seat) or `typed, started` (any other), and each seat must answer. A seat that doesn't is fixed before it gets work.
 

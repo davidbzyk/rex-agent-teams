@@ -1700,6 +1700,15 @@ def test_a_clear_row_names_its_repo_when_the_column_holds_more_than_one():
         return {"ts": "2026-12-09T10:00:00+00:00", "state": "clean", "text": "PR 7: nothing left", "head": "abc", "key": repo, "repo": repo}
 
     one, two = row("o/old"), row("o/new")
-    assert "· clean · PR 7: nothing left ·" in board.clear_line(one, {"clear": [one], "pinged": set()})
-    both = {"clear": [two, one], "pinged": set()}  # the run moved repos: two PR 7s
+    assert "· clean · PR 7: nothing left ·" in board.clear_line(one, {"clear": [one], "pinged": set(), "tickets": {}})
+    both = {"clear": [two, one], "pinged": set(), "tickets": {}}  # the run moved repos: two PR 7s
     assert [board.clear_line(e, both).split(" · ")[2] for e in both["clear"]] == ["o/new PR 7: nothing left", "o/old PR 7: nothing left"]
+
+
+def test_a_clear_row_of_a_pr_on_no_ticket_says_it_is_on_the_page_only():
+    row = {"ts": "2026-12-09T10:00:00+00:00", "state": "clean", "text": "PR 8: nothing left", "head": "abc", "key": "k", "pr": 8}
+    ours = {"T1": {"pr": 7}}
+    v = {"clear": [row], "pinged": set(), "tickets": ours}
+    assert board.clear_line(row, v).endswith("· on no ticket: not told")
+    assert board.clear_line({**row, "pr": 7}, v).endswith("· not told yet")
+    assert board.clear_line({**row, "pr": 8}, {**v, "tickets": {"T2": {"pr": "8"}}}).endswith("· not told yet")

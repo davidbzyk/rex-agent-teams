@@ -1219,3 +1219,18 @@ def test_other_seats_get_no_ctrl_u(env):
     pane(env, "%33", "out\n> \n")
     assert team(env, "send", "agent10", "hello") == 0
     assert "C-u" not in [k[-1] for k in keys(env)]
+
+
+def test_send_when_idle_holds_a_message_for_a_busy_codex_and_the_minder_sends_it_once_idle(env, capsys):
+    import minder
+
+    pane(env, "%27", BUSY_BY["codex"])
+    assert team(env, "send", "agent4", "approved, go on", "--when-idle") == 0
+    assert "held for agent4" in capsys.readouterr().out
+    assert keys(env) == [] and not (env.run / "messages.jsonl").exists()
+    minder.deliver(env.run)  # still busy: it stays held
+    assert keys(env) == [] and len(list((env.run / ht.WHEN_IDLE).glob("*/*.json"))) == 1
+    pane(env, "%27", IDLE)
+    minder.deliver(env.run)
+    assert [k[-1] for k in keys(env)] == ["[from orchestrator] approved, go on", "Enter"]
+    assert list((env.run / ht.WHEN_IDLE).glob("*/*.json")) == []

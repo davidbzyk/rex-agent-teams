@@ -4,7 +4,11 @@
   minder.py --run RUN_DIR [--once]
 
 Every minute it tells a seat each mistake the second AI (checker.py) called out and could not tell it,
-and every ten minutes it tells the orchestrator about a server a seat left running, until it is down.
+and sends each message `team send --when-idle` held for a seat whose pane is now idle. Every ten
+minutes it tells the orchestrator about a server a seat left running, until it is down, and sends it
+one line of counts when any is above zero: free seats while the board holds a ticket they may take,
+taken tickets gone quiet, and messages held over ten minutes. The orchestrator otherwise learns a
+seat is free only from a message, and those were lost (2026-12-09: 2h27m with no assignment).
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`reviewed`,
 `words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
 another run's.
@@ -30,7 +34,8 @@ import pg
 import team
 
 EVERY = 60  # seconds between reads
-NAG = 600  # seconds between messages about a server left running
+NAG = 600  # seconds between messages about a server left running, and between counts
+LATE = 600  # seconds a held message waits before it is counted: one waited 4h12m (2026-12-09)
 ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 RED = ("FAILURE", "ERROR")
 
@@ -172,6 +177,45 @@ def nag(run: Path) -> None:
             send(run, "orchestrator", f"{seat} still has this running in {t['worktree']}: {', '.join(up)}. Have it stopped.")
 
 
+def deliver(run: Path) -> None:
+    """Send each message held for a busy seat whose pane is now idle; a refused one stays held."""
+    script = Path(__file__).resolve().parent / "team.py"
+    for path in sorted((run / team.WHEN_IDLE).glob("*/*.json")):
+        try:
+            m = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        argv = [sys.executable, str(script), "--run", str(run), "send", m["to"], "-", "--from", m["from"]]
+        argv += [*(["--log", m["log"]] if m.get("log") is not None else []), *(["--pr", m["pr"]] if m.get("pr") else [])]
+        r = subprocess.run(argv, input=m["text"], capture_output=True, text=True, check=False)
+        if r.returncode in (0, team.UNSEEN):
+            path.unlink(missing_ok=True)
+        elif r.returncode != 1:  # 1: the seat is still busy; asked again at the next read
+            complain(f"{m['to']}: {(r.stderr or r.stdout).strip()}")
+
+
+def counts(run: Path) -> str:
+    """The orchestrator's line of counts, or "" when every count is zero."""
+    events, seats = board.read_events(run)[0], board.roster(run)
+    tickets, at = board.fold(events), datetime.now(UTC)
+    holding = {t["seat"] for t in tickets.values() if t["state"] == "taken"}
+    free = [
+        s for s, r in seats.items()
+        if r.get("role") != "orchestrator" and s not in holding and board.first_free(run, s, tickets)
+    ]  # fmt: skip
+    quiet = [f"{t['id']} ({t['seat']})" for t in tickets.values() if board.quiet(t, at)]
+    late = sorted(
+        {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
+    )
+    parts = [
+        f"{len(free)} free seat(s) with a ticket they may take: {', '.join(free)}; assign them" if free else "",
+        f"{len(quiet)} taken ticket(s) quiet for {board.quiet_min():g}+ minutes: {', '.join(quiet)}; ask what they wait on"
+        if quiet else "",
+        f"messages held over {LATE // 60} minutes for {', '.join(late)}: check those seats" if late else "",
+    ]  # fmt: skip
+    return "; ".join(p for p in parts if p)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="minder.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -197,8 +241,12 @@ def main(argv: list[str] | None = None) -> int:
                 if board.live_reading(run)[1]:
                     break
                 tell(run)
+                deliver(run)
                 if time.monotonic() - nagged >= NAG:
                     nag(run)
+                    line = counts(run)
+                    if line:
+                        send(run, "orchestrator", f"Minder counts: {line}.")
                     nagged = time.monotonic()
             except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                 complain(str(e))
