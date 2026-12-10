@@ -37,7 +37,7 @@ psql lanes -c "select utc, sender, seat, text from messages where lane = 'my-lan
 
 ## How long it lasts
 
-Docker stops a lane after 4 hours, counted again from each moment something on your Mac is connected to it, and after 24 hours whatever happens. `LANE_TTL=8h ./lane up ...` sets another limit, and `sbx --cloud ttl <lane>` shows when it stops. After an hour with nothing new in the record, your Mac closes the board and checks only every 10 minutes, for a late `lane-done`. After 3 more hours it disconnects, so that time can run out. `./lane sync <lane>` connects it again, and `./lane board <lane>` opens the board.
+Docker stops a lane after 4 hours, counted again from each moment something on your Mac is connected to it, and after 24 hours whatever happens. `LANE_TTL=8h ./lane up ...` sets another limit, and `sbx --cloud ttl <lane>` shows when it stops. Your Mac stays connected while a lane runs, so that time never runs out. A lane with nothing new in its record for 20 minutes (`LANE_IDLE`, in seconds) has nobody working: your Mac types a nudge to its orchestrator and shows you a notification, and does it again every 20 minutes it stays quiet.
 
 A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex window left open on it may do that. So to stop paying, [end it](ending.md).
 

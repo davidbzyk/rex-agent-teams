@@ -161,37 +161,38 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def quiet_lane(tmp, said_after, **env):
-    """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never).
-    Return what it printed, what it told the user, and how long it slept each time."""
+def quiet_lane(tmp, said_after):
+    """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
+    until Docker reports it deleted. Return what it printed, what it told the user, typed to the lane, and closed."""
     lane_in(tmp)
-    looks, slept, told = tmp / "looks", tmp / "slept", tmp / "told"
-    sbx_calls = tmp / "sbx_calls"
+    looks, told, typed, closed, sbx_calls = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls"))
     run = subprocess.run(
         [tmp / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True, text=True,
         env=fake(
             tmp,
             sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 8)) && echo '[]' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
             ssh='cat >/dev/null; [[ $* != *"bash -s" ]]',  # copies work, saving the lane does not
-            psql=f'q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *lane-done* ]] || '
+            psql=f'q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo block:orch; [[ $q != *lane-done* ]] || '
                  f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
-            sleep=f'echo "$1" >> {slept}', osascript=f'echo "$2" >> {told}', pkill="", createdb="",
-        ) | env,
+            rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
+            sleep="", createdb="",
+        ) | {"LANE_IDLE": "-1"},
     )  # fmt: skip
-    return run.stdout, told.read_text(), slept.read_text().split() if slept.exists() else []
+    return run.stdout, told.read_text(), typed.read_text(), closed.read_text().split()
 
 
-def test_a_quiet_lane_is_still_watched_for_a_late_lane_done(tmp_path):
-    out, told, slept = quiet_lane(tmp_path, 3, LANE_IDLE="-1", LANE_WATCH="100000")
-    assert "Still watching for lane-done" in told
-    assert "x says it is finished" in out  # seen while quiet, though saving it fails here
-    assert "600" in slept and "10" not in slept
+def test_a_quiet_lane_gets_its_orchestrator_poked_and_keeps_its_board(tmp_path):
+    out, told, typed, closed = quiet_lane(tmp_path, 0)
+    assert "-S x send -s block:orch -b block:orch Nothing new has reached the board" in typed
+    assert "-S x send-key -s block:orch -b block:orch enter" in typed
+    assert "Its orchestrator was poked" in told
+    assert closed == ["closed"]  # only once the lane is gone
+    assert "is deleted: no longer copying" in out
 
 
-def test_a_lane_quiet_for_hours_is_let_go(tmp_path):
-    out, told, slept = quiet_lane(tmp_path, 0, LANE_IDLE="-1", LANE_WATCH="0")
-    assert "STILL RUNNING and billing" in told.splitlines()[-1]
-    assert "no longer copying" in out and "finished" not in out
+def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
+    out, *_ = quiet_lane(tmp_path, 3)
+    assert "x says it is finished" in out  # though saving it fails here
 
 
 def up(tmp, dotenv, *args, given=None):
