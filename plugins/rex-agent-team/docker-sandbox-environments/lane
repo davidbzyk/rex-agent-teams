@@ -113,10 +113,12 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
 # Two ways a connection from here, this or the board's, costs money: it puts off the time Docker stops a lane, and it
-# wakes a stopped one. So this closes both after an hour (LANE_IDLE seconds) with nothing new copied, and it asks Docker
-# whether the lane is running before every connection. While Docker does not answer, it closes the board's and keeps asking.
-follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, stops, is deleted or goes quiet
-    local state new last= why= lost=0 bad=0 said tried=  # lost, bad: how many times in a row Docker, or a copy, has failed
+# wakes a stopped one. So after an hour (LANE_IDLE seconds) with nothing new copied, this closes the board's and copies
+# only every 10 minutes (LANE_QUIET_EVERY), so an orchestrator that runs lane-done late is still seen. After 3 more hours
+# (LANE_WATCH) it stops, and Docker's own limit stops the lane. It asks Docker whether the lane is running before every
+# connection. While Docker does not answer, it closes the board's and keeps asking.
+follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, stops or is deleted, or has long been quiet
+    local state new last= why= lost=0 bad=0 said tried= quiet=  # lost, bad: how many times in a row Docker, or a copy, has failed
     SECONDS=0
     while [[ -z $why ]]; do
         if ! state=$(sbx --cloud ls --json | jq -r --arg v "$2" '.[] | select(.id == $v).status'); then
@@ -129,7 +131,7 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
         if copy "$1" "$2" && new=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(copied) from record where vm = :'vm'") &&
             said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select row->>'ts' from record where vm = :'vm' and tbl = 'notes' and key = 'lane/lane-done'"); then
             bad=0
-            [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
+            [[ $new == "$last" ]] || { last=$new; SECONDS=0 quiet=; }
             if [[ -n $said && $said != "$tried" ]]; then
                 tried=$said
                 echo "$(date) $1 says it is finished"
@@ -139,8 +141,15 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
         else
             ((++bad != 60)) || tell "$1 has not been copied for 10 minutes, and is running and billing. Still trying: see sync/$1.log"
         fi
-        [[ -n $why ]] || ((SECONDS <= ${LANE_IDLE:-3600})) || why="has had nothing new to copy for $SECONDS seconds, and is STILL RUNNING and billing"
-        sleep 10
+        if [[ -z $why && -z $quiet ]] && ((SECONDS > ${LANE_IDLE:-3600})); then
+            quiet=1
+            unboard "$2"
+            echo "$(date) $1 has had nothing new to copy for $SECONDS seconds: copying every ${LANE_QUIET_EVERY:-600} seconds"
+            tell "$1 has had nothing new for an hour and is STILL RUNNING and billing. Still watching for lane-done"
+        fi
+        [[ -n $why || -z $quiet ]] || ((SECONDS <= ${LANE_IDLE:-3600} + ${LANE_WATCH:-10800})) ||
+            why="has had nothing new to copy for $SECONDS seconds, and is STILL RUNNING and billing"
+        [[ -n $why ]] || if [[ -n $quiet ]]; then sleep "${LANE_QUIET_EVERY:-600}"; else sleep 10; fi
     done
     unboard "$2"
     echo "$(date) $1 $why: no longer copying"

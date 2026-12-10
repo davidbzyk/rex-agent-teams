@@ -4,6 +4,7 @@
 #   session        the orchestrator's session id
 #   counts         how many rows each table of the record has
 #   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
+#   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
 # No login files. Nothing is written to the disk, which may be full.
 set -euo pipefail
 main() {
@@ -22,6 +23,21 @@ for p in $(pgrep -x claude || true); do
     # An orchestrator that was never prompted has no log.
     [[ -z $id ]] || ! compgen -G "$HOME/.claude/projects/*/$id.jsonl" >/dev/null || echo "$id" > "$keep/session"
 done
+
+# Each pane's screen and scrollback as its seat left it, named by its window (the seat), while the seats still run.
+panes() {
+    local s names b w f
+    rm -rf "$keep/panes" && mkdir -p "$keep/panes"
+    for s in $(rex --autostart=false ls -q --short=false); do  # a lane with no Rex server has no panes
+        names=$(rex window ls -s "$s" --json | jq -c '[.windows[] | {(.window_id): .label}] | add // {}') || continue
+        rex block ls -s "$s" --json | jq -r --argjson n "$names" '.blocks[] | [.block_id, ($n[.window_id] // "pane")] | @tsv' |
+            while IFS=$'\t' read -r b w; do
+                f=$keep/panes/${w//[^A-Za-z0-9_-]/_}-${b##*-}.html
+                rex capture -b "$b" --format html > "$f" || rm -f "$f"
+            done
+    done
+}
+panes || echo "some panes could not be captured; the logs still are"
 
 # A log that is still growing would not match its checksum.
 for signal in TERM KILL; do

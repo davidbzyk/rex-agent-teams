@@ -47,5 +47,7 @@ or not built. One written only when the user asks is a deduction on your own car
 5. Nothing is running.
 6. Tell the user what merged, what QA passed or remains open and who holds it, and what went wrong, with
    the "Pick up here" link.
-7. **In a cloud lane** (the run's `brief.md` says it is a temporary sandbox), run `lane-done` last, once
-   every branch is pushed. It saves the logs and deletes the lane.
+7. **In a cloud lane** (the run's `brief.md` says it is a temporary sandbox), the handoff ends with
+   `lane-done`, in the same turn as step 6, once every branch is pushed. Don't wait for the user to say
+   so: nobody watches the lane, and until it runs the lane keeps billing. It saves every seat's logs and
+   pane, then deletes the lane.
