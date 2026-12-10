@@ -150,11 +150,7 @@ def lead(run: Path) -> str:
 
 def ticket(run: Path, tickets: Any, number: int) -> dict[str, Any] | None:
     """The run's ticket on PR `number` of the watched repo: a ticket in another repo with that number is not it."""
-    home = str(board.roster_file(run).get("dir") or "")
-    want = os.environ["GH_REPO"].lower()
-    same = (t for t in tickets if str(t["pr"]) == str(number))
-    # a ticket's own worktree decides; the run's folder only for a ticket that never had one
-    return next((t for t in same if (slug(board.workdir(t) if t["worktree"] else home) or "").lower() == want), None)
+    return board.watched_ticket(tickets, number, os.environ["GH_REPO"], str(board.roster_file(run).get("dir") or ""))
 
 
 def ping(run: Path, prs: list[dict[str, Any]]) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -64,7 +65,7 @@ def match(monkeypatch, tickets, repos):
         "workdir",
         lambda t: t["worktree"] if t["worktree"] in repos else None,
     )
-    monkeypatch.setattr(pr_queue, "slug", lambda cwd: repos.get(cwd))
+    monkeypatch.setattr(pr_queue.board, "remotes", lambda cwd: frozenset([repos[cwd]] if cwd in repos else []))
     t = pr_queue.ticket(Path("run"), tickets, 7)
     return t and t["id"]
 
@@ -94,6 +95,19 @@ def test_a_ticket_with_no_worktree_is_matched_through_the_run_folder(monkeypatch
         match(monkeypatch, [{"id": "A", "pr": 7, "worktree": None}], {"/home": "o/r"})
         == "A"
     )
+
+
+def test_a_ticket_in_a_fork_of_the_watched_repo_is_matched_through_its_upstream(monkeypatch, tmp_path):
+    wt = tmp_path / "wt"  # the seat's worktree: its origin is a fork, the watched repo its upstream
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    for remote, repo in (("origin", "me/r"), ("upstream", "o/r")):
+        subprocess.run(["git", "-C", str(wt), "remote", "add", remote, f"git@github.com:{repo}.git"], check=True)
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": str(tmp_path)})
+    t = {"id": "A", "pr": 7, "worktree": str(wt)}
+    assert pr_queue.ticket(Path("run"), [t], 7) is t
+    monkeypatch.setenv("GH_REPO", "o/other")
+    assert pr_queue.ticket(Path("run"), [t], 7) is None
 
 
 def test_the_watched_repo_is_read_again_at_each_read(monkeypatch, tmp_path):

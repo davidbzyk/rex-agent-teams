@@ -1889,7 +1889,12 @@ def workdir(t: dict[str, Any]) -> str | None:
 def repos_of(t: dict[str, Any]) -> frozenset[str]:
     """The repos (owner/name) the remotes of the ticket's worktree name; none when they are unknown,
     such as a worktree that is not on this machine."""
-    urls = (git(cwd, "remote", "-v") or "") if (cwd := workdir(t)) else ""
+    return remotes(workdir(t))
+
+
+def remotes(cwd: str | None) -> frozenset[str]:
+    """The repos (owner/name) the git remotes of folder `cwd` name: origin, upstream and any other."""
+    urls = (git(cwd, "remote", "-v") or "") if cwd else ""
     found = re.findall(r"(?<!file)(?:://|@)\S*?[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?\s", urls)
     return frozenset(r.lower() for r in found)
 
@@ -2690,6 +2695,16 @@ def ticket_of_pr(
     return min(mine, key=lambda t: not repos_of(t), default=None)
 
 
+def watched_ticket(tickets: Iterable[dict[str, Any]], pr: Any, repo: str, home: str) -> dict[str, Any] | None:
+    """The ticket on PR number `pr` of `repo` (OWNER/NAME), as hooks/pr_queue.py tells the orchestrator
+    of it: one whose worktree has a remote in `repo`, or, for a ticket that never had a worktree, the
+    run's folder `home` has. A ticket in another repo with that number is not it, nor one whose worktree
+    is gone."""
+    want = repo.lower()
+    same = (t for t in tickets if str(t["pr"]) == str(pr))
+    return next((t for t in same if want in (repos_of(t) if t["worktree"] else remotes(home))), None)
+
+
 def whole_pr(
     number: int, cwd: str | None, repo: str | None
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -2978,7 +2993,7 @@ def cards(
             for card in both(str(e["for_seat"]), str(e.get("model") or "?")):
                 found = card["defects"].setdefault(str(e.get("defect")), [])
                 found += [] if tid in found else [tid]
-        elif op in ("put", "drop", "block") and tid in held:
+        elif op in ("put", "drop", "block") and tid in held and not e.get("keep"):  # a kept block: still taken
             drops[tid] = e
             seat, model, t0 = held.pop(tid)
             key = {"put": "put", "drop": "dropped", "block": "blocked"}[op]
@@ -3196,7 +3211,7 @@ def clear_line(e: dict[str, Any], v: dict[str, Any]) -> str:
     """One row of the "Clear on GitHub" column: when, the PR and head, what is left, whether the
     orchestrator was told, or that no ticket names the PR, so it is told nothing (hooks/pr_queue.py).
     Its repo too, when the rows are of more than one: PR numbers repeat."""
-    named = any(str(t["pr"]) == str(e.get("pr")) for t in v["tickets"].values())
+    named = (e.get("repo"), e.get("pr")) in v["on_ticket"]
     told = "orchestrator told" if e.get("key") in v["pinged"] else "not told yet" if named else "on no ticket: not told"
     of = f"{e['repo']} " if e.get("repo") and len({x.get("repo") for x in v["clear"]}) > 1 else ""
     return f"{local(e['ts'])} · {e.get('state')} · {of}{e['text']} · head {str(e.get('head'))[:10]} · {told}"
@@ -3302,6 +3317,8 @@ def board_view(
     for s in seat_rows:
         s["mistakes"] = sum(m["for_seat"] == s["seat"] for m in called)
     trunks = {e.get("repo"): e for e in mine if e["op"] == "trunk"}  # each repo's last
+    home = str(roster_file(run).get("dir") or "")
+    shown = {(e.get("repo"), e.get("pr")) for e in mine if e["op"] == "clear"}  # each PR once, not each row
     return {
         "run": run.name,
         "holds": holds_now(run, events),
@@ -3315,6 +3332,8 @@ def board_view(
         "cols": columns(tickets),
         "clear": sorted((e for e in mine if e["op"] == "clear"), key=lambda e: e["ts"], reverse=True),
         "pinged": {e.get("key") for e in mine if e["op"] == "pinged"},
+        # (repo, PR) of each clear row on one of the run's tickets: the rows the PR queue pings
+        "on_ticket": {(r, n) for r, n in shown if r and watched_ticket(tickets.values(), n, r, home)},
         "seats": seat_rows,
         "models": rc["models"],
         "prs": rc["prs"],

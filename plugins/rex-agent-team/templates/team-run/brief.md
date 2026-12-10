@@ -19,7 +19,7 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 - **A wrong finding:** answer it on its thread. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
 - **Local review:** one, with the command below, whichever CLI you are.
 - **Handoffs:** `board handoff`, and the orchestrator puts it in the project. No documents or logbooks of your own.
-- **Branches:** rebase onto `origin/main`; never merge `main` into a branch. Push a new branch with plain `git push`; `--force-with-lease` only on a branch you created and have pushed before.
+- **Branches:** rebase onto `origin/main`; never merge `main` into a branch. Push a new branch with plain `git push`; `--force-with-lease` only on a branch you created and have pushed before, or one the orchestrator handed you with its worktree; never on any other, such as one the user started.
 - **Asking:** a step that says "ask the user" means ask the orchestrator. A step that starts a subagent, a parallel agent or a workflow is done in your own session, one step after another.
 
 ## The board
@@ -96,7 +96,7 @@ Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "pla
 
 ## Tests and the push
 
-- Run only the tests for the files you changed, and run them again after your last edit before you say they pass. A test your change broke is fixed before the push.
+- Run only the tests for the files you changed (and the `push_check` selection below), and run them again after your last edit before you say they pass. A test your change broke is fixed before the push.
 - Before you push, run the pre-push hook's own test selection: the `push_check` command in `{{run_dir}}/team.toml`, which `board take` prints.
 - Before the first push, one local review: `{{plugin}}/scripts/with-python {{plugin}}/scripts/review.py <id>` (your CLI's command in `team.toml`, or Sonnet with no tool that starts agents). A rebase does not call for another; `--again "<why>"` only when the code changed. After that, CI and the review bots review each push.
 - Start the push as a background process. However slow it is, leave it running and say nothing until it finishes. Pushing with `--no-verify` is the orchestrator's decision.

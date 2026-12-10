@@ -1023,3 +1023,17 @@ def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, 
     held.write_text("{}")
     os.utime(held, (time.time() - minder.LATE, time.time() - minder.LATE))
     assert "held over 10 minutes for agent3" in minder.counts(run)
+
+
+def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
+    assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
+    gate = board.before_take
+
+    def own_pr_first(run_, seat, t):
+        if seat == "agent1":
+            raise board.Refused("PR 9 (T9) is agent1's and has a failed check: finish it before another ticket")
+        return gate(run_, seat, t)
+
+    monkeypatch.setattr(board, "before_take", own_pr_first)
+    line = minder.counts(run)
+    assert "1 free seat(s) with a ticket they may take: agent2" in line

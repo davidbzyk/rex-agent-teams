@@ -188,10 +188,20 @@ def deliver(run: Path) -> None:
         argv = [sys.executable, str(script), "--run", str(run), "send", m["to"], "-", "--from", m["from"]]
         argv += [*(["--log", m["log"]] if m.get("log") is not None else []), *(["--pr", m["pr"]] if m.get("pr") else [])]
         r = subprocess.run(argv, input=m["text"], capture_output=True, text=True, check=False)
-        if r.returncode in (0, team.UNSEEN):
+        if r.returncode in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice
             path.unlink(missing_ok=True)
         elif r.returncode != 1:  # 1: the seat is still busy; asked again at the next read
             complain(f"{m['to']}: {(r.stderr or r.stdout).strip()}")
+
+
+def assignable(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool:
+    """Whether `team assign` would give free `seat` a ticket now: one it may take, and no PR first."""
+    t = board.first_free(run, seat, tickets)
+    try:
+        board.before_take(run, seat, t)
+    except board.Refused:
+        return False
+    return t is not None
 
 
 def counts(run: Path) -> str:
@@ -201,7 +211,7 @@ def counts(run: Path) -> str:
     holding = {t["seat"] for t in tickets.values() if t["state"] == "taken"}
     free = [
         s for s, r in seats.items()
-        if r.get("role") != "orchestrator" and s not in holding and board.first_free(run, s, tickets)
+        if r.get("role") != "orchestrator" and s not in holding and assignable(run, s, tickets)
     ]  # fmt: skip
     quiet = [f"{t['id']} ({t['seat']})" for t in tickets.values() if board.quiet(t, at)]
     late = sorted(

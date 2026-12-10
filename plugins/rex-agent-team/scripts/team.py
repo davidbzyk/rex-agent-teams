@@ -93,6 +93,7 @@ with cmux's own --force); send does too, except to a claude pane (tmux: Claude C
 after the current turn, and the output says "queued"; cmux: the message waits for its next step)
 and, over cmux, a codex pane. Both always refuse a missing pane, and hold RUN_DIR/locks/<tab>.lock across text, pause
 and Enter so two senders never interleave; they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1.
+A message that went but could not be logged exits 4.
 send --when-idle to a busy or blocked pane that would refuse it holds the message instead, in
 RUN_DIR/when-idle/<tab>/, and exits 0 saying so; minder.py sends it once the pane is idle, and tells
 the orchestrator about one held over ten minutes. Only a Claude seat's hooks read inbox.py's files,
@@ -228,6 +229,7 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
+UNLOGGED = 4  # send's exit code for a message that went and could not be logged
 WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a busy seat
 
 
@@ -237,6 +239,10 @@ class TeamError(Exception):
 
 class EnterRefused(TeamError):
     """cmux refused the Enter after a typed line, as it does into an open dialog: exit 2."""
+
+
+class Unlogged(TeamError):
+    """The message went, but its record could not be written: exit 4."""
 
 
 class Refused(Exception):
@@ -1062,10 +1068,8 @@ def cmd_send(
             store.store_for(run).append_message(entry)
             if args.log is not None:
                 write_log(run, *row)
-        except OSError as e:
-            raise TeamError(f"sent, but cannot log the message: {e}")
-        except pg.PgError as e:
-            raise TeamError(f"sent, but cannot log the message: {e}")
+        except (OSError, pg.PgError) as e:
+            raise Unlogged(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))
     return UNSEEN if problem else 0
 
@@ -1076,7 +1080,9 @@ def hold(run: Path, row: dict[str, Any]) -> Path:
     try:
         d.mkdir(parents=True, exist_ok=True)
         path = d / f"{time.time_ns()}.json"
-        path.write_text(json.dumps(row) + "\n")
+        part = path.with_suffix(".part")  # minder.py reads *.json: the name appears only once written
+        part.write_text(json.dumps(row) + "\n")
+        part.replace(path)
     except OSError as e:
         raise TeamError(f"{row['to']}: cannot hold the message: {e.strerror}")
     return path
@@ -1863,6 +1869,9 @@ def main(
             "inbox": cmd_inbox,
         }
         return handlers[args.cmd](roster, args)
+    except Unlogged as e:
+        print(f"team: {e}", file=sys.stderr)
+        return UNLOGGED
     except (TeamError, pg.PgError) as e:
         print(f"team: {e}", file=sys.stderr)
         return 2
