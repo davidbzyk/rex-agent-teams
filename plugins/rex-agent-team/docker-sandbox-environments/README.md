@@ -4,6 +4,7 @@ A lane is one VM in Docker's cloud (8 CPUs and 16 GB, unless you say otherwise) 
 
 ```
 ./lane up <lane> [owner/repo]     # start one, in about a minute; prints the address to open in Rex
+                                  # name it after its board: it goes on with the board of the last lane of that name
 ./lane board <lane>               # open its board in your browser
 ./lane ls                         # what is running; lanes.csv keeps each lane's ssh address and board link
 ./lane rm <lane>                  # end one yourself: save its logs, check them, delete it
