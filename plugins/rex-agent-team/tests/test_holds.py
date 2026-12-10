@@ -1031,14 +1031,31 @@ def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
     gate = board.before_take
 
-    def own_pr_first(run_, seat, t):
+    def own_pr_first(run_, seat, t, hold=True):
+        assert hold is False  # the count only reads
         if seat == "agent1":
             raise board.Refused("PR 9 (T9) is agent1's and has a failed check: finish it before another ticket")
-        return gate(run_, seat, t)
+        return gate(run_, seat, t, hold=hold)
 
     monkeypatch.setattr(board, "before_take", own_pr_first)
     line = minder.counts(run)
     assert "1 free seat(s) with a ticket they may take: agent2" in line
+
+
+def test_the_minders_count_never_holds_or_releases_a_seat(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
+    started(run, pr=7)  # T1: agent2's, in review
+    assert b(run, "add", "page copy", "--class", "build", *ORCH) == 0
+    monkeypatch.setattr(board, "pr_checked", lambda run_, t: "a failed check")
+    before = board.read_events(run)[0]
+    assert "agent2" not in minder.counts(run)  # its own PR comes first: not free
+    assert board.read_events(run)[0] == before and held(run) == {}  # and nothing was written
+    assert b(run, "take", "T2", "--seat", "agent2") == 1  # its own take is what holds it
+    assert held(run) == {"agent2": ["own-pr"]}
+    monkeypatch.setattr(board, "pr_checked", lambda run_, t: None)
+    before = board.read_events(run)[0]
+    minder.counts(run)
+    assert board.read_events(run)[0] == before and held(run) == {"agent2": ["own-pr"]}  # nor released
 
 
 def test_a_seat_whose_pane_is_busy_is_not_counted_free(run, monkeypatch):

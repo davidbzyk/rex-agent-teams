@@ -279,8 +279,9 @@ def test_a_seat_not_in_the_roster_falls_back_to_the_orchestrator(served, prun):
     assert code == 303 and sends(prun)[0][3] == "orchestrator"
 
 
-def test_a_send_that_was_not_seen_to_land_is_not_called_failed(served, prun, monkeypatch):
-    monkeypatch.setenv("FAKE_SEND_EXIT", str(board_server.team.UNSEEN))
+@pytest.mark.parametrize("went", ["UNSEEN", "UNLOGGED"])  # not seen to land; or sent, not logged
+def test_a_send_that_went_is_not_called_failed(served, prun, monkeypatch, went):
+    monkeypatch.setenv("FAKE_SEND_EXIT", str(getattr(board_server.team, went)))
     _, headers, _ = post(served, {"id": "T1", "text": "hi"})
     assert "not messaged" not in said(headers)
 

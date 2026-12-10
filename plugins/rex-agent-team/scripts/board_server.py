@@ -177,7 +177,7 @@ def notify(run: Path, t: dict[str, Any], text: str) -> str:
     except OSError as e:
         return f"{tab} was not messaged: cannot run {exe[0]} ({e.strerror})"
     lines = [ln for ln in (r.stderr or r.stdout).splitlines() if ln.strip()]
-    if r.returncode == team.UNSEEN:
+    if r.returncode in (team.UNSEEN, team.UNLOGGED):  # it went: sending it again sends it twice
         return (lines or [f"sent to {tab}"])[-1].strip()
     if r.returncode:
         return f"{tab} was not messaged: {(lines or [f'exit {r.returncode}'])[-1].strip()}"
