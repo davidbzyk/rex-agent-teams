@@ -18,7 +18,11 @@ create table if not exists record (
     copied timestamptz not null default now(),
     primary key (vm, tbl, key)
 );
--- For reading. vm tells apart two lanes that had one name.
+-- For reading. vm tells apart two lanes that had one name. A lane starts with the board's history from the
+-- last lane of its name (carry-out.sql), so the newest lane of a name holds all of it, and the rows it carried
+-- are under each lane that had them: join `newest` on (lane, vm) to read each once.
+create or replace view newest as
+    select distinct on (name) name as lane, vm from lane order by name, first desc;
 create or replace view messages as
     select l.name as lane, r.vm, (r.key)::bigint as n, r.row->'body'->>'utc' as utc, r.row->'body'->>'from' as sender,
            r.row->'body'->>'to' as seat, r.row->'body'->>'text' as text

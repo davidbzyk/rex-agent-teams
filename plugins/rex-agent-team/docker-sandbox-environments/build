@@ -9,7 +9,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-build.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/lane.dockerfile" "$here/sandbox.md" "$here/check" "$stage/"
+cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/lane.dockerfile" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
 for own in home bin etc; do
     [[ ! -d $here/local/$own ]] || cp -R "$here/local/$own/." "$stage/$own/"
 done

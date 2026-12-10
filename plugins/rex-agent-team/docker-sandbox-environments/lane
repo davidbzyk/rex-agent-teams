@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lanes in Docker's cloud, from the Mac. `upload` and `up` spend credits.
 #   ./lane upload                    send the image built by ./build to Docker's cloud (again after each build)
-#   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex
+#   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
+#                                    its board: a lane goes on with the board, grades and notes of the last of its name
 #   ./lane show <lane>               print the address to paste into the Rex app (up does this too)
 #   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
@@ -13,7 +14,7 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-usage() { sed -n '2,12s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 images() { sbx --cloud template ls --json | jq -r --arg i "$image" '.[].name | select(test("^" + $i + "(-[0-9]{8}-[0-9]{6})?$"))' | sort; }
 id() { sbx --cloud ls --json | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }; }
 port() { echo $((20000 + $(printf %s "$1" | cksum | cut -d" " -f1) % 10000)); }  # lane-start works out the same one
@@ -136,7 +137,7 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
         lost=0
         [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
         if copy "$1" "$2" && new=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(copied) from record where vm = :'vm'") &&
-            said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select row->>'ts' from record where vm = :'vm' and tbl = 'notes' and key = 'lane/lane-done'"); then
+            said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
             bad=0
             [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
             if [[ -n $said && $said != "$tried" ]]; then
@@ -205,6 +206,9 @@ case "${1-}" in
         done ;;
     up)
         [[ $# == 2 || $# == 3 ]] || usage
+        # The team is the lane's name, as the board's history in Postgres is filed under it: one name, one board.
+        [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+            { echo "lane: name a lane after its board, in letters, digits, '.', '_' and '-': $2 has others" >&2; exit 2; }
         repo=${3:-${LANE_REPO-}}
         [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
         keys=$("$here/secrets" --lane)  # first, so that a missing one stops this before there is a lane to pay for
@@ -230,6 +234,10 @@ case "${1-}" in
         show "$2"
         # By itself, so that nothing lane-start runs can read the Tailscale key.
         [[ -z $host ]] || printf '%s' "$LANE_TAILSCALE_KEY" | sbx --cloud exec -i "$2" bash -lc 'exec lane-join "$0" "$1"' "$2" "$host"
+        # The board's history, from the last lane of this name as this Mac saved it; lane-start loads it before any seat starts.
+        setup
+        psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
+            sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | sbx --cloud exec -i "$2" bash -lc \
             'eval "$(cat)"; touch ~/.lane-env; chmod 600 ~/.lane-env; exec lane-start "$0" "$1" </dev/null' "$2" "$repo"

@@ -404,3 +404,28 @@ def test_a_row_is_not_dropped_when_docker_does_not_answer(tmp_path):
     )  # fmt: skip
     run = subprocess.run([tmp_path / "lane", "show", "x"], env=env, capture_output=True, text=True, timeout=10)
     assert "Docker did not say which VM x is" in run.stderr
+
+
+def test_a_lane_is_named_after_its_board(tmp_path):
+    lane_in(tmp_path)
+    run = subprocess.run([tmp_path / "lane", "up", "my board"], check=False, env=fake(tmp_path, sbx=f"echo \"$*\" >> {tmp_path}/sbx"),
+                         capture_output=True, text=True)  # fmt: skip
+    assert run.returncode == 2 and "name a lane after its board" in run.stderr
+    assert not (tmp_path / "sbx").exists()  # no lane, no credits
+
+
+def test_the_boards_history_goes_in_before_the_team_starts(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=o/r\n")
+    assert run.returncode == 0, run.stderr
+    (carry,) = [c for c in did.split("\n> ") if ".lane-carry" in c]
+    assert carry.startswith("--cloud exec -i x bash -lc umask 077; cat > ~/.lane-carry")
+    assert did.index(".lane-carry") < did.index("lane-start")
+
+
+def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql') | {"TEAM_SEAT": "orchestrator"}
+    run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "-v team=billing-board" in (tmp_path / "args").read_text()
+    assert "values (:'team', 'lane-done'" in (tmp_path / "sql").read_text()

@@ -151,8 +151,10 @@ In its orchestrator tab, name the lineup when you start the work: `/rex-issue-la
 One repo and the whole team in a VM in Docker's cloud, watched from the Mac's Rex app. After its [one-time setup](docker-sandbox-environments/README.md#set-up-once-per-mac), from `plugins/rex-agent-team/docker-sandbox-environments` in your clone:
 
 ```
-./lane up my-lane     # clones the repo in .env's LANE_REPO
+./lane up billing     # clones the repo in .env's LANE_REPO
 ```
+
+Name a lane after its board: the name is the team's. A lane starts with the board of the last lane of that name, as the Mac saved it (tickets, report cards, notes, comments, messages, logbook), even when it clones another repo. A name never used before starts an empty board.
 
 Paste the address it prints into the Rex app (Shift-Cmd-P, Add Remote Host…), then use `/rex-agent-team:start-team` in the `orchestrator` pane. Setup, logins and fixes are in [cloud lanes](docker-sandbox-environments/README.md).
 

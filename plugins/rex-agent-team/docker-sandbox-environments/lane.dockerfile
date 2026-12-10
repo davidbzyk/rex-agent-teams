@@ -44,6 +44,7 @@ COPY --chown=agent:agent bin/ /home/agent/.local/bin/
 COPY --chown=agent:agent plugin/ /opt/lane/plugin/
 COPY --chown=agent:agent lane.json /opt/lane/lane.json
 COPY --chown=agent:agent sandbox.md /opt/lane/sandbox.md
+COPY --chown=agent:agent carry-in.sql /opt/lane/carry-in.sql
 COPY etc/ /etc/
 # Codex, Antigravity, Grok and Pi read skills here, one folder each. Claude loads the plugin when it starts.
 RUN mkdir -p ~/.agents/skills && for s in /opt/lane/plugin/skills/*/SKILL.md /opt/lane/plugin/skills/*/*/SKILL.md; do \

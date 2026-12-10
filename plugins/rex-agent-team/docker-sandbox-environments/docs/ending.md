@@ -10,7 +10,7 @@
 
 **If any check fails, the lane stays up**, still billing, and the Mac shows a notification. `sync/<lane>.log` says why. Run `./lane rm <lane>` to try again.
 
-The Mac has to be awake, and copying the lane's record. `./lane up` starts that, and `./lane sync <lane>` starts it again after a Mac restart. It keeps copying while the lane runs, however quiet, so a late `lane-done` is still seen; a lane quiet for 20 minutes gets its orchestrator nudged and you notified.
+The Mac has to be awake, and copying the lane's record. `./lane up` starts that, and `./lane sync <lane>` starts it again after a Mac restart. It keeps copying while the lane runs, however quiet, so a late `lane-done` is still seen; a lane quiet for 20 minutes gets its orchestrator nudged and you notified. That copy is also what the next lane of the same name starts from: a board's report cards last only as long as the Mac's database `lanes` does.
 
 A `lane-done` that the Mac missed still counts: the lane ends when the copying starts again, even if you have since given the team more work.
 

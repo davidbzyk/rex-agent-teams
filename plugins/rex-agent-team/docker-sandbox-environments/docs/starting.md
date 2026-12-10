@@ -5,9 +5,11 @@ First, the [one-time setup](../README.md#set-up-once-per-mac).
 ## Start one
 
 ```
-./lane up my-lane                    # the repo in LANE_REPO
-./lane up my-lane owner/other-repo   # or another one
+./lane up billing                    # the repo in LANE_REPO
+./lane up billing owner/other-repo   # or another one
 ```
+
+Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, report cards, notes, comments, messages and logbook, before any seat starts. Seats, their sessions and `lane-done` start fresh. A name is letters, digits, `.`, `_` and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
 
 Then, in the Rex app:
 
@@ -24,10 +26,10 @@ This goes over Docker's own SSH. It needs no Tailscale and no open port. Do not 
 **The record** is a Postgres database inside the lane: the board, its comments, and every message between seats. `./lane up` copies it into the Mac's own Postgres, the database `lanes`, about every 10 seconds. After a Mac restart or a pause, `./lane sync <lane>` starts that again. To read it:
 
 ```
-psql lanes -c "select utc, sender, seat, text from messages where lane = 'my-lane' order by n"
+psql lanes -c "select utc, sender, seat, text from messages join newest using (lane, vm) where lane = 'billing' order by n"
 ```
 
-`logbook`, `comments` and `events` read the same way. A lane's name can come back, so `vm` tells two lanes of one name apart.
+`logbook`, `comments` and `events` read the same way. A lane's name comes back, so `vm` tells two lanes of one name apart. Each holds the rows it carried in as well as its own, so `newest`, the latest lane of each name, gives the board's whole history once.
 
 **The board** is a live page. `./lane board <lane>` opens it through a tunnel only your Mac can use. A comment there reaches the seat on that ticket.
 
