@@ -28,7 +28,8 @@ patch opened the edge the next round found. This is the way a round goes instead
    refuses more patches; send the orchestrator a redesign plan instead, and the redesign lands in
    this PR after its ruling.
 5. **Nits** (style, naming, wording with no wrong behavior): a one-line reply, close the thread, no
-   commit.
+   commit. A class already answered on the PR gets a one-line reply pointing at the first answer. A
+   round of replies alone needs no push.
 6. **Fix every valid finding in one push**, run the tests again after the last edit, then reply on
    each thread with what changed. Where the repo wants a note at a flagged line, it goes with the next
    real fix, never in a push of its own.

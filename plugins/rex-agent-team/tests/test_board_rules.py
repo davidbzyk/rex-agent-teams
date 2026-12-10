@@ -1039,3 +1039,57 @@ def test_a_run_that_ends_after_its_ticket_was_reopened_is_not_recorded(run, tmp_
     b(run, "take", "T1", "--seat", "agent1")
     assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0  # the new attempt's own run counts
     assert tickets(run)["T1"]["ran"]["by"] == "agent1"
+
+
+def test_a_reopen_keeps_the_tickets_recorded_real_run(run, tmp_path):
+    b(run, "add", "guard", "--class", "build", "--worktree", str(tmp_path), "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    assert b(run, "--seat", "agent2", "ran", "T1", "true") == 0
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    assert b(run, "reopen", "T1", "one more case", "--seat", "orchestrator") == 0
+    ran = tickets(run)["T1"]["ran"]
+    assert ran and ran["by"] == "agent2" and ran["code"] == 0
+    b(run, "take", "T1", "--seat", "agent2")
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0  # not held for a run it already has
+
+
+def test_a_question_the_seat_keeps_working_through_leaves_the_ticket_taken(run, capsys):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "add", "later", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    ask = "which colour? red or blue; I recommend blue"
+    assert b(run, "block", "T1", ask, "--human", "--keep", "--seat", "agent2") == 0
+    t = tickets(run)["T1"]
+    assert (t["state"], t["seat"]) == ("taken", "agent2")
+    assert b(run, "take", "T1", "--seat", "agent2") == 0  # still its own
+    assert b(run, "note", "T1", "built the parts the answer does not touch", "--seat", "agent2") == 0
+    html = board.views(run, board.read_events(run)[0])[1]
+    assert f"T1 asks {board.human.name()}, agent2 working on: {ask}" in html
+    capsys.readouterr()
+    assert b(run, "handoff") == 0
+    assert f"**T1** {ask}" in capsys.readouterr().out
+    b(run, "put", "T1", "--done", "--seat", "agent2")  # the ticket moved on: its question with it
+    assert "T1 asks" not in board.views(run, board.read_events(run)[0])[1]
+
+
+def test_keep_is_for_a_question_on_a_taken_ticket(run, capsys):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    assert b(run, "block", "T1", "which?", "--human", "--keep", "--seat", "orchestrator") == 1
+    assert "only a taken ticket" in capsys.readouterr().err
+    b(run, "take", "T1", "--seat", "agent2")
+    assert b(run, "block", "T1", "stuck", "--keep", "--seat", "agent2") == 2  # a usage error
+    assert "--keep goes with --human" in capsys.readouterr().err
+    assert tickets(run)["T1"]["state"] == "taken"
+
+
+def test_take_names_the_runs_push_check(run, capsys):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    (run / "team.toml").write_text('push_check = "make pre-push-tests"\n' + TEAM)  # top-level keys first
+    capsys.readouterr()
+    b(run, "take", "T1", "--seat", "agent2")
+    assert "before you push, run: make pre-push-tests (team.toml push_check)" in capsys.readouterr().out
+    b(run, "drop", "T1", "later", "--seat", "agent2")
+    (run / "team.toml").write_text('push_check = ""\n' + TEAM)
+    capsys.readouterr()
+    b(run, "take", "T1", "--seat", "agent2")
+    assert "before you push" not in capsys.readouterr().out

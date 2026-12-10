@@ -169,7 +169,7 @@ export AGENT_TEAM_HUMAN="Sam"
 ```
 
 - Your seat on the board is the name in lower case (`sam`). Like the orchestrator, that seat may act on any ticket and grade.
-- Seats ask you questions with `board.py block <id> "<question>" --human`. Those tickets sit in the board's **Waiting on Sam** column.
+- Seats ask you questions with `board.py block <id> "<question>" --human`. Those tickets sit in the board's **Waiting on Sam** column. A seat that can work around the question adds `--keep`: the ticket stays taken and the question shows under Needs attention. The orchestrator never opens a question menu in its seat during a run; the guard hook refuses `AskUserQuestion` there, and the question goes on the board.
 - Your comments reach seats as `[from sam] Sam commented on T12 ...`.
 - In an epic, a spec's questions for you go under any `## For ...` heading. The template writes `## For the user`; you may put your name there instead. `epic.py questions` gathers the open ones, and `epic.py` JSON lists them under `for_human`.
 
@@ -228,7 +228,7 @@ After a merge releases, a seat on MEDIUM or higher that did not build the change
 
 A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/rex-agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.
 
-Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus, Neon and Sol are listed on XHIGH and HIGH, and the effort a seat launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung. So the lanes a team starts are fixed, and moving a top seat between XHIGH and HIGH is an effort change in the roster:
+Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus, Neon and Sol are listed on XHIGH and HIGH, and the effort a seat launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung. Every roster launches Opus, Neon and Sol at xhigh, so all three sit on XHIGH and still take HIGH work. So the lanes a team starts are fixed, and moving a top seat between XHIGH and HIGH is an effort change in the roster:
 
 ```json
 {"lineup": "server-b", "rungs": {"XHIGH": ["opus", "neon", "sol"], "HIGH": ["opus", "neon", "sol"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"], "LOW": ["haiku", "luna"]}, ...}
@@ -236,7 +236,7 @@ Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `L
 
 Seats are named by `model_window`. The orchestrator assigns each ticket to a seat on its step class's rung, then by grade within the rung; when that rung is busy a higher-rung seat may take it, never a lower one. It proposes moving a seat up or down a rung from its grades between runs; you make the change by editing `rungs`. The seat `grok` runs Grok 4.7 through `cursor-agent`. In the run's `team.toml`, each step class names a `rung` instead of a model. `docs/tiering.md` explains the rungs for every team, and the group's `references/grading.md` the grades.
 
-Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the hook below is the guard. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first.
+Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the hook below is the guard. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first. `push_check` is the command that runs the repo's pre-push test selection without pushing: `board take` prints it, and seats run it before every push. `setup_check` is a command the orchestrator runs once at the start of a run, so a broken toolchain shows before any seat pushes. Both are empty by default.
 
 ## What the plugin enforces
 
@@ -281,9 +281,9 @@ from events where team = :'team' and body->>'op' = 'mistake' order by n desc;
 
 ### Watching PRs
 
-No seat watches a PR. `hooks/pr_queue.py`, a script with no AI in it, reads the open PRs of the repo (`TEAM_REPO=OWNER/NAME`, else the repo the run was started in) once a minute. Each PR of the repo's own people (owner, member or collaborator: a stranger's PR is not watched) that GitHub is done with at its head (every check finished and every review bot reviewed, or a check failed, or a conflict) is written to the board's "Clear on GitHub" column with the time, and a second step messages the orchestrator about each row it has not been told, with the open threads' text, and records that it did. A review bot that never reviews holds a PR up for twenty minutes after its head was committed at most, and a repo with no checks for five. A bot whose checks at the head all ended skipped or neutral did not review, and holds nothing up when another bot reviewed the head. A new row is written when the head, the state or the open threads change. The orchestrator passes the message to the seat. So a seat pushes and ends its turn. Its log is the run's `locks/pr_queue.log`.
+No seat watches a PR. `hooks/pr_queue.py`, a script with no AI in it, reads the open PRs of the repo (`TEAM_REPO=OWNER/NAME`, else the repo the run was started in) once a minute. Each PR of the repo's own people (owner, member or collaborator: a stranger's PR is not watched) that GitHub is done with at its head (every check finished and every review bot reviewed, or a check failed, or a conflict) is written to the board's "Clear on GitHub" column with the time, and a second step messages the orchestrator about each row on one of the run's tickets it has not been told, with the open threads' text, and records that it did. A PR on no ticket stays on the page only, marked "on no ticket: not told". A review bot that never reviews holds a PR up for twenty minutes after its head was committed at most, and a repo with no checks for five. A bot whose checks at the head all ended skipped or neutral did not review, and holds nothing up when another bot reviewed the head. A new row is written when the head, the state or the open threads change. The orchestrator passes the message to the seat. So a seat pushes and ends its turn. Its log is the run's `locks/pr_queue.log`.
 
-The open threads' text is passed on only when a bot installed on the repo or one of its people (owner, member or collaborator) wrote it, because what reaches a seat instructs it, and anyone can comment on a public repo. When the default branch breaks, the orchestrator hears it too. `scripts/minder.py`, also with no AI in it, tells a seat each mistake the second AI called out, and the orchestrator about a server a seat left running. Each launcher starts both.
+The open threads' text is passed on only when a bot installed on the repo or one of its people (owner, member or collaborator) wrote it, because what reaches a seat instructs it, and anyone can comment on a public repo. When the default branch breaks, the orchestrator hears it too. `scripts/minder.py`, also with no AI in it, tells a seat each mistake the second AI called out, and the orchestrator about a server a seat left running. It sends each message held with `team send --when-idle` once its seat's pane is idle, and every ten minutes, when any count is above zero, sends the orchestrator one line: free seats while the board holds a ticket they may take, taken tickets gone quiet, and messages held over ten minutes. Each launcher starts both.
 
 ### Holds
 
@@ -305,10 +305,10 @@ The hook reads commands and edit tools: a file changed by a shell command is not
 
 Seats run the board and the messages as `bin/board` and `bin/team`, which find a Python that is new enough whatever CLI runs them.
 
-- `team assign <seat> <ticket>` checks that the seat may take the ticket, shows the ticket's class and rung, clears the seat, and sends one message with the brief, the ticket and the skills for its role (`skills/roles.toml`). `team send ... --log "<event>"` sends a message and logs it.
+- `team assign <seat> <ticket>` checks that the seat may take the ticket, shows the ticket's class and rung, clears the seat, and sends one message with the brief, the ticket and the skills for its role (`skills/roles.toml`). `team send ... --log "<event>"` sends a message and logs it. `team send --when-idle <seat> "<text>"` holds a message for a busy seat that would refuse it (Codex, Antigravity, Pi) and the minder sends it once the seat is idle; `inbox.py post` refuses those seats, as only a Claude seat's hooks read the inbox.
 - `board take <ticket>` by name also starts a ticket on top of one in review. `board note <ticket> "<line>" --pr <n>` moves a ticket to review.
 - `board handoff <ticket> "<state; what's left; next step>"` is shown under the ticket. `board handoff` alone prints the text for the project's "Pick up here" issue and names the started tickets with no handoff; `--seat <seat>` prints a seat's history.
-- `board reopen <ticket> "<why>"` sends a ticket back. Add `--defect` when the work was wrong: only that costs the grade.
+- `board reopen <ticket> "<why>"` sends a ticket back. Add `--defect` when the work was wrong: only that costs the grade. The ticket keeps its recorded real run.
 
 ### Grades, the defect-class stop and the toolkit
 
@@ -373,7 +373,7 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 | `scripts/holds.py` | the rules a seat is held by |
 | `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |
 | `hooks/pr_queue.py` | watches the repo's PRs, writes each one GitHub is done with to the board, and tells the orchestrator |
-| `scripts/minder.py` | tells seats the mistakes the second AI called out, and the orchestrator about servers left running |
+| `scripts/minder.py` | tells seats the mistakes the second AI called out, sends held messages, and tells the orchestrator about servers left running and free seats |
 | `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |

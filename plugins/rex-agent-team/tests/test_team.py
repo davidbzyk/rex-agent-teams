@@ -1219,3 +1219,48 @@ def test_other_seats_get_no_ctrl_u(env):
     pane(env, "%33", "out\n> \n")
     assert team(env, "send", "agent10", "hello") == 0
     assert "C-u" not in [k[-1] for k in keys(env)]
+
+
+def test_send_when_idle_holds_a_message_for_a_busy_codex_and_the_minder_sends_it_once_idle(env, capsys, monkeypatch):
+    import minder
+
+    monkeypatch.setenv("TEAM_PAUSE", "0")  # the minder's send is a new process: no test sleep there
+    pane(env, "%27", BUSY_BY["codex"])
+    assert team(env, "send", "agent4", "approved, go on", "--when-idle") == 0
+    assert "held for agent4" in capsys.readouterr().out
+    assert keys(env) == [] and not (env.run / "messages.jsonl").exists()
+    minder.deliver(env.run)  # still busy: it stays held
+    assert keys(env) == [] and len(list((env.run / ht.WHEN_IDLE).glob("*/*.json"))) == 1
+    pane(env, "%27", IDLE)
+    minder.deliver(env.run)
+    assert [k[-1] for k in keys(env)] == ["[from orchestrator] approved, go on", "Enter"]
+    assert list((env.run / ht.WHEN_IDLE).glob("*/*.json")) == []
+
+
+def test_a_message_that_went_but_was_not_logged_exits_4_and_the_minder_never_sends_it_again(env, monkeypatch, capsys):
+    import minder
+
+    def full(self, entry):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(type(ht.store.store_for(env.run)), "append_message", full)
+    assert team(env, "send", "agent4", "approved") == ht.UNLOGGED
+    assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] approved", "Enter"]  # it went
+    held = env.run / ht.WHEN_IDLE / "agent4" / "1.json"
+    held.parent.mkdir(parents=True)
+    held.write_text(json.dumps({"to": "agent4", "from": "orchestrator", "text": "x", "log": None, "pr": None}))
+    went = type("R", (), {"returncode": ht.UNLOGGED, "stdout": "", "stderr": "sent, but cannot log"})
+    monkeypatch.setattr(minder.subprocess, "run", lambda *a, **kw: went)
+    minder.deliver(env.run)
+    assert not held.exists()
+
+
+def test_a_held_message_appears_only_once_written_whole(env, monkeypatch):
+    def half(self, text, *a, **kw):  # the file is made, and the write fails
+        self.touch()
+        raise OSError(28, "No space left on device")
+
+    pane(env, "%27", BUSY_BY["codex"])
+    monkeypatch.setattr(Path, "write_text", half)
+    assert team(env, "send", "agent4", "approved", "--when-idle") == 2
+    assert list((env.run / ht.WHEN_IDLE).glob("*/*.json")) == []  # nothing the minder would send

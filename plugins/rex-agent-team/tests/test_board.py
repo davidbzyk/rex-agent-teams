@@ -393,6 +393,17 @@ def test_a_merged_attempt_reopened_after_put_is_graded_f_once(run, monkeypatch, 
     assert rc["seats"]["agent4"]["items"] == [{"id": "T1", "grade": "A", "reason": "1 round"}]
 
 
+def test_a_question_its_seat_works_through_does_not_end_the_attempt(run, capsys):
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "block", "T1", "which colour?", "--human", "--keep", "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--pr", "10", "--seat", "agent1") == 0
+    assert b(run, "reopen", "T1", "it never worked", "--defect", "--seat", "orchestrator") == 0
+    one = card_of(run, capsys)["seats"]["agent1"]
+    reopened = [{"id": "T1", "grade": "F", "reason": "reopened after put"}]
+    assert (one["blocked"], one["put"], one["items"]) == (0, 1, reopened)
+
+
 def test_the_pr_is_read_through_gh_in_the_repo_named_or_the_ticket_worktree(run, tmp_path, monkeypatch):
     log, reply, wt = tmp_path / "gh.log", tmp_path / "reply.json", tmp_path / "wt"
     wt.mkdir()
@@ -1700,6 +1711,25 @@ def test_a_clear_row_names_its_repo_when_the_column_holds_more_than_one():
         return {"ts": "2026-12-09T10:00:00+00:00", "state": "clean", "text": "PR 7: nothing left", "head": "abc", "key": repo, "repo": repo}
 
     one, two = row("o/old"), row("o/new")
-    assert "· clean · PR 7: nothing left ·" in board.clear_line(one, {"clear": [one], "pinged": set()})
-    both = {"clear": [two, one], "pinged": set()}  # the run moved repos: two PR 7s
+    assert "· clean · PR 7: nothing left ·" in board.clear_line(one, {"clear": [one], "pinged": set(), "on_ticket": set()})
+    both = {"clear": [two, one], "pinged": set(), "on_ticket": set()}  # the run moved repos: two PR 7s
     assert [board.clear_line(e, both).split(" · ")[2] for e in both["clear"]] == ["o/new PR 7: nothing left", "o/old PR 7: nothing left"]
+
+
+def test_a_clear_row_of_a_pr_on_no_ticket_says_it_is_on_the_page_only(run, tmp_path):
+    a, b_ = tmp_path / "a", tmp_path / "b"  # worktrees of two repos, each with a PR 7
+    for wt, repo in ((a, "o/a"), (b_, "o/b")):
+        subprocess.run(["git", "init", "-q", str(wt)], check=True)
+        subprocess.run(["git", "-C", str(wt), "remote", "add", "origin", f"https://github.com/{repo}.git"], check=True)
+    b(run, "add", "in a", "--worktree", str(a), "--seat", "orchestrator")
+    b(run, "note", "T1", "up", "--pr", "7", "--seat", "orchestrator")
+    b(run, "add", "in b", "--worktree", str(b_), "--seat", "orchestrator")
+    b(run, "note", "T2", "up", "--pr", "8", "--seat", "orchestrator")
+    row = {"ts": "2026-12-09T10:00:00+00:00", "op": "clear", "id": board.NO_TICKET, "state": "clean",
+           "text": "PR 7: nothing left", "head": "abc", "pr": 7}  # fmt: skip
+    rows = [{**row, "key": "k1", "repo": "o/a"}, {**row, "key": "k2", "repo": "o/b"}, {**row, "key": "k3", "repo": "o/b", "pr": 8}]
+    events = board.read_events(run)[0] + rows
+    v = board.board_view(run, events, None)
+    told = {e["key"]: board.clear_line(e, v).rsplit(" · ", 1)[1] for e in v["clear"]}
+    # PR 7 of o/b is on no ticket: the ticket on a PR 7 is in o/a
+    assert told == {"k1": "not told yet", "k2": "on no ticket: not told", "k3": "not told yet"}

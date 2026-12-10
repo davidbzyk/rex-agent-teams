@@ -310,10 +310,21 @@ def main(argv: list[str]) -> int:
         return cmd_drain()
     if argv[:1] == ["intro"]:
         return cmd_intro()
-    if argv[:1] == ["post"] and len(argv) == 5:  # post RUN_DIR TAB FROM BODY (the brief's way without team.py)
+    if argv[:1] == ["post"] and len(argv) == 5:  # post RUN_DIR TAB FROM BODY (the brief's way without team.py); Claude seats only
         import store  # here, as the hooks run this file on every step and need none of it
 
+        import board
+        import team
+
         run, tab, sender, body = Path(argv[1]), argv[2], argv[3], argv[4]
+        seat = board.roster(run).get(tab)
+        if seat and team.harness_of(seat) != "claude":  # only a Claude seat's hooks read this inbox
+            print(
+                f"inbox: {tab} runs {team.harness_of(seat) or 'no known CLI'}, which never reads this inbox;"
+                f" send it with `team.py send --when-idle {tab} \"<text>\"`",
+                file=sys.stderr,
+            )
+            return 2
         mid = post(run, tab, sender, body)
         print(mid)
         store.store_for(run).append_message({

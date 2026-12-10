@@ -3,7 +3,7 @@
 
   team.py [--run RUN_DIR] roster [--json]
   team.py [--run RUN_DIR] status
-  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force] [--log EVENT [--pr N]]
+  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force|--when-idle] [--log EVENT [--pr N]]
   team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME]
   team.py [--run RUN_DIR] clear TAB [--force]
   team.py [--run RUN_DIR] peek TAB [-n N]
@@ -93,6 +93,11 @@ with cmux's own --force); send does too, except to a claude pane (tmux: Claude C
 after the current turn, and the output says "queued"; cmux: the message waits for its next step)
 and, over cmux, a codex pane. Both always refuse a missing pane, and hold RUN_DIR/locks/<tab>.lock across text, pause
 and Enter so two senders never interleave; they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1.
+A message that went but could not be logged exits 4.
+send --when-idle to a busy or blocked pane that would refuse it holds the message instead, in
+RUN_DIR/when-idle/<tab>/, and exits 0 saying so; minder.py sends it once the pane is idle, and tells
+the orchestrator about one held over ten minutes. Only a Claude seat's hooks read inbox.py's files,
+so this is the way to reach a busy Codex, Antigravity or Pi seat.
 
 tally reads RUN_DIR/ledger.jsonl, one row per assignment: round, dataset, step, tab, model, started,
 ended, outcome (pass|fail|escalated|abandoned; empty means still open), rework_rounds,
@@ -224,6 +229,8 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
+UNLOGGED = 4  # send's exit code for a message that went and could not be logged
+WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a busy seat
 
 
 class TeamError(Exception):
@@ -234,11 +241,21 @@ class EnterRefused(TeamError):
     """cmux refused the Enter after a typed line, as it does into an open dialog: exit 2."""
 
 
+class Unlogged(TeamError):
+    """The message went, but its record could not be written: exit 4."""
+
+
 class Refused(Exception):
     """The action was refused or a problem was found: exit 1."""
 
 
 # ---------------------------------------------------------------------------------------- roster
+
+
+def harness_of(raw: dict[str, Any]) -> str:
+    """A roster entry's harness: its command's program (/opt/homebrew/bin/claude is claude), else its cli."""
+    first = (str(raw.get("command") or "").split() or [""])[0]
+    return Path(first).name if first else str(raw.get("cli") or "")
 
 
 class Agent:
@@ -250,9 +267,7 @@ class Agent:
         self.role = str(raw.get("role") or "agent")
         self.target = str(raw.get(field) or "")
         self.model = str(raw.get("model") or "")
-        first = (str(raw.get("command") or "").split() or [""])[0]
-        # the command's program (/opt/homebrew/bin/claude is claude), else the roster's cli
-        self.harness = Path(first).name if first else str(raw.get("cli") or "")
+        self.harness = harness_of(raw)
         if not self.tab or not self.target:
             raise TeamError(f"roster entry {key or raw!r} needs tab_title and {field}")
 
@@ -1013,7 +1028,11 @@ def cmd_send(
         queue_ok = agent.harness == "claude" or (
             isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex"
         )
-        state = check_pane(tmux, agent, args.force, queue_ok=queue_ok)
+        state = check_pane(tmux, agent, args.force, queue_ok=queue_ok or args.when_idle)
+        if args.when_idle and not (queue_ok or args.force) and state in ("busy", "blocked"):
+            row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}
+            print(f"held for {agent.tab}, {state}: sent once its pane is idle ({hold(run, row)})")
+            return 0
         try:
             if to_file:
                 msgs = run / "msgs"
@@ -1049,12 +1068,24 @@ def cmd_send(
             store.store_for(run).append_message(entry)
             if args.log is not None:
                 write_log(run, *row)
-        except OSError as e:
-            raise TeamError(f"sent, but cannot log the message: {e}")
-        except pg.PgError as e:
-            raise TeamError(f"sent, but cannot log the message: {e}")
+        except (OSError, pg.PgError) as e:
+            raise Unlogged(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))
     return UNSEEN if problem else 0
+
+
+def hold(run: Path, row: dict[str, Any]) -> Path:
+    """Keep message `row` for its busy seat; minder.py sends it once the seat's pane is idle."""
+    d = run / WHEN_IDLE / safe_name(row["to"])
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"{time.time_ns()}.json"
+        part = path.with_suffix(".part")  # minder.py reads *.json: the name appears only once written
+        part.write_text(json.dumps(row) + "\n")
+        part.replace(path)
+    except OSError as e:
+        raise TeamError(f"{row['to']}: cannot hold the message: {e.strerror}")
+    return path
 
 
 def cmd_assign(
@@ -1090,7 +1121,7 @@ def cmd_assign(
         f' run, these win" settles any clash with your own rules), then `{take}`.'
         f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
     )
-    args.sender, args.log, args.pr = sender, None, None
+    args.sender, args.log, args.pr, args.when_idle = sender, None, None, False
     return cmd_send(roster, args, sleep)
 
 
@@ -1720,8 +1751,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="sender tab (default: $TEAM_FROM, then $TEAM_SEAT, then orchestrator)",
     )
-    s.add_argument(
+    how = s.add_mutually_exclusive_group()
+    how.add_argument(
         "--force", action="store_true", help="send even when the pane looks busy"
+    )
+    how.add_argument(
+        "--when-idle", action="store_true", help="hold it for a busy seat, sent once the seat is idle"
     )
     s.add_argument("--log", metavar="EVENT", help="also write it to the logbook, as this event")
     s.add_argument("--pr", help="with --log, the row's PR or spec number")
@@ -1834,6 +1869,9 @@ def main(
             "inbox": cmd_inbox,
         }
         return handlers[args.cmd](roster, args)
+    except Unlogged as e:
+        print(f"team: {e}", file=sys.stderr)
+        return UNLOGGED
     except (TeamError, pg.PgError) as e:
         print(f"team: {e}", file=sys.stderr)
         return 2

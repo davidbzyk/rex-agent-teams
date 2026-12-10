@@ -3,7 +3,7 @@
 # on exactly one rung; the orchestrator fills `tabs` from it at the start, one lane per seat
 # (docs/tiering.md). `team.py init` warns about tab names the roster lacks.
 # Settings read from here: merge_by, explore_per_round, max_pr_lines, handoff_repo, review_command,
-# review_commands, scratch_database.
+# review_commands, scratch_database, push_check, setup_check.
 
 merge_by = "orchestrator"  # "orchestrator": merge a PR once CI and its reviews are clean; "user": the user merges
 explore_per_round = 1      # each round, try this many seats on a step class they have no grade on, at or below their rung
@@ -21,6 +21,12 @@ scratch_database = "allowed"
 # repo where each CLI writes its own receipt, and wins for a seat whose CLI it lists.
 # review_command = "<the repo's own review command>"
 # review_commands = { claude = "<Claude's>", codex = "<Codex's>" }
+# The command that runs the repo's pre-push hook's own test selection without pushing. `board take`
+# prints it, and a seat runs it before every push. Empty: the tests for the files it changed.
+push_check = ""
+# A command the orchestrator runs once in the repo at the start of a run, so a broken toolchain
+# (a missing package, a pinned tool at the wrong version) shows before any seat pushes.
+setup_check = ""
 
 [steps.research]
 does = "research that needs judgment: code, rows, logs and specs read in full, cited, with confidence and gaps (skills/research/research-brief)"

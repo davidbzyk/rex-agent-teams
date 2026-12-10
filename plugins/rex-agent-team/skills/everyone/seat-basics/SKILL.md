@@ -25,6 +25,18 @@ Each item here cost a seat a turn or more in an earlier run.
    started listens in the ticket's worktree, so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
 
+## Six more
+
+- Board text stops at 300 characters: put the detail in a file and name the file. Single-quote a value
+  that contains `$`.
+- No push before the orchestrator's Stop 2 "approved".
+- Before you push, run the pre-push hook's own test selection locally (the run's `team.toml` names the
+  command `push_check`; `board take` prints it).
+- List environment variable names only, never values (`env | cut -d= -f1`).
+- Put long work in the background and end your turn; never poll or sleep.
+- A question for the user that you can work around: `board block ID "<question>" --human --keep`, and keep
+  working; the ticket stays yours.
+
 ## The shell on a Mac
 
 - BSD `sed -i` needs an argument (`sed -i '' ...`); `date`, `stat`, `xargs` and `grep -P` differ from

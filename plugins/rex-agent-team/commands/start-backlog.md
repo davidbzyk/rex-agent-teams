@@ -76,7 +76,10 @@ branches and status updates go.
 
 ## 4. Start
 
-1. `team log orchestrator started "<one line: the issue or the brief, and the round>"`.
+1. `team log orchestrator started "<one line: the issue or the brief, and the round>"`. If `team.toml`
+   sets `setup_check`, run it once in the repo now; a failure is fixed, or put to the user, before any
+   seat pushes. When the repo has a pre-push hook, set `push_check` to the command that runs its
+   test selection without pushing.
 2. Put the first round's tickets on the board (`board add`), carried-over tickets first. Open "Pick up
    here", one issue in the project being worked on (on GitHub, the handoff issue), or update it; then
    again at every merge, hold and stop, with a state comment on each open ticket whose work stops.

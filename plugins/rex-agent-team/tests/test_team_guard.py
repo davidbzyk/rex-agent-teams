@@ -19,8 +19,10 @@ import board
 import review
 
 
-def guard(call: dict, run: Path | None) -> dict | None:
-    env = {k: v for k, v in os.environ.items() if k not in ("TEAM_RUN", "TEAM_SEAT")}
+def guard(call: dict, run: Path | None, keep_seat: bool = False) -> dict | None:
+    """The hook's answer to `call`, in `run` (None: outside a run); TEAM_SEAT passes with `keep_seat`."""
+    gone = ("TEAM_RUN",) if keep_seat else ("TEAM_RUN", "TEAM_SEAT")
+    env = {k: v for k, v in os.environ.items() if k not in gone}
     if run:
         env["TEAM_RUN"] = str(run)
     r = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(call), capture_output=True,
@@ -179,6 +181,23 @@ def test_a_team_run_refuses_the_subagent_tools(run, tool):
         got["permissionDecision"] == "deny"
         and "the team is the network" in got["permissionDecisionReason"]
     )
+
+
+def test_the_orchestrator_puts_a_question_on_the_board_instead_of_a_blocking_menu(run, monkeypatch):
+    ask = {"tool_name": "AskUserQuestion", "tool_input": {"questions": []}}
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    got = guard(ask, run, keep_seat=True)
+    assert got["permissionDecision"] == "deny"
+    assert "put it on the board: board block --human, then keep working" in got["permissionDecisionReason"]
+    monkeypatch.setenv("TEAM_SEAT", "agent1")  # another seat's question goes through its own CLI's rules
+    assert guard(ask, run, keep_seat=True) is None
+    assert guard(ask, None) is None  # no run open
+
+
+def test_the_hook_is_called_for_a_question_menu():
+    hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+    guarded = next(h["matcher"] for h in hooks if "team_guard.py" in h["hooks"][0]["command"])
+    assert "AskUserQuestion" in guarded.split("|")
 
 
 @pytest.mark.parametrize("command", [
@@ -389,6 +408,29 @@ def test_every_lineups_brief_carries_the_review_protocol(tmp_path, extra):
     assert "board finding <id>" in brief and "board ready <" in brief
     for name in ("board", "team"):
         assert f"`{name}` is `{PLUGIN / 'bin' / name}`" in brief
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        None,
+        PLUGIN.parent / "rex-issue-lanes" / "templates" / "lanes",
+        PLUGIN / "templates" / "alert-triage",
+    ],
+)
+def test_every_lineups_brief_says_how_to_push_and_the_runs_settings_name_the_checks(tmp_path, extra):
+    import tomllib
+
+    import team
+
+    files = {d.name: body.decode() for d, body in team.template_plan(tmp_path / "run", extra, {"pr_round": "pr_round.py"})}
+    brief = files["brief.md"]
+    assert "pre-push hook's own test selection: the `push_check` command in `" in brief
+    # 2026-12-09: a seat told to push with --force-with-lease overwrote the user's own branch of the same name
+    forced = [line for line in brief.splitlines() if "--force-with-lease" in line]
+    assert all("plain `git push`" in line and "you created and have pushed before" in line for line in forced)
+    settings = tomllib.loads(files["team.toml"])
+    assert (settings["push_check"], settings["setup_check"]) == ("", "")  # off until the orchestrator sets them
 
 
 def review_repo(run, tmp_path, monkeypatch, toml: str):

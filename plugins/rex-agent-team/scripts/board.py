@@ -8,7 +8,7 @@
   board.py [--run RUN_DIR] note ID TEXT [--branch B] [--worktree PATH] [--pr N]
   board.py [--run RUN_DIR] put ID [NOTE] [--pr N] [--done]
   board.py [--run RUN_DIR] drop ID WHY
-  board.py [--run RUN_DIR] block ID WHY [--human]
+  board.py [--run RUN_DIR] block ID WHY [--human [--keep]]
   board.py [--run RUN_DIR] done ID [NOTE]
   board.py [--run RUN_DIR] reopen ID WHY [--defect]
   board.py [--run RUN_DIR] ran ID COMMAND...
@@ -57,9 +57,11 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   put     hands the ticket back: to review (a PR is up, the merge is pending) or, with --done, done.
   drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
   block   puts it back blocked, or waiting on the person with --human; WHY is required. A ticket in
-          review can be blocked too, by the seat that put it there or a chief.
-  done    closes a ticket (merged, or nothing left to do). reopen sends it back to open, with why;
-          only --defect costs the seat that put it back its grade.
+          review can be blocked too, by the seat that put it there or a chief. With --human --keep,
+          a taken ticket stays taken: its seat works on through the question, which waits on the
+          person until the ticket is put, dropped, blocked, done or reopened.
+  done    closes a ticket (merged, or nothing left to do). reopen sends it back to open, with why,
+          keeping its recorded real run; only --defect costs the seat that put it back its grade.
   round   the orchestrator records a review round as it ends, with its cause: fix (the seat's own
           mistake), spec, rebase, note or repeat. Only fix lowers the grade.
   handoff one line on a ticket (its state, what's left, the next step), shown under it. With no
@@ -426,7 +428,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "marks": {},  # merged PR -> its rounds, follow-ups, regressions, points, grade and reason
                 "rounds": [],  # its recorded review rounds, on any of its PRs
                 "handoff": None,
-                "ran": None,  # its last real run, if that worked, since it was last reopened
+                "ran": None,  # its last real run, if that worked; a reopen keeps it
+                "ask": None,  # a question for the person its seat works on through (block --keep)
                 "reopens": 0,  # how many times it was reopened
                 "regressions": [],
                 "followups": 0,
@@ -446,6 +449,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         for key in ("branch", "worktree", "pr", "class"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
+        if op in ("put", "drop", "reopen", "block", "done"):  # the ticket moves on, its question with it
+            t["ask"] = None
         if op == "take":
             t.update(
                 state="taken", seat=by, owner=by, model=e.get("model"), taken_at=ts
@@ -466,13 +471,16 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         elif op == "drop":
             t.update(state="open", seat=None)
         elif op == "reopen":
-            t.update(state="open", seat=None, ran=None, reopens=t["reopens"] + 1)
+            t.update(state="open", seat=None, reopens=t["reopens"] + 1)
         elif op == "ran":
             t["ran"] = None if e.get("code") else e
         elif op == "block":
             # Runs recorded before 0.8.0 marked a question with the person's seat as the key.
             asks = e.get("human") or e.get(human.seat())
-            t.update(state="waiting" if asks else "blocked", seat=None)
+            if e.get("keep"):  # its seat works on: the question waits on the person, the ticket stays taken
+                t["ask"] = {"ts": ts, "by": by, "text": e.get("text") or ""}
+            else:
+                t.update(state="waiting" if asks else "blocked", seat=None)
         elif op == "done":
             t.update(state="done", seat=None)
         elif op == "outcome":
@@ -1436,6 +1444,9 @@ def print_taken(run: Path, seat: str, tid: str) -> int:
         print(f"  stacked on {x['id']}, in review: PR {x['pr']}, branch {x['branch'] or '?'}")
     print(f"  rulings: {run / 'brief.md'}, \"This run's rulings\"")
     print(f"  skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}")
+    check = team_settings(run).get("push_check")
+    if isinstance(check, str) and check.strip():
+        print(f"  before you push, run: {check.strip()} (team.toml push_check)")
     if t["handoff"]:
         print(f"  last handoff: {handoff_line(t)}")
     history = [
@@ -1771,13 +1782,17 @@ def cmd_drop(run: Path, args: argparse.Namespace) -> int:
 def cmd_block(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
+    if args.keep and not args.human:
+        raise BoardError("--keep goes with --human: a question its seat works on through")
     held = ticket(tickets_now(run), args.id)
-    if held["state"] == "taken":
+    if held["state"] == "taken" and not args.keep:  # a seat that keeps working keeps what it runs
         holder_or_chief(seat, held, "block it")  # before must_be_down, which holds its seat
         must_be_down(run, seat, held)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
+        if args.keep and t["state"] != "taken":
+            raise Refused(f"{t['id']} is {t['state']}; --keep leaves only a taken ticket as it is")
         if t["state"] == "taken":
             holder_or_chief(seat, t, "block it")
         elif t["state"] == "open":
@@ -1791,9 +1806,12 @@ def cmd_block(run: Path, args: argparse.Namespace) -> int:
             raise Refused(
                 f"{t['id']} is {t['state']}; only a taken, in-review or open ticket is blocked"
             )
-        return [event(seat, "block", t["id"], text=why, human=args.human)]
+        return [event(seat, "block", t["id"], text=why, human=args.human, keep=args.keep)]
 
     change(run, build)
+    if args.keep:
+        print(f"{args.id}: still taken, its question waits on {human.name()} ({why})")
+        return 0
     print(f"{args.id}: {'waiting on ' + human.name() if args.human else 'blocked'} ({why})")
     return 0
 
@@ -1871,7 +1889,12 @@ def workdir(t: dict[str, Any]) -> str | None:
 def repos_of(t: dict[str, Any]) -> frozenset[str]:
     """The repos (owner/name) the remotes of the ticket's worktree name; none when they are unknown,
     such as a worktree that is not on this machine."""
-    urls = (git(cwd, "remote", "-v") or "") if (cwd := workdir(t)) else ""
+    return remotes(workdir(t))
+
+
+def remotes(cwd: str | None) -> frozenset[str]:
+    """The repos (owner/name) the git remotes of folder `cwd` name: origin, upstream and any other."""
+    urls = (git(cwd, "remote", "-v") or "") if cwd else ""
     found = re.findall(r"(?<!file)(?:://|@)\S*?[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?\s", urls)
     return frozenset(r.lower() for r in found)
 
@@ -2292,6 +2315,7 @@ def pick_up_here(run: Path) -> str:
     later = [t for t in open_ if t not in started]
     out += ["", "## Not started"] + ([f"- **{t['id']}** {t['title']}" for t in later] or ["(none)"])
     asks = [f"- **{t['id']}** {t['last']['text']}" for t in open_ if t["state"] == "waiting"]
+    asks += [f"- **{t['id']}** {t['ask']['text']}" for t in open_ if t["state"] == "taken" and t["ask"]]
     out += ["", f"## Needs {human.name()}"] + (asks or ["(none)"])
     wrong = [
         f"- {e['id']}: {e.get('text')}"
@@ -2671,6 +2695,16 @@ def ticket_of_pr(
     return min(mine, key=lambda t: not repos_of(t), default=None)
 
 
+def watched_ticket(tickets: Iterable[dict[str, Any]], pr: Any, repo: str, home: str) -> dict[str, Any] | None:
+    """The ticket on PR number `pr` of `repo` (OWNER/NAME), as hooks/pr_queue.py tells the orchestrator
+    of it: one whose worktree has a remote in `repo`, or, for a ticket that never had a worktree, the
+    run's folder `home` has. A ticket in another repo with that number is not it, nor one whose worktree
+    is gone."""
+    want = repo.lower()
+    same = (t for t in tickets if str(t["pr"]) == str(pr))
+    return next((t for t in same if want in (repos_of(t) if t["worktree"] else remotes(home))), None)
+
+
 def whole_pr(
     number: int, cwd: str | None, repo: str | None
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -2959,7 +2993,7 @@ def cards(
             for card in both(str(e["for_seat"]), str(e.get("model") or "?")):
                 found = card["defects"].setdefault(str(e.get("defect")), [])
                 found += [] if tid in found else [tid]
-        elif op in ("put", "drop", "block") and tid in held:
+        elif op in ("put", "drop", "block") and tid in held and not e.get("keep"):  # a kept block: still taken
             drops[tid] = e
             seat, model, t0 = held.pop(tid)
             key = {"put": "put", "drop": "dropped", "block": "blocked"}[op]
@@ -3175,8 +3209,10 @@ NONE = '<div class="empty">none</div>'
 
 def clear_line(e: dict[str, Any], v: dict[str, Any]) -> str:
     """One row of the "Clear on GitHub" column: when, the PR and head, what is left, whether the
-    orchestrator was told. Its repo too, when the rows are of more than one: PR numbers repeat."""
-    told = "orchestrator told" if e.get("key") in v["pinged"] else "not told yet"
+    orchestrator was told, or that no ticket names the PR, so it is told nothing (hooks/pr_queue.py).
+    Its repo too, when the rows are of more than one: PR numbers repeat."""
+    named = (e.get("repo"), e.get("pr")) in v["on_ticket"]
+    told = "orchestrator told" if e.get("key") in v["pinged"] else "not told yet" if named else "on no ticket: not told"
     of = f"{e['repo']} " if e.get("repo") and len({x.get("repo") for x in v["clear"]}) > 1 else ""
     return f"{local(e['ts'])} · {e.get('state')} · {of}{e['text']} · head {str(e.get('head'))[:10]} · {told}"
 
@@ -3281,6 +3317,8 @@ def board_view(
     for s in seat_rows:
         s["mistakes"] = sum(m["for_seat"] == s["seat"] for m in called)
     trunks = {e.get("repo"): e for e in mine if e["op"] == "trunk"}  # each repo's last
+    home = str(roster_file(run).get("dir") or "")
+    shown = {(e.get("repo"), e.get("pr")) for e in mine if e["op"] == "clear"}  # each PR once, not each row
     return {
         "run": run.name,
         "holds": holds_now(run, events),
@@ -3294,6 +3332,8 @@ def board_view(
         "cols": columns(tickets),
         "clear": sorted((e for e in mine if e["op"] == "clear"), key=lambda e: e["ts"], reverse=True),
         "pinged": {e.get("key") for e in mine if e["op"] == "pinged"},
+        # (repo, PR) of each clear row on one of the run's tickets: the rows the PR queue pings
+        "on_ticket": {(r, n) for r, n in shown if r and watched_ticket(tickets.values(), n, r, home)},
         "seats": seat_rows,
         "models": rc["models"],
         "prs": rc["prs"],
@@ -3397,6 +3437,8 @@ def alerts(v: dict[str, Any]) -> list[tuple[str, str, str | None]]:
             out.append(("answered" if m["answer"] else "mistake", " ".join(text.split()), m["ts"]))
     for t in v["cols"]["waiting"]:
         out.append(("ask", f"{t['id']} waits on {human.name()}: {t['last']['text']}", t["last"]["ts"]))
+    for t in (t for t in v["cols"]["taken"] if t["ask"]):
+        out.append(("ask", f"{t['id']} asks {human.name()}, {t['seat']} working on: {t['ask']['text']}", t["ask"]["ts"]))
     open_prs = [t for t in v["tickets"].values() if unmerged(t)]
     left = {t["id"] for t in v["left_prs"]}
     for t in open_prs:
@@ -4303,6 +4345,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("why")
     c.add_argument("--human", action="store_true")
+    c.add_argument("--keep", action="store_true", help="with --human: its seat works on, so it stays taken")
     c = command("done", "close a ticket")
     c.add_argument("id")
     c.add_argument("note", nargs="?")

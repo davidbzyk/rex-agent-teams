@@ -257,7 +257,7 @@ def test_a_pr_is_done_only_after_a_run_that_worked(run, capsys):
     assert b(run, "done", "T1", *ORCH) == 0
     assert held(run) == {}
     b(run, "reopen", "T1", "broken", *ORCH)
-    assert tickets(run)["T1"]["ran"] is None
+    assert tickets(run)["T1"]["ran"]["text"] == "ran `true`: exit 0"  # a reopen keeps the run
 
 
 def test_a_hold_ends_when_its_ticket_moves_to_another_seat_or_is_run(run):
@@ -1007,3 +1007,51 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
         assert f"{login} says" not in text and f"{login}: (not a person" in text
     assert sorted(asked) == ["keeper", "owner", "reader", "unknown"]  # once each, and never for a bot or a stranger
     assert text.startswith("a.py:1\nbot: bot says") and text.index("bot says") < text.index("keeper says")
+
+
+def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})  # every pane idle
+    assert minder.counts(run) == ""  # nothing to take, nothing held: no line at all
+    assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
+    line = minder.counts(run)
+    assert "2 free seat(s)" in line and "agent1, agent2" in line  # agent3 is LOW: build is above it
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    monkeypatch.setenv("BOARD_QUIET_MIN", "0")
+    line = minder.counts(run)
+    assert "T1 (agent2)" in line and "free seat" not in line  # T1 is taken: nothing left to take
+    held = run / "when-idle" / "agent3" / "1.json"
+    held.parent.mkdir(parents=True)
+    held.write_text("{}")
+    os.utime(held, (time.time() - minder.LATE, time.time() - minder.LATE))
+    assert "held over 10 minutes for agent3" in minder.counts(run)
+
+
+def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
+    assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
+    gate = board.before_take
+
+    def own_pr_first(run_, seat, t):
+        if seat == "agent1":
+            raise board.Refused("PR 9 (T9) is agent1's and has a failed check: finish it before another ticket")
+        return gate(run_, seat, t)
+
+    monkeypatch.setattr(board, "before_take", own_pr_first)
+    line = minder.counts(run)
+    assert "1 free seat(s) with a ticket they may take: agent2" in line
+
+
+def test_a_seat_whose_pane_is_busy_is_not_counted_free(run, monkeypatch):
+    assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
+    state = {"agent1": "busy", "agent2": "idle", "agent3": "idle"}
+    roster = type("R", (), {"agents": [type("A", (), {"tab": t}) for t in state]})
+    monkeypatch.setattr(minder.team, "run_roster", lambda run_: roster)
+    monkeypatch.setattr(minder.team, "terminal", lambda roster_: None)
+    monkeypatch.setattr(minder.team, "pane_state", lambda tmux, a: state[a.tab])
+    assert "1 free seat(s) with a ticket they may take: agent2" in minder.counts(run)  # assign refuses a busy pane
+
+
+def test_a_minder_message_that_went_but_was_not_logged_counts_as_sent(run, monkeypatch):
+    went = type("R", (), {"returncode": minder.team.UNLOGGED, "stdout": "", "stderr": "sent, but cannot log"})
+    monkeypatch.setattr(minder.subprocess, "run", lambda *a, **kw: went)
+    assert minder.send(run, "orchestrator", "PR 7 is clear") is True  # its board row is written: no resend

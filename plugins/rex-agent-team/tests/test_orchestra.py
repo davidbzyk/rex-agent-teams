@@ -166,7 +166,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     assert typed(env, "agent4") == (
         f"export TEAM_TRANSPORT=rex TEAM_SEAT=agent4 TEAM_RUN={run}; {codex_line(env['work'])}"
         " --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false"
-        " --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
+        " --model gpt-6.2-sol -c 'model_reasoning_effort=\"xhigh\"'"
     )
     # a Claude seat loads this plugin's inbox hooks; other harnesses are left as written
     assert typed(env, "orchestrator").startswith(

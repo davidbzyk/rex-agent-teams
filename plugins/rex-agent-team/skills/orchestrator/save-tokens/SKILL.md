@@ -1,6 +1,6 @@
 ---
 name: save-tokens
-description: "Use as the orchestrator of any team (Mac, server, issue lanes), from the start of a run: the orchestrator is the most expensive seat, and these eight habits are where its tokens went."
+description: "Use as the orchestrator of any team (Mac, server, issue lanes), from the start of a run: the orchestrator is the most expensive seat, and these nine habits are where its tokens went."
 ---
 
 # Save tokens
@@ -19,3 +19,5 @@ watching CI and reading PR threads.
 6. **One push per review round,** with every fix in it.
 7. **A slow push runs in the background** until it finishes.
 8. **Simple work goes to a LOW seat.**
+9. **Read a long brief's headings first,** then only the section you need. Never wake a seat that holds
+   no ticket.

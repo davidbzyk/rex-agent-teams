@@ -51,7 +51,8 @@ Work in the ticket's worktree when it names one. Otherwise make `.worktrees/<iss
 - Your own test database, named for your issue, never another lane's.
 - Production and shared cloud are read-only. A repair of production rows or infra is written up for the user, never run.
 - Start no subagents, teams or workflows unless the repo's rules name them.
-- Rebase onto `origin/main` and push with `--force-with-lease`; never merge `main` into your branch.
+- Rebase onto `origin/main`; never merge `main` into your branch. Push a new branch with plain `git push`; `--force-with-lease` only on a branch you created and have pushed before, or one the orchestrator handed you with its worktree; never on any other, such as one the user started.
+- Before you push, run the pre-push hook's own test selection: the `push_check` command in `{{run_dir}}/team.toml`, which `board take` prints.
 
 ## This Mac's limits
 

@@ -19,8 +19,9 @@ roster.
 | LOW | near-mechanical: simple lookups, data work, clerk, publish loops, renames | Haiku, Luna |
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
-Reasoning levels are set in each roster and are not changed from here. With the Mac roster as it
-ships, Opus runs at xhigh (XHIGH) and Neon and Sol at high (HIGH).
+Reasoning levels are set in each roster and are not changed from here. With every roster as it
+ships, Opus, Neon and Sol all run at xhigh (XHIGH) and still take HIGH work. Until 2026-12-09 only
+Opus did, and a database ticket waited 193 minutes for it while Neon and Sol sat on HIGH.
 
 ## Step classes to rungs
 

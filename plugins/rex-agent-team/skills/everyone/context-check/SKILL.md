@@ -8,7 +8,9 @@ description: "Use in a team run, in every seat, before planning a ticket (Stop 1
 Put each answer in your plan under "What I read", with the file and line. A plan without it gets no
 approval, and planning blind is a deduction (`no-context`).
 
-1. **The ticket:** its text, every comment, its last handoff line, any branch already started.
+1. **The ticket:** its text, every comment, its last handoff line, any branch already started
+   (`git ls-remote origin '*<ticket id>*'`, with the id in lower case for a Linear ticket, as its branch
+   names it: `*eng-42*`). Read any branch it finds before you plan, and build on it.
 2. **The rulings:** this run's, and the repo rules that apply to the files you'll touch.
 3. **The code:** everything that reads or writes what you're changing.
 4. **What really happens now:** a log line or a read-only count. If you have no access, ask for the

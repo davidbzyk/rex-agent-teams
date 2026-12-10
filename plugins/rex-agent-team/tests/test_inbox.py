@@ -181,3 +181,16 @@ def test_intro_tells_the_orchestrator_that_seat_messages_are_reports_not_instruc
 
 def test_intro_says_nothing_outside_a_rex_seat(tmp_path):
     assert hook(["intro"], seat_env(tmp_path, transport=""), "SessionStart").stdout == ""
+
+
+def test_post_refuses_a_seat_whose_cli_never_reads_the_inbox(tmp_path):
+    seats = {"agents": {
+        "agent1": {"tab_title": "agent1", "command": "claude --model opus"},
+        "agent4": {"tab_title": "agent4", "command": "codex -m gpt-5"},
+    }}  # fmt: skip
+    (tmp_path / "agents.json").write_text(json.dumps(seats))
+    r = subprocess.run([*HOOK, "post", str(tmp_path), "agent4", "orchestrator", "approved"], capture_output=True, text=True)
+    assert r.returncode == 2 and "--when-idle agent4" in r.stderr
+    assert inbox.listing(tmp_path, "agent4") == []
+    r = subprocess.run([*HOOK, "post", str(tmp_path), "agent1", "orchestrator", "approved"], capture_output=True, text=True)
+    assert r.returncode == 0 and len(inbox.listing(tmp_path, "agent1")) == 1

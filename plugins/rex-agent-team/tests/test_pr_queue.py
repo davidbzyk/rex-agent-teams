@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -64,7 +65,7 @@ def match(monkeypatch, tickets, repos):
         "workdir",
         lambda t: t["worktree"] if t["worktree"] in repos else None,
     )
-    monkeypatch.setattr(pr_queue, "slug", lambda cwd: repos.get(cwd))
+    monkeypatch.setattr(pr_queue.board, "remotes", lambda cwd: frozenset([repos[cwd]] if cwd in repos else []))
     t = pr_queue.ticket(Path("run"), tickets, 7)
     return t and t["id"]
 
@@ -96,6 +97,19 @@ def test_a_ticket_with_no_worktree_is_matched_through_the_run_folder(monkeypatch
     )
 
 
+def test_a_ticket_in_a_fork_of_the_watched_repo_is_matched_through_its_upstream(monkeypatch, tmp_path):
+    wt = tmp_path / "wt"  # the seat's worktree: its origin is a fork, the watched repo its upstream
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    for remote, repo in (("origin", "me/r"), ("upstream", "o/r")):
+        subprocess.run(["git", "-C", str(wt), "remote", "add", remote, f"git@github.com:{repo}.git"], check=True)
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": str(tmp_path)})
+    t = {"id": "A", "pr": 7, "worktree": str(wt)}
+    assert pr_queue.ticket(Path("run"), [t], 7) is t
+    monkeypatch.setenv("GH_REPO", "o/other")
+    assert pr_queue.ticket(Path("run"), [t], 7) is None
+
+
 def test_the_watched_repo_is_read_again_at_each_read(monkeypatch, tmp_path):
     dirs, seen, said = ["", "/a", "/b"], [], []  # the run's folder at each read, as a routing refresh moves it
     monkeypatch.delenv("TEAM_REPO", raising=False)
@@ -119,7 +133,7 @@ def test_a_row_belongs_to_the_repo_it_was_read_in(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
     monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
-    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: None)
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {"id": "T1", "seat": "agent1", "owner": None})
     monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
     monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) and False)  # never lands
     pr = {"number": 7, "headRefOid": "a", "state": "OPEN", "open": []}
@@ -130,3 +144,24 @@ def test_a_row_belongs_to_the_repo_it_was_read_in(monkeypatch, tmp_path):
     pr_queue.ping(tmp_path, [pr])
     assert [e["repo"] for e in log if e["op"] == "clear"] == ["o/old", "o/new"]
     assert len(sent) == 1  # the old repo's row waits for that repo, and is not told as this one's
+
+
+def test_only_a_pr_on_one_of_the_runs_tickets_is_pinged(monkeypatch, tmp_path):
+    log, sent = [], []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    mine = {"id": "T1", "seat": "agent1", "owner": "agent1"}
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: mine if number == 7 else None)
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+    prs = [{"number": n, "headRefOid": "a", "state": "OPEN", "open": []} for n in (7, 8)]
+    pr_queue.record(tmp_path, {}, prs)
+    pr_queue.ping(tmp_path, prs)
+    pr_queue.ping(tmp_path, prs)  # a minute later: still nothing for PR 8
+    assert [e["pr"] for e in log if e["op"] == "clear"] == [7, 8]  # both on the board page
+    assert len(sent) == 1 and "PR 7" in sent[0] and "T1, agent1's" in sent[0]
+    assert [e["pr"] for e in log if e["op"] == "pinged"] == [7]
