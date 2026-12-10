@@ -113,9 +113,11 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
 poke() {  # <lane> <vm id> <text>: type a line to the lane's orchestrator, as ./watch does
+    # Only into Claude Code, which queues a line typed during a turn; another CLI could take it as an interruption.
     local b
     b=$(psql -XqAt -v vm="$2" -d "$db" <<<"select row->'body'->>'block' from record
-        where vm = :'vm' and tbl = 'seats' and row->>'tab' = 'orchestrator' limit 1") && [[ -n $b ]] &&
+        where vm = :'vm' and tbl = 'seats' and row->>'tab' = 'orchestrator' and row->'body'->>'cli' = 'claude' limit 1") &&
+        [[ -n $b ]] &&
         rex -S "$1" send -s "$b" -b "$b" "$3" && sleep 1 && rex -S "$1" send-key -s "$b" -b "$b" enter
 }
 # A connection from here costs money: it puts off the time Docker stops a lane, and it wakes a stopped one. So this asks
