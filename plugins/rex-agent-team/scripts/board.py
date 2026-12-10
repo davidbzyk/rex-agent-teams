@@ -1364,16 +1364,21 @@ def pr_checked(run: Path, t: dict[str, Any]) -> str | None:
         return None
 
 
-def before_take(run: Path, seat: str, t: dict[str, Any] | None) -> None:
+def before_take(run: Path, seat: str, t: dict[str, Any] | None, hold: bool = True) -> None:
     """Refused when a PR comes before `seat` starting `t` (None: nothing is free to take): one of its
     own that needs work, or, unless `t` has a PR to carry on with, one that needs work and has no
-    seat. A PR that cannot move is blocked (`board block`), which clears the way."""
+    seat. A PR that cannot move is blocked (`board block`), which clears the way. Its own PR holds
+    the seat, and the hold ends once that is fixed; with `hold` False (minder.py's count) it only
+    refuses, so a count never holds or releases a seat."""
     tickets = tickets_now(run)
     for x in tickets.values():
         if unmerged(x) and x["state"] == "review" and x["owner"] == seat and (needs := pr_checked(run, x)):
             broke = f"PR {x['pr']} ({x['id']}) is {seat}'s and has {needs}: finish it before another ticket"
+            if not hold:
+                raise Refused(broke)
             rule(run, seat, "own-pr", broke, x["id"])
-    rule(run, seat, "own-pr", None)
+    if hold:
+        rule(run, seat, "own-pr", None)
     if t and t["pr"]:
         return
     left = [f"PR {x['pr']} ({x['id']}) has {needs}" for x in left_prs(run, tickets, live_tabs(run)) if (needs := pr_checked(run, x))]

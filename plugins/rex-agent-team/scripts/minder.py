@@ -195,13 +195,16 @@ def deliver(run: Path) -> None:
 
 
 def assignable(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool:
-    """Whether `team assign` would give free `seat` a ticket now: one it may take, and no PR first."""
+    """Whether `team assign` would give free `seat` a ticket now: one it may take, and no PR first.
+    It only reads: a seat is held or released by its own take or assign, never by this count."""
     t = board.first_free(run, seat, tickets)
+    if t is None:
+        return False
     try:
-        board.before_take(run, seat, t)
+        board.before_take(run, seat, t, hold=False)
     except board.Refused:
         return False
-    return t is not None
+    return True
 
 
 def ready(run: Path) -> set[str]:
