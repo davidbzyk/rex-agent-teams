@@ -137,8 +137,8 @@ left() {  # <Docker's list of lanes> <vm id>: seconds until that lane's 24 hours
 wrap() {  # <vm id>: send the note to the orchestrator as the minder would; held if it is busy, which is what --when-idle asks
     local r=0
     # the newest run folder, found by the lineup.json launch/mac writes in every one (a run on Postgres has no agents.json)
-    sbx --cloud exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null | head -1)
-        [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
+    sbx --cloud exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
+        run=${run%%$'"'"'\n'"'"'*} && [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
         exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$wrapnote" || r=$?
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
 }
