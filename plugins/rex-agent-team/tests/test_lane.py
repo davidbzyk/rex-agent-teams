@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -68,11 +69,40 @@ def end(tmp, tgz, ssh_exit=0):
     return [c for c in (tmp / "sbx").read_text().splitlines() if " rm " in c], run
 
 
-def test_a_good_copy_is_kept_and_the_lane_deleted(tmp_path):
+SESSION = "6a79b069-3f65-48d5-bca8-62b402ab8aee"
+
+
+@pytest.mark.parametrize(
+    "files, session, suffix",
+    [
+        pytest.param(GOOD, None, "sbx_1", id="no orchestrator"),
+        pytest.param(
+            GOOD | {"lane-saved/session": SESSION.encode(), f".claude/projects/p/{SESSION}.jsonl": b"x"},
+            SESSION,
+            "6a79b069",
+            id="an orchestrator",
+        ),
+    ],
+)
+def test_a_good_copy_is_kept_under_its_lane_and_the_lane_deleted(tmp_path, files, session, suffix):
+    deleted, run = end(tmp_path, copy_of(files))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    (lane,) = (tmp_path / "saved").iterdir()
+    (kept,) = lane.iterdir()
+    assert lane.name == "x"
+    assert re.fullmatch(rf"\d{{4}}-\d\d-\d\d-\d{{6}}-{suffix}", kept.name)
+    assert (kept / LOG).read_bytes() == b"log"
+    saved = json.loads((kept / "run.json").read_text())
+    assert {k: saved[k] for k in ("lane", "session", "vm")} == {"lane": "x", "session": session, "vm": "sbx_1"}
+    assert saved["saved_at"].startswith(kept.name[:10])
+
+
+def test_a_second_save_of_a_lane_is_a_second_run_beside_the_first(tmp_path):
+    lane = tmp_path / "saved" / "x"
+    (lane / "2026-12-08-090653-sbx_1").mkdir(parents=True)
     deleted, run = end(tmp_path, copy_of(GOOD))
     assert deleted == ["--cloud rm x --force"], run.stderr
-    (kept,) = (tmp_path / "saved").iterdir()
-    assert (kept / LOG).read_bytes() == b"log"
+    assert len(list(lane.iterdir())) == 2
 
 
 @pytest.mark.parametrize(

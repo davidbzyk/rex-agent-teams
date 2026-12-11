@@ -26,7 +26,7 @@ It asks first, then does the same five steps. If a check fails, it asks whether 
 
 ## What is saved
 
-Each lane gets a folder in `~/.local/share/rex-lanes` (or `LANE_SAVED`), named `<orchestrator's session id>-<lane>-<date>`:
+Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_SAVED`), and each save of it a run folder in that, named `<date>-<time>-<first 8 characters of the orchestrator's session id>` (the VM id's last 8 when no orchestrator ran), so runs sort oldest first. A run holds:
 
 | Path | What |
 |---|---|
@@ -35,6 +35,7 @@ Each lane gets a folder in `~/.local/share/rex-lanes` (or `LANE_SAVED`), named `
 | `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
 | `lane-saved/panes/` | each Rex pane that could be read, as HTML, named by its seat's window, as it looked before the team stopped |
 | `atif/` | the converted logs |
+| `run.json` | the lane's name, the orchestrator's session id (null when none ran), the VM id, and when it was saved |
 
 The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` table says which session logs are whose: `agents` lists each seat's CLI sessions, oldest first, as `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, so `select name, agents from lane` matches every log to its seat. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
 

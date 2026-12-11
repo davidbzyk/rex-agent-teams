@@ -94,9 +94,16 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         have=$(psql -XqAt -v vm="$vm" -v tbl="$tbl" -d "$db" <<<"select count(*) from record where vm = :'vm' and tbl = :'tbl'")
         [[ $n =~ ^[0-9]+$ && $have =~ ^[0-9]+$ ]] && ((have >= n)) || keep "its record has $n $tbl, and the copy $have"
     done <lane-saved/counts
-    dir=$saved/$session-$lane-$(date +%F)
-    while [[ -e $dir ]]; do dir+=-again; done
-    mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
+    # One folder per lane, one run in it per save: <date>-<time>-<first 8 of the session id>, or of the VM id's last 8
+    # when no orchestrator ran (every VM id starts alike). run.json names the lane, so nothing reads it from a path.
+    now=$(date +%s) id=${session:0:8}
+    [[ $session != "$vm" ]] || { id=$vm; ((${#id} <= 8)) || id=${id: -8}; }
+    dir=$saved/$lane/$(date -r "$now" +%F-%H%M%S)-$id
+    [[ ! -e $dir ]] || keep "$dir is already there"
+    jq -n --arg lane "$lane" --arg session "$session" --arg vm "$vm" --arg at "$(date -r "$now" +%FT%T%z)" \
+        '{lane: $lane, session: (if $session == $vm then null else $session end), vm: $vm, saved_at: $at}' >run.json ||
+        keep "could not write its run.json"
+    mkdir -p "$saved/$lane" && mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
     echo "Saved $lane in $dir: $(wc -l <lane-saved/files.sha256 | tr -d ' ') files, all checked; its record is in psql $db"
     [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
     sbx --cloud rm "$lane" --force || keep "Docker would not delete it"
