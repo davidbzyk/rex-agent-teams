@@ -1921,3 +1921,9 @@ def test_a_handoff_counts_only_after_the_last_reopen_and_only_from_this_run():
     late = {"op": "handoff", "id": "T1", "run_id": "r1"}  # an earlier run's, written after
     assert board.run_attempts([*events, late], "r2")[1] == set()
     assert board.run_attempts([*events, {**late, "run_id": "r2"}], "r2")[1] == {"T1"}
+
+
+def test_left_will_not_end_and_reopen_in_one_call(run):
+    with pytest.raises(SystemExit):
+        b(run, "left", "--end", "--resume", "--seat", "user")
+    assert not board.ended_marker(run).exists()
