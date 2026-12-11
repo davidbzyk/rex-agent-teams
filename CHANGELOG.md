@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Orchestrators batch merged PRs and cut a release instead of shipping each merge: a merge does not ship, about 5 to 10 PRs gather per release (sooner for a dependency or an urgent fix), a PR that touches migrations or release infrastructure gets its own, each release is followed to its outcome before the next, and QA runs per release. Wind-down cuts a release for merged PRs not yet shipped, or names them in the handoff as merged but not released.
 - `lane-done` takes no arguments: `lane-done --help`, or anything else after it, prints its usage and leaves the lane up. Before, any argument ended the lane, as it nearly did for one team that only asked for help.
 - Every seat in a cloud lane compacts its context at about 400k tokens, not near the end of a 1M window. The lane image sets `autoCompactWindow` for Claude Code, `compaction.modelOverrides` for Pi's `deepseek/deepseek-flash` (600k kept free), and `AGY_CLI_AUTO_COMPACT_OVERRIDE` for Antigravity, which `lane-start` puts in every shell. Codex and Grok already compact on their own, earlier. Needs `./build && ./lane upload`; running lanes keep their image.
 - `./lane up` puts your browser sign-ins, `local/auth-admin.json` and `local/auth-user.json`, in every lane's home folder before any seat starts, readable by the lane's user alone, so `lane-browser` is signed in without copying them by hand. They go in on a pipe at each start and never in the image; a lane's sync never copies them back.

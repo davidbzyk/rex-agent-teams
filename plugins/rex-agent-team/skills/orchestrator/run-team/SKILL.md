@@ -92,6 +92,6 @@ A seat that finishes stops its servers, and nothing it started keeps running; le
 ## Never
 
 - Merge `main` into a branch: rebase onto `origin/main`.
-- Deploy beyond what merging to `main` already does, delete what a seat did not create, or read `.env`.
+- Deploy by hand (the app ships only by a release the orchestrator cuts, `orchestrator-loop`), delete what a seat did not create, or read `.env`.
 - Replace a seat on your own: a replacement is a proposal to the user.
 - Keep a rule you set during a run only in the run folder. A rule that should last goes into the plugin as a PR (the `wind-down` skill).

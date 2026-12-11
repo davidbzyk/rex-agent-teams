@@ -1,6 +1,6 @@
 ---
 name: live-qa
-description: "Use for a team ticket of the qa class, and by the orchestrator when a merged change releases: access first, the list of what nobody has checked, the released app itself, the result on the ticket and in the project, and what closes the ticket."
+description: "Use for a team ticket of the qa class, and by the orchestrator when a release is cut: access first, the list of what nobody has checked, the released app itself, the result on the ticket and in the project, and what closes the ticket."
 ---
 
 # QA after release
@@ -24,14 +24,16 @@ there is no code and no PR.
 
 ## The orchestrator
 
-- **At merge,** close the build ticket as usual and add `board add "QA: <ticket>" --class qa --needs <ticket>`
-  (a QA fix reuses the QA ticket it came from). It is an internal ticket for the same tracker issue,
-  which stays open.
-- **After the release succeeds,** assign it, with the acceptance criteria, the environment and what it
-  needs. Ask the user at once for anything missing.
+- **At merge,** close the build ticket as usual. A merge does not ship, so it does not start QA.
+- **When you cut a release,** add one QA ticket for it:
+  `board add "QA: <release>" --class qa --needs <the build tickets in it, comma separated>`
+  (a QA fix reuses the QA ticket it came from). It is an internal ticket for the same tracker issues,
+  which stay open.
+- **After the release succeeds,** assign it, with each PR's acceptance criteria, the environment and what
+  it needs. QA runs per release, not per merge. Ask the user at once for anything missing.
 - **A server has no user's browser:** QA that needs one goes to a Mac seat.
 - **On pass,** close the QA ticket and the tracker issue. **On failure,** block the QA ticket on the fix
   ticket, then reopen it and repeat QA after the fix releases.
 - **Nothing runs to check** (docs, rules, tests or skill text alone)? Record why on the tracker issue and
-  close it at merge, with no QA ticket.
+  close it at merge, with no QA ticket. A release made only of such changes gets none either.
 - A run older than the class needs the template's `[steps.qa]` block copied into its `team.toml`.

@@ -31,7 +31,8 @@ orchestrator approves exactly the same way and then hands the approved PR to the
   none, every valid finding is fixed in the same PR, however many rounds that takes, with no
   follow-up PRs.
 - Never merge while the PR's checks are failing or still running.
-- One release at a time.
+- A merge does not ship. Merged PRs gather into a release (`orchestrator-loop`, "Releases"), and one release
+  is followed to its outcome before the next is cut.
 
 ## Routine work
 
