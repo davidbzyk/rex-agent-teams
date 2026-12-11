@@ -18,7 +18,15 @@ if ! psql -Xq -v ON_ERROR_STOP=1 -v team="$team" -d "postgresql:///rex_agent_tea
 insert into notes (team, key, value, by) values (:'team', 'lane-done', 'true', 'orchestrator')
     on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();
 SQL
-then  # the lane stays up, so its board must take work again
+then  # the lane stays up only if the note truly is not there: the insert may have committed anyway
+    noted=$(psql -XtAq -v ON_ERROR_STOP=1 -v team="$team" -d "postgresql:///rex_agent_team?port=5433" <<'SQL' 2>/dev/null
+select count(*) from notes where team = :'team' and key = 'lane-done';
+SQL
+    ) || noted=unknown
+    if [[ $noted != 0 ]]; then
+        echo "lane-done: the end may have been recorded (the note is there, or could not be checked), so the board stays closed; if the lane is still up in a few minutes, run \`board left --resume\`" >&2
+        exit 1
+    fi
     if "${LANE_PLUGIN:-/opt/lane/plugin}/bin/board" left --resume >&2; then
         echo "lane-done: the end was not recorded, so the lane stays up and its board is open again" >&2
     else

@@ -917,10 +917,19 @@ def test_lane_done_refuses_while_the_board_has_work_left(tmp_path):
     assert not (tmp_path / "sql").exists()
 
 
-def test_lane_done_opens_the_board_again_when_its_end_is_not_recorded(tmp_path):
+@pytest.mark.parametrize(
+    "check, says, board_calls",
+    [
+        ("echo 0", "the end was not recorded", ["left --end", "left --resume"]),
+        ("echo 1", "board stays closed", ["left --end"]),  # the insert committed after all
+        ("exit 2", "board stays closed", ["left --end"]),  # the note could not be checked
+    ],
+)
+def test_lane_done_opens_the_board_again_only_when_its_end_is_surely_not_recorded(tmp_path, check, says, board_calls):
     (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
-    env = fake(tmp_path, psql="cat >/dev/null; exit 3", board=f'echo "$*" >> {tmp_path}/board')
+    psql = f'q=$(cat); [[ $q == *"count(*)"* ]] || exit 3; {check}'
+    env = fake(tmp_path, psql=psql, board=f'echo "$*" >> {tmp_path}/board')
     env |= {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path)}
     run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
-    assert run.returncode == 1 and "the end was not recorded" in run.stderr
-    assert (tmp_path / "board").read_text().splitlines() == ["left --end", "left --resume"]
+    assert run.returncode == 1 and says in run.stderr
+    assert (tmp_path / "board").read_text().splitlines() == board_calls
