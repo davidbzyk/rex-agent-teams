@@ -49,6 +49,11 @@ if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
     rm -r -- "$certs"
 fi
 roster=$(jq -r .roster /opt/lane/lane.json)
+# LANE_ROSTER_JSON, from ./lane's LANE_ROSTER: roster B, over roster A, field by field (a list it names is whole).
+if [[ -n ${LANE_ROSTER_JSON-} ]]; then
+    jq --argjson b "$LANE_ROSTER_JSON" '. * $b' "$roster" > ~/.lane-roster-b.json
+    roster=~/.lane-roster-b.json
+fi
 if [[ -n ${LANE_PROXY-} ]]; then
     lane-proxy "$roster"
     roster=~/.lane-roster.json

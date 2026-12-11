@@ -50,6 +50,7 @@ Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `or
   - `queued` at an idle seat: exits 3 (it was sent; don't send it again). The seat has no inbox waiter (it was not started with `TEAM_TRANSPORT=rex`, or the plugin's hooks did not load), or a prompt is waiting on a human. `team peek` it.
   - `failed`: exits 1 with the reason.
 - A message that went but could not be logged exits 4: it was sent, so don't send it again.
+- A message to an orchestrator that is not Claude waits while it is busy (`held for orchestrator`) and the minder sends it once it is idle, as `--when-idle` does for a seat.
 - Any other harness gets the line typed: pasted, then Enter as its own call, then its screen read again. `(typed, but it still looks idle)` means `team peek` it; in the Mac run two typed tasks sat unsent for two hours.
 - `team clear <seat>` types `/clear` (`/new` for Codex), because a slash command can't travel as a message. It refuses a busy seat and your own block; the Mac run typed `/clear` into the orchestrator's own prompt three times. Codex's `/new` and agy's `/clear` open a menu: `clear` presses Enter on it only when the row it wants is highlighted, and otherwise exits 1 `did not finish`, so `team peek` the seat.
 

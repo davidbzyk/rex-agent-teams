@@ -42,6 +42,8 @@ with open(os.environ["FAKE_SEND_LOG"], "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\n")
 if os.environ.get("FAKE_SEND_EXIT", "0") != "0":
     print("agent3: the pane is busy", file=sys.stderr)
+if os.environ.get("FAKE_SEND_OUT"):
+    print(os.environ["FAKE_SEND_OUT"])
 sys.exit(int(os.environ.get("FAKE_SEND_EXIT", "0")))
 """
 
@@ -284,6 +286,12 @@ def test_a_send_that_went_is_not_called_failed(served, prun, monkeypatch, went):
     monkeypatch.setenv("FAKE_SEND_EXIT", str(getattr(board_server.team, went)))
     _, headers, _ = post(served, {"id": "T1", "text": "hi"})
     assert "not messaged" not in said(headers)
+
+
+def test_a_message_held_for_a_busy_seat_is_not_called_sent(served, prun, monkeypatch):
+    monkeypatch.setenv("FAKE_SEND_OUT", "held for agent3, busy: sent once its pane is idle (x.json)")
+    _, headers, _ = post(served, {"id": "T1", "text": "hi"})
+    assert said(headers) == "comment saved on T1, held for agent3, busy: sent once its pane is idle (x.json)"
 
 
 def test_a_failed_send_keeps_the_comment_and_says_so(served, prun, monkeypatch):

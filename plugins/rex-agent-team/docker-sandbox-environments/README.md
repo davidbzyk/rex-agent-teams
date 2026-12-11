@@ -51,6 +51,7 @@ Everything about your build is in `.env`, which git ignores. Only `LANE_REPO` an
 | What to run in the fresh clone | `LANE_SETUP="make install"` |
 | How a ticket is reviewed before its first push | `LANE_REVIEW="make review"` |
 | Which agents to leave out | `LANE_WITHOUT=neon,hydrogen,grok` |
+| Roster B in place of roster A, for one lane | `LANE_ROSTER=b` ([roster B](docs/starting.md#roster-b)) |
 | Your API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` |
 | Your own CLI API proxy | `LANE_PROXY`, `LANE_PROXY_KEY`, `LANE_TAILSCALE_KEY` ([below](#your-own-cli-api-proxy)) |
 

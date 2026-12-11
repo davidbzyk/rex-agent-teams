@@ -185,7 +185,7 @@ def deliver(run: Path) -> None:
             m = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        argv = [sys.executable, str(script), "--run", str(run), "send", m["to"], "-", "--from", m["from"]]
+        argv = [sys.executable, str(script), "--run", str(run), "send", m["to"], "-", "--from", m["from"], "--held"]
         argv += [*(["--log", m["log"]] if m.get("log") is not None else []), *(["--pr", m["pr"]] if m.get("pr") else [])]
         r = subprocess.run(argv, input=m["text"], capture_output=True, text=True, check=False)
         if r.returncode in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice

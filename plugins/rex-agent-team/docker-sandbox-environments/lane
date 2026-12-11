@@ -220,7 +220,15 @@ case "${1-}" in
                 { echo "lane: LANE_PROXY is an address, by the machine's full name, with nothing after the port, and needs LANE_PROXY_KEY and LANE_TAILSCALE_KEY" >&2; exit 2; }
             host=${BASH_REMATCH[1]}
         fi
-        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+        # LANE_ROSTER=b: rosters/b.json goes over the image's roster (roster A), so B's orchestrator, or whatever
+        # it names, runs this time. The board is still the lane's name: A and B keep the same report cards.
+        if [[ -n ${LANE_ROSTER-} ]]; then
+            [[ $LANE_ROSTER =~ ^[A-Za-z0-9._-]+$ && -f $here/rosters/$LANE_ROSTER.json ]] ||
+                { echo "lane: LANE_ROSTER names a file in rosters/: there is no rosters/$LANE_ROSTER.json" >&2; exit 2; }
+            LANE_ROSTER_JSON=$(jq -ce 'if type == "object" then . else error("not an object") end' "$here/rosters/$LANE_ROSTER.json") ||
+                { echo "lane: rosters/$LANE_ROSTER.json is not a JSON object" >&2; exit 2; }
+        fi
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
         from=$(images | tail -1)

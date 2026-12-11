@@ -429,3 +429,25 @@ def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
     assert run.returncode == 0, run.stderr
     assert "-v team=billing-board" in (tmp_path / "args").read_text()
     assert "values (:'team', 'lane-done'" in (tmp_path / "sql").read_text()
+
+
+def test_roster_b_goes_in_with_the_settings_and_a_missing_one_starts_nothing(tmp_path):
+    (tmp_path / "rosters").mkdir()
+    (tmp_path / "rosters" / "b.json").write_text('{"orchestrator": {"cli": "agy", "model": "neon-{reasoning}"}}\n')
+    did, run = up(tmp_path, "LANE_REPO=o/r\nLANE_ROSTER=b\n")
+    assert run.returncode == 0, run.stderr
+    assert 'export LANE_ROSTER_JSON=\\{\\"orchestrator\\":\\{\\"cli\\":\\"agy\\"' in did
+    (other := tmp_path / "other").mkdir()
+    did, run = up(other, "LANE_REPO=o/r\nLANE_ROSTER=c\n")
+    assert run.returncode == 2 and "no rosters/c.json" in run.stderr
+    assert "create" not in did  # no lane, no credits
+
+
+def test_roster_b_goes_over_roster_a_for_the_orchestrator_and_keeps_its_seats(tmp_path):
+    a = json.loads((HERE.parent / "lineups" / "mac-roster.json").read_text())
+    b = (HERE / "rosters" / "b.json").read_text()
+    out = subprocess.run(["jq", "--argjson", "b", b, ". * $b", HERE.parent / "lineups" / "mac-roster.json"],
+                         check=True, capture_output=True, text=True).stdout  # fmt: skip
+    merged = json.loads(out)
+    assert merged["orchestrator"]["cli"] == "agy" and merged["seats"] == a["seats"]
+    assert "jq --argjson b \"$LANE_ROSTER_JSON\" '. * $b'" in (HERE / "bin" / "lane-start").read_text()
