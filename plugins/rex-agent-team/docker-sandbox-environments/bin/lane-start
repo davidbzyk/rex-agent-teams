@@ -67,11 +67,14 @@ port=$((20000 + $(printf %s "$lane" | cksum | cut -d" " -f1) % 10000))
 # LANE_WITHOUT: the seats to leave out, by their names in the roster (model_window).
 jq --arg l "$lane" --argjson p "$port" --arg r "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .board_port = $p | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]
     | .without as $w | .rungs |= map_values(. - $w)' /opt/lane/lane.json > ~/.lane.json
+run=/opt/lane/plugin/templates/team-run/team.toml
 # LANE_REVIEW: the command that reviews a ticket before its first push.
 if [[ -n ${LANE_REVIEW-} ]]; then
-    run=/opt/lane/plugin/templates/team-run/team.toml
     set=$(line="review_command = $(jq -n env.LANE_REVIEW)" awk '/^(# )?review_command = / { print ENVIRON["line"]; next } 1' "$run")
     printf '%s\n' "$set" > "$run"
 fi
+# The orchestrator runs setup_check once, in the repo, before any seat pushes: it says what the repo's pre-push hook lacks.
+set=$(awk '/^setup_check = / { print "setup_check = \"lane-ready --check\""; next } 1' "$run")
+printf '%s\n' "$set" > "$run"
 rex server start >/dev/null 2>&1 || true
 AGENT_TEAM_MAC_LINEUP=~/.lane.json exec /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"

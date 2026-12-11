@@ -48,7 +48,8 @@ Each item here cost a seat a turn or more in an earlier run.
 
 - Work only in your ticket's worktree, made from a fresh `origin/main`, never in the main checkout.
 - Never link `node_modules`, a virtualenv or a build folder into the main checkout or another
-  worktree; install in your own.
+  worktree; install in your own. In a cloud lane (`command -v lane-ready`), run `lane-ready` in each new
+  worktree before its first push: it gives the worktree its `.venv` and checks what the hook needs.
 - A worktree named on your ticket holds someone's unfinished work: read its `git status` and
   `git log origin/main..` first.
 
