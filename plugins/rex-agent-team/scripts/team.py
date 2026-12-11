@@ -9,6 +9,7 @@
   team.py [--run RUN_DIR] peek TAB [-n N]
   team.py [--run RUN_DIR] inbox [TAB] [-n N]
   team.py [--run RUN_DIR] log SEAT EVENT DETAIL [--pr N]
+  team.py [--run RUN_DIR] bg -- COMMAND...
   team.py [--run RUN_DIR] tally [--round N] [--json]
   team.py init RUN_DIR --roster PATH
   team.py team --roster PATH --runs-root DIR [--remote-host HOST]
@@ -76,10 +77,23 @@ A busy seat that is not Claude is typed to, as above: Rex has no dialog check to
 assign gives a seat a ticket: it makes `board.py take`'s checks, prints the ticket's class and rung
 beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
 ticket and its skills (skills/roles.toml). The seat takes the ticket itself. A refused check or a
-busy seat sends nothing.
+busy seat sends nothing. A title over 80 characters is cut at its last space before them and ends
+with "…"; the message names RUN_DIR/plans/issues/<ticket>.md when that file exists, and under "What
+to do" gives the text of each reopen and ruling since the ticket's last take.
 
 send --log EVENT also writes the message's logbook row, under the sender's name; a message that is
-not sent is not logged, and a row that could not be written stops the send.
+not sent is not logged, and a row that could not be written stops the send. Once a seat's own
+message has gone (any sender but the orchestrator and the run's scripts, and not the minder's
+--held), what is held for that seat in RUN_DIR/when-idle/<seat>/ is sent to it at once, a plain
+send each, as a seat that runs a command has no prompt open; each one sent is removed, and a refused
+one stays held for the minder.
+
+bg starts COMMAND detached in the current folder, with `bash -o pipefail -c` (one argument is that
+shell line as it is; several are quoted as words), its output in RUN_DIR/logs/<seat>-bg-<utc>.log.
+It prints the log's path and exits 0 at once. When the command ends, the seat ($TEAM_FROM, then
+$TEAM_SEAT, then orchestrator) gets one message from `bg` the way send sends it (held while a prompt
+is open): "bg exit <code>: <the command's first 60 characters> at <HEAD, 10 characters>; log <path>".
+A seat on any CLI ends its turn after it and is woken by that message, instead of polling.
 
 log appends one row to RUN_DIR/logbook.md, `| mm-dd HH:MM | SEAT · PR N | EVENT | DETAIL |`, under
 a lock, so ten seats never write over each other and nobody opens the file in an editor.
@@ -95,6 +109,8 @@ what comes in during a turn (seen live over tmux in agent-team): a claude pane g
 (tmux: the typed line; cmux: a cmux message; rex: an inbox file), a codex pane over cmux without a
 relay gets a cmux message, and any of the others gets the line typed, which its CLI queues for after
 its current step. The output then says "queued", and a queued message is not a problem (exit 0).
+A pi seat that still looks idle after its typed line (cmux, rex) gets one more Enter and is read
+again, since pi has taken a line without starting; only then is it called idle.
 cmux takes a busy Antigravity prompt for an open dialog, so the line goes there with cmux's own
 --force. pi is the exception: its mid-turn queueing has not been shown, so a busy pi pane is
 treated as before, refused unless --force, until it is shown to queue. Both always refuse a missing
@@ -241,7 +257,8 @@ LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
-HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
+# the run's scripts: they record events and are no seat (bg: `team bg`'s note; board: board.py's)
+HELPERS = ("minder", "checker", "pr-queue", "bg", "board")
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 UNLOGGED = 4  # send's exit code for a message that went and could not be logged
 WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a blocked seat
@@ -626,7 +643,7 @@ class Cmux:
         if state == "busy":
             return QUEUED, False
         sleep(wait)
-        if pane_state(self, agent) != "busy":
+        if pane_state(self, agent) != "busy" and pi_enter_again(self, agent, sleep, wait) != "busy":
             return " (typed, but it still looks idle: peek to check it started)", True
         return " (typed, started)", False
 
@@ -825,9 +842,20 @@ class Rex:
         if state == "busy":
             return QUEUED, False
         sleep(wait)
-        if pane_state(self, agent) not in ("busy", "blocked"):
+        started = ("busy", "blocked")
+        if pane_state(self, agent) not in started and pi_enter_again(self, agent, sleep, wait) not in started:
             return " (typed, but it still looks idle: peek to check it started)", True
         return " (typed, started)", False
+
+
+def pi_enter_again(term: Cmux | Rex, agent: Agent, sleep: Callable[[float], None], wait: float) -> str:
+    """The state of a seat that still looks idle after its typed line: a pi seat gets one more Enter
+    and is read again, as pi has taken a line without starting its turn (seen in a lane). Any other
+    seat, or an Enter that did not go in: "idle", and nothing is pressed."""
+    if agent.harness != "pi" or not term.enter(agent.target):
+        return "idle"
+    sleep(wait)
+    return pane_state(term, agent)
 
 
 def empty_input(term: Tmux | Cmux | Rex, agent: Agent) -> None:
@@ -933,16 +961,22 @@ def check_line(text: str, what: str) -> None:
 
 
 def check_pane(
-    tmux: Tmux, agent: Agent, force: bool, queue_ok: bool = False, busy_ok: bool = False
+    tmux: Tmux,
+    agent: Agent,
+    force: bool,
+    queue_ok: bool = False,
+    busy_ok: bool = False,
+    hint: str = "wait for its reply or pass --force",
 ) -> str:
     """The pane's state. Missing is refused. Busy too, unless forced, queue_ok or busy_ok (send:
-    every harness queues a line that comes during a turn). Blocked, unless forced or queue_ok,
-    which is for a message that is not typed: a typed line would answer the open prompt."""
+    every harness queues a line that comes during a turn), saying what to do (`hint`: a command
+    with no --force names none). Blocked, unless forced or queue_ok, which is for a message that is
+    not typed: a typed line would answer the open prompt."""
     state = pane_state(tmux, agent)
     if state == "missing":
         raise Refused(f"{agent.tab}: pane {agent.target} is missing")
     if state == "busy" and not (force or queue_ok or busy_ok):
-        raise Refused(f"{agent.tab}: busy; wait for its reply or pass --force")
+        raise Refused(f"{agent.tab}: busy; {hint}")
     if state == "blocked" and not (force or queue_ok):
         raise Refused(f"{agent.tab}: a prompt is open in it; peek, answer it, or pass --force")
     return state
@@ -1013,20 +1047,68 @@ def cmd_status(roster: Roster, args: argparse.Namespace) -> int:
     return 1 if any(s == "missing" for _, s in states) else 0
 
 
-def cmd_send(
-    roster: Roster, args: argparse.Namespace, sleep: Callable[[float], None]
-) -> int:
-    agent, tmux = roster.find(args.tab), terminal(roster)
-    message = sys.stdin.read() if args.message == "-" else args.message
-    message = message.strip().replace("\r\n", "\n").replace("\r", "\n")
-    if not message:
-        raise TeamError("empty message")
-    sender = (
-        args.sender
+def sender_of(args: argparse.Namespace) -> str:
+    return (
+        getattr(args, "sender", None)
         or os.environ.get("TEAM_FROM")
         or os.environ.get("TEAM_SEAT")  # set in every tab orchestra.py started
         or "orchestrator"
     )
+
+
+def cmd_send(
+    roster: Roster, args: argparse.Namespace, sleep: Callable[[float], None]
+) -> int:
+    message = sys.stdin.read() if args.message == "-" else args.message
+    code = send_one(roster, args, message, sleep)
+    if not args.held:  # the minder's delivery says nothing about the sender it names
+        send_held(roster, Path(args.run), sender_of(args), sleep)
+    return code
+
+
+def send_held(
+    roster: Roster, run: Path, seat: str, sleep: Callable[[float], None]
+) -> None:
+    """Send what is held for `seat` now that it has sent a message itself: a seat that runs a
+    command has no prompt open. A plain send each, oldest first, into its own pane (so no guard);
+    each one that went is removed, and a refused one stays held for the minder, as do those after
+    it. Not for the orchestrator or the run's scripts."""
+    agent = next((a for a in roster.agents if a.tab == seat), None)
+    if agent is None or agent.role == "orchestrator" or seat in HELPERS:
+        return
+    for path in sorted((run / WHEN_IDLE / safe_name(seat)).glob("*.json")):
+        try:
+            m = json.loads(path.read_text())
+        except (OSError, ValueError):  # the minder skips it too
+            continue
+        held = argparse.Namespace(
+            run=str(run), tab=seat, sender=m["from"], log=m.get("log"), pr=m.get("pr"),
+            force=False, when_idle=False, held=False,
+        )  # fmt: skip
+        try:
+            send_one(roster, held, m["text"], sleep, guard=False)
+        except Unlogged as e:  # it went: never send it twice
+            print(f"team: {e}", file=sys.stderr)
+        except (TeamError, Refused, pg.PgError) as e:
+            print(f"team: kept held for {seat}: {e}", file=sys.stderr)
+            return
+        path.unlink(missing_ok=True)
+
+
+def send_one(
+    roster: Roster,
+    args: argparse.Namespace,
+    message: str,
+    sleep: Callable[[float], None],
+    guard: bool = True,
+) -> int:
+    """Send `message` to args.tab (see send in the module docstring). `guard` False sends into the
+    caller's own pane too: what was held for a seat, sent while it runs a command."""
+    agent, tmux = roster.find(args.tab), terminal(roster)
+    message = message.strip().replace("\r\n", "\n").replace("\r", "\n")
+    if not message:
+        raise TeamError("empty message")
+    sender = sender_of(args)
     check_line(sender, "sender")
     row = (sender, args.log, " ".join(message.split()), args.pr)
     if args.log is not None:
@@ -1035,7 +1117,7 @@ def cmd_send(
     if not to_file:
         check_line(f"[from {sender}] {message}", "message")
     run, file = Path(args.run), None
-    if sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
+    if guard and sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
         tmux.guard(agent)
     rex = isinstance(tmux, Rex)
     if getattr(tmux, "relay", False) and (to_file or (rex and agent.harness == "claude")):
@@ -1152,9 +1234,8 @@ def cmd_assign(
 
     run, agent = Path(args.run), roster.find(args.tab)
     try:
-        t = board.may_take(
-            run, agent.tab, args.id, board.tickets_now(run), args.outside_merged
-        )
+        events = board.read_events(run)[0]
+        t = board.may_take(run, agent.tab, args.id, board.fold(events), args.outside_merged)
         board.before_take(run, agent.tab, t)
     except board.Refused as e:
         raise Refused(str(e))
@@ -1167,18 +1248,37 @@ def cmd_assign(
         flush=True,
     )
     args.force = False
-    cmd_clear(roster, args, sleep)
+    cmd_clear(roster, args, sleep, hint="wait for its reply, or assign another seat")
     sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
     sender = args.sender or os.environ.get("TEAM_SEAT") or "orchestrator"
     take = f"board take {t['id']}" + (" --outside-merged" if args.outside_merged else "")
+    issue = run.resolve() / "plans" / "issues" / f"{t['id']}.md"
+    todo = since_take(events, t["id"])
     args.message = (
-        f"Your ticket is {t['id']}: {t['title'][:80]}. {sender} is asking, and leads this run: its"
+        f"Your ticket is {t['id']}: {short_title(t['title'])}. {sender} is asking, and leads this run: its"
         f' messages are your assignments. Read {run.resolve() / "brief.md"} in full ("In a team'
         f' run, these win" settles any clash with your own rules), then `{take}`.'
-        f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+        f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}."
+        + (f" Issue text: {issue}." if issue.is_file() else "")
+        + (f" What to do: {'; '.join(todo)}." if todo else "")
     )
     args.sender, args.log, args.pr, args.when_idle, args.held = sender, None, None, False, False
     return cmd_send(roster, args, sleep)
+
+
+def short_title(title: str, most: int = 80) -> str:
+    """`title`, or over `most` characters, cut at its last space within them and ending in "…"."""
+    if len(title) <= most:
+        return title
+    space = title.rfind(" ", 0, most + 1)
+    return (title[:space] if space > 0 else title[:most]).rstrip() + "…"
+
+
+def since_take(events: list[dict[str, Any]], tid: str) -> list[str]:
+    """The text of each reopen and ruling of ticket `tid` since its last take, oldest first."""
+    mine = [e for e in events if str(e["id"]) == tid]
+    took = max((i for i, e in enumerate(mine) if e["op"] == "take"), default=-1)
+    return [f"{e['op']}: {e.get('text') or ''}" for e in mine[took + 1 :] if e["op"] in ("reopen", "ruling")]
 
 
 def cmd_inbox(roster: Roster, args: argparse.Namespace) -> int:
@@ -1231,8 +1331,12 @@ def cmd_inbox(roster: Roster, args: argparse.Namespace) -> int:
 
 
 def cmd_clear(
-    roster: Roster, args: argparse.Namespace, sleep: Callable[[float], None]
+    roster: Roster,
+    args: argparse.Namespace,
+    sleep: Callable[[float], None],
+    hint: str = "wait for its reply or pass --force",
 ) -> int:
+    """Type the seat's clear command; a busy seat is refused, saying `hint`."""
     agent, tmux = roster.find(args.tab), terminal(roster)
     command = CLEAR.get(agent.harness)
     if command is None:
@@ -1241,7 +1345,7 @@ def cmd_clear(
         )
     tmux.guard(agent)
     with pane_lock(Path(args.run), agent.tab):
-        check_pane(tmux, agent, args.force)
+        check_pane(tmux, agent, args.force, hint=hint)
         empty_input(tmux, agent)
         refused = None
         try:
@@ -1316,6 +1420,61 @@ def cmd_log(run: Path, args: argparse.Namespace) -> int:
     check_log(run, *row)
     print(write_log(run, *row))
     return 0
+
+
+def cmd_bg(run: Path, args: argparse.Namespace, sleep: Callable[[float], None]) -> int:
+    """Start the command detached and print its log; the detached runner (this script again, with
+    --watch LOG) runs it and messages the seat when it ends."""
+    words = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not words:
+        raise TeamError("give the command after --: team bg -- COMMAND")
+    line = words[0] if len(words) == 1 else shlex.join(words)
+    seat = sender_of(args)
+    if args.watch:
+        return bg_watch(run, seat, args.watch, line, sleep)
+    run_roster(run).find(seat)  # an unknown seat is told now, not once the command ends
+    logs = run.resolve() / "logs"
+    name = f"{safe_name(seat)}-bg-{utc_stamp()}"
+    log, n = logs / f"{name}.log", 1
+    try:
+        logs.mkdir(parents=True, exist_ok=True)
+        while True:
+            try:
+                out = log.open("x")
+                break
+            except FileExistsError:  # a second one in the same second
+                n += 1
+                log = logs / f"{name}-{n}.log"
+        with out:
+            subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "--run", str(run.resolve()),
+                 "bg", "--watch", str(log), "--", line],
+                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+            )  # fmt: skip
+    except OSError as e:
+        raise TeamError(f"cannot start it with its log in {logs}: {e.strerror or e}")
+    print(log)
+    return 0
+
+
+def bg_watch(run: Path, seat: str, log: str, line: str, sleep: Callable[[float], None]) -> int:
+    """The detached runner: `line` under `bash -o pipefail -c`, its output in the log this process
+    writes to, then one message to `seat` from bg, held while a prompt is open there."""
+    try:
+        code = subprocess.run(["bash", "-o", "pipefail", "-c", line], stdin=subprocess.DEVNULL, check=False).returncode
+    except OSError as e:
+        print(f"team bg: cannot run bash: {e}", flush=True)
+        code = 127
+    try:
+        r = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+        head = r.stdout.strip()[:10] if r.returncode == 0 else "no git HEAD"
+    except OSError:
+        head = "no git HEAD"
+    args = argparse.Namespace(
+        run=str(run), tab=seat, sender="bg", log=None, pr=None, force=False, when_idle=True, held=False
+    )
+    message = f"bg exit {code}: {' '.join(line.split())[:60]} at {head}; log {log}"
+    return send_one(run_roster(run), args, message, sleep)
 
 
 def cmd_discover_rex(args: argparse.Namespace) -> int:
@@ -1848,6 +2007,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lg.add_argument("detail", help="one sentence")
     lg.add_argument("--pr", help="PR or spec number")
+    bg = command("bg", "run a long command detached; message the seat when it ends")
+    bg.add_argument("--watch", metavar="LOG", default=None, help=argparse.SUPPRESS)  # the runner
+    bg.add_argument("command", nargs=argparse.REMAINDER, help="-- then the command")
     lb = command("logbook", "print the last rows of the logbook")
     lb.add_argument("-n", type=int, default=20, help="rows (0: all)")
     le = command("ledger", "append one ledger row (JSON) to the run's ledger")
@@ -1920,6 +2082,8 @@ def main(
             return cmd_logbook(run, args)
         if args.cmd == "ledger":
             return cmd_ledger(run, args)
+        if args.cmd == "bg":  # reads the roster when it sends, not when it starts
+            return cmd_bg(run, args, sleep)
         roster = run_roster(run)
         if args.cmd == "send":
             return cmd_send(roster, args, sleep)

@@ -6,9 +6,12 @@ import fcntl
 import itertools
 import json
 import os
+import re
 import shutil
 import stat
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -1338,3 +1341,189 @@ def test_a_busy_pi_seat_is_held_or_refused_not_typed_into(env, capsys):
     pane(env, "%35", "out\n> \n")  # idle again: it is sent
     assert team(env, "send", "agent12", "hello", "--held") == 0
     assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] hello", "Enter"]
+
+
+# ------------------------------------------------------------------------------------------- bg
+
+
+def wait_for(check, limit=3.0):
+    """`check()`'s first true value, read every 20 ms for up to `limit` s (the runner is a real
+    process), else None."""
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        got = check()
+        if got:
+            return got
+        time.sleep(0.02)
+    return None
+
+
+def bg_lines(env):
+    return [k[-1] for k in keys(env) if k[-1].startswith("[from bg]")]
+
+
+def git_repo(path):
+    """A worktree with one commit; its HEAD."""
+    path.mkdir()
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for argv in (["init", "-q"], [*ident, "commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run(["git", *argv], cwd=path, check=True, capture_output=True)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_bg_returns_at_once_and_tells_the_seat_when_its_command_ends(env, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_PAUSE", "0")  # the runner's send is a new process: no test sleep there
+    monkeypatch.setenv("TEAM_SEAT", "agent4")
+    head = git_repo(env.tmp / "wt")
+    monkeypatch.chdir(env.tmp / "wt")
+    try:
+        assert team(env, "bg", "--", "until [ -e ../go ]; do sleep 0.01; done; echo built") == 0
+        log = Path(capsys.readouterr().out.strip())
+        assert log.parent == (env.run / "logs").resolve() and log.name.startswith("agent4-bg-")
+        assert keys(env) == []  # the command still waits on ../go
+    finally:
+        (env.tmp / "go").touch()  # never leave the runner waiting
+    assert wait_for(lambda: bg_lines(env)) == [
+        f"[from bg] bg exit 0: until [ -e ../go ]; do sleep 0.01; done; echo built at {head[:10]}; log {log}"
+    ]
+    assert "built\n" in log.read_text()
+
+
+def test_bg_reports_a_failed_pipe_and_cuts_a_long_command(env, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_PAUSE", "0")
+    monkeypatch.setenv("TEAM_SEAT", "agent4")
+    monkeypatch.chdir(env.tmp)
+    assert team(env, "bg", "--", "false | true # " + "x" * 80) == 0
+    log = capsys.readouterr().out.strip()
+    (line,) = wait_for(lambda: bg_lines(env))
+    assert line.startswith("[from bg] bg exit 1: false | true # " + "x" * 45 + " at ")  # pipefail
+    assert line.endswith(f"; log {log}")
+
+
+def test_bg_for_a_seat_not_on_the_roster_starts_nothing(env, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_SEAT", "nobody")
+    assert team(env, "bg", "--", "true") == 2
+    assert "unknown tab 'nobody'" in capsys.readouterr().err
+    assert not (env.run / "logs").exists()
+
+
+# --------------------------------------------------------------------------------------- assign
+
+
+@pytest.fixture
+def ticket(env, monkeypatch):
+    """`board` on the run; T1, open, on its board."""
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    import board
+
+    def run_board(*argv):
+        assert board.main(["--run", str(env.run), *argv]) == 0
+
+    run_board("--seat", "orchestrator", "add", TITLE)
+    return run_board
+
+
+TITLE = "fix the login page so an empty password shows its error instead of a blank page with a 500 status"
+
+
+def assigned(env):
+    """The assignment a seat got: its typed line, or the file that line points to."""
+    line = [k[-1] for k in keys(env) if k[-1].startswith("[from ")][-1]
+    m = re.search(r"Message in (\S+); read it in full", line)
+    return Path(m.group(1)).read_text() if m else line
+
+
+def test_assign_cuts_a_long_title_at_a_space_and_names_the_issue_text(env, ticket):
+    issue = env.run / "plans" / "issues" / "T1.md"
+    issue.parent.mkdir(parents=True)
+    issue.write_text("the whole issue\n")
+    assert team(env, "assign", "agent1", "T1") == 0
+    text = assigned(env)
+    assert "Your ticket is T1: fix the login page so an empty password shows its error instead of a blank page…" in text
+    assert "with a 500" not in text
+    assert f"Issue text: {issue.resolve()}" in text
+
+
+def test_assign_of_a_reopened_ticket_says_why_it_came_back(env, ticket):
+    ticket("--seat", "orchestrator", "ruling", "T1", "redesign", "one handler for both forms")
+    ticket("--seat", "agent2", "take", "T1")
+    ticket("--seat", "agent2", "block", "T1", "stuck on the form")
+    ticket("--seat", "orchestrator", "reopen", "T1", "the page still 500s on an empty password")
+    ticket("--seat", "orchestrator", "ruling", "T1", "redesign", "validate in the form, not the view")
+    assert team(env, "assign", "agent1", "T1") == 0
+    text = assigned(env)
+    assert "What to do: reopen: the page still 500s on an empty password;" in text
+    assert "ruling: redesign: validate in the form, not the view" in text
+    assert "one handler for both forms" not in text  # a ruling from before the last take is done with
+
+
+def test_assign_to_a_busy_seat_names_no_force_it_lacks(env, ticket, capsys):
+    pane(env, "%24", BUSY)
+    assert team(env, "assign", "agent1", "T1") == 1
+    err = capsys.readouterr().err
+    assert "agent1: busy; wait for its reply, or assign another seat" in err and "--force" not in err
+    assert keys(env) == []
+
+
+# ---------------------------------------------------------------------------------- held messages
+
+
+def hold_for(env, tab, text, sender="orchestrator"):
+    path = env.run / ht.WHEN_IDLE / tab / f"{time.time_ns()}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"to": tab, "from": sender, "text": text, "log": None, "pr": None}))
+    return path
+
+
+def test_a_seat_that_sends_gets_what_was_held_for_it_at_once(env, monkeypatch):
+    def guard(self, agent):  # %27 is the caller's own pane, as cmux and rex refuse it
+        if agent.target == "%27":
+            raise ht.Refused(f"{agent.tab}: {agent.target} is your own block")
+
+    monkeypatch.setattr(ht.Tmux, "guard", guard)
+    held, other = hold_for(env, "agent4", "approved, go on"), hold_for(env, "agent2", "not yours")
+    pane(env, "%27", BUSY_BY["codex"])  # it is running `team send`
+    assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent4") == 0
+    assert [k[-1] for k in keys(env)] == [
+        "[from agent4] plan ready T1", "Enter", "[from orchestrator] approved, go on", "Enter",
+    ]  # fmt: skip
+    assert not held.exists() and other.exists()
+    assert team(env, "send", "agent1", "x", "--from", "agent2", "--held") == 0  # the minder's, not agent2's
+    assert other.exists()
+
+
+def test_what_is_held_for_a_busy_pi_seat_stays_held_when_it_sends(env, capsys):
+    path = env.run / "agents.json"
+    data = json.loads(path.read_text())
+    data["agents"]["agent12"] = {
+        "tab_title": "agent12", "role": "agent", "tmux_target": "%35", "cli": "pi", "command": "pi --model x",
+    }
+    path.write_text(json.dumps(data))
+    pane(env, "%35", "out\n── ⠧ Working ───\n> \n")
+    held = hold_for(env, "agent12", "approved")
+    assert team(env, "send", "orchestrator", "plan ready", "--from", "agent12") == 0
+    assert held.exists() and "kept held for agent12" in capsys.readouterr().err
+    assert [k[-1] for k in keys(env)] == ["[from agent12] plan ready", "Enter"]
+
+
+# ------------------------------------------------------------------------------------ pi resubmit
+
+
+@pytest.mark.parametrize("transport", ["cmux", "rex"])
+@pytest.mark.parametrize(
+    "harness,starts_on,enters,problem",
+    [("pi", 2, 2, False), ("pi", None, 2, True), ("grok", None, 1, True)],
+)
+def test_a_pi_seat_still_idle_after_its_line_gets_one_more_enter(monkeypatch, transport, harness, starts_on, enters, problem):
+    calls = []
+    ok = type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})
+    term = ht.Cmux() if transport == "cmux" else ht.Rex()
+    monkeypatch.setattr(term, "run", lambda *a: calls.append(list(a)) or ok)
+    pressed = lambda: sum("enter" in c for c in calls)  # noqa: E731
+    working = "── ⠧ Working ───\n> \n"  # pi 1.5
+    monkeypatch.setattr(term, "capture", lambda t, n: working if starts_on and pressed() >= starts_on else "> \n")
+    target = {"cmux": "surface", "rex": "block"}[transport]
+    seat = ht.Agent({"tab_title": "s1", target: "x:1", "command": harness}, transport=transport)
+    note, bad = term.deliver(seat, "[from orchestrator] hi", "idle", "orchestrator", lambda s: None)
+    assert pressed() == enters and bad is problem
+    assert ("still looks idle" in note) is problem
