@@ -2,7 +2,8 @@
 # Get a checkout ready for its repo's own pre-push hook, from what the repo itself pins, and say what is
 # still missing. Run it in the clone or in a worktree of it, as often as you like.
 #   lane-ready [--check] [folder]
-# --check changes nothing in the repo: it prints each thing that is missing and exits 1 if any is.
+# --check installs nothing and changes no tracked file or setting (pnpm may refresh its own timestamp in an ignored
+# node_modules): it prints each thing that is missing and exits 1 if any is.
 set -uo pipefail
 # The repo's own code runs below (setup.sh, make, mise, uv, corepack), and lane-start and lane-repo leave the lane's
 # logins in this environment: GH_TOKEN, GITHUB_TOKEN, the model keys (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY,
