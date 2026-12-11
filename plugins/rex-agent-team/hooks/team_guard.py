@@ -14,7 +14,10 @@ There it refuses:
     until the orchestrator records `board.py ruling <id> redesign`;
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
   - deleting a folder that is not in a git worktree, a main checkout's included, or one only a variable
-    names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
+    names (a seat's own <home>/.cache/<ticket id> scratch folder, for a ticket it has had, is let through);
+    for any seat but the orchestrator, `git merge`, `pull`, `reset`, `checkout`, `switch` and `rebase` in a
+    main checkout, which other seats read; a forced push to main or master, or deleting it; writing over
+    a disk; reading a private key;
   - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
     `find`, a checkout that has worktrees in it: every copy of every file is read, and the machine crawls;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
@@ -81,6 +84,8 @@ AG_VALUED = (*VALUED, "-G", "--file-search-regex", "--depth", "--ignore", "--ign
 # each search tool: its options that give what it looks for, and those that take some other value
 SEARCH_OPTIONS = {"rg": (PATTERN, RG_VALUED), "fd": (("--search-path",), FD_VALUED), "ag": (("-g",), AG_VALUED)}
 DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "xvd", "mmcblk", "mapper"))
+SCRATCH = "a seat deletes only in a git worktree or its own <home>/.cache/<ticket id> folder; type its literal path"
+UPDATES = [[v] for v in ("merge", "pull", "reset", "checkout", "switch", "rebase")]  # the git verbs a seat keeps out of a main checkout
 # `gh pr merge`'s options that take a value
 MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
 
@@ -319,6 +324,33 @@ def too_wide(path: Path, copies: bool) -> bool:
     return copies and any((path / d).is_dir() or path.match(d) for d in trees)
 
 
+def own_scratch(path: Path) -> bool:
+    """Whether `path` is <home>/.cache/<name> or below it, for a seat other than the orchestrator that has
+    had a ticket whose lowercased id is <name> or starts <name> as `<id>-` (a take of it, or a reassign to it)."""
+    seat = os.environ.get("TEAM_SEAT")
+    if not seat or seat == "orchestrator":
+        return False
+    for home in {Path.home(), Path.home().resolve()}:
+        if path.is_relative_to(home / ".cache") and path != home / ".cache":
+            name = path.relative_to(home / ".cache").parts[0].lower()
+            break
+    else:
+        return False
+    try:
+        events = board.read_events(Path(os.environ["TEAM_RUN"]))[0]
+    except (*UNREADABLE, KeyError):
+        return False
+    mine = {str(e["id"]).lower() for e in events if (e["op"] == "take" and e.get("by") == seat) or (e["op"] == "reassign" and e.get("to") == seat)}
+    return any(name == i or name.startswith(f"{i}-") for i in mine)
+
+
+def main_checkout(path: Path) -> bool:
+    """Whether `path` is in a git checkout that is no linked worktree (its `.git` is a folder)."""
+    real = path.resolve()
+    mark = next((m for p in (real, *real.parents) if (m := p / ".git").exists()), None)
+    return mark is not None and mark.is_dir()
+
+
 def never(text: str, cwd: str) -> str | None:
     """Why no seat may run a command line; None when one may."""
     for w, at in located(text, cwd):
@@ -326,12 +358,19 @@ def never(text: str, cwd: str) -> str | None:
         for word in deleted(w):
             path = place(word, at)
             if not word or "$" in str(path):
-                return "deleting a folder only a variable names is refused in a team run: type its path"
-            if not in_worktree(path):
-                return f"deleting {path} is refused in a team run: a seat deletes folders only in a git worktree. Leave it"
+                return f"deleting a folder only a variable names is refused in a team run: {SCRATCH}"
+            if not (in_worktree(path) or own_scratch(path)):
+                return f"deleting {path} is refused in a team run: {SCRATCH}"
         for path in searched(w, at):
             if too_wide(path, name not in SEARCHES):
                 return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name"
+        if name == "git" and git(w)[0][:1] in UPDATES and os.environ.get("TEAM_SEAT", "orchestrator") != "orchestrator":
+            repo = at
+            for d in git(w)[1]:
+                repo = place(d, repo)
+            if main_checkout(repo):
+                return ("updating the main checkout is refused for a seat: other seats read it. Read main with "
+                        "`git show origin/main:<path>`, or work in your ticket's worktree")
         if name == "git" and (words := git(w)[0])[:1] == ["push"]:
             repo = at
             for d in git(w)[1]:
@@ -398,7 +437,7 @@ def held(run: Path, seat: str, session: str) -> str | None:
     files = ", ".join(f"{s}/SKILL.md" for s in left)
     broke = None
     if left:
-        broke = f"read these in full (your read tool, or cat), under {board.roles.SKILLS}, then carry on: {files}"
+        broke = f"read these in full, under {board.roles.SKILLS}, then carry on: {files}. {holds.HOW_READ}"
     try:
         board.rule(run, seat, "skills", broke, events=events)
     except board.Refused as e:

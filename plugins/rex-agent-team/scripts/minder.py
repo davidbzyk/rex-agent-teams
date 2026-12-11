@@ -37,7 +37,10 @@ import team
 EVERY = 60  # seconds between reads
 NAG = 600  # seconds between messages about a server left running, and between counts
 LATE = 600  # seconds a held message waits before it is counted: one waited 4h12m (2026-12-09)
-ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
+# seconds a message held for the orchestrator waits before it is counted: reports to it were held 5 to 40
+# minutes and one was lost (2026-12-11)
+LATE_ORCHESTRATOR = 180
+ROUND = 1200 # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 RED = ("FAILURE", "ERROR")
 
 WROTE = "... on Comment { body authorAssociation author { __typename login } }"
@@ -219,8 +222,9 @@ def ready(run: Path) -> set[str]:
         return set()
 
 
-def counts(run: Path) -> str:
-    """The orchestrator's line of counts, or "" when every count is zero."""
+def counts(run: Path, idle: dict[str, list[str]] | None = None) -> str:
+    """The orchestrator's line of counts, or "" when every count is zero. `idle` is what `unplaced`
+    gives, when the caller has it already."""
     events, seats = board.read_events(run)[0], board.roster(run)
     tickets, at = board.fold(events), datetime.now(UTC)
     holding = {t["seat"] for t in tickets.values() if t["state"] == "taken"}
@@ -232,16 +236,46 @@ def counts(run: Path) -> str:
         typable = ready(run)
         free = [s for s in free if s in typable]
     quiet = [f"{t['id']} ({t['seat']})" for t in tickets.values() if board.quiet(t, at)]
-    late = sorted(
-        {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
-    )
+    held: dict[bool, set[str]] = {False: set(), True: set()}  # for a seat, for the orchestrator: late ones
+    for p in (run / team.WHEN_IDLE).glob("*/*.json"):
+        to = p.parent.name == "orchestrator"
+        if time.time() - p.stat().st_mtime >= (LATE_ORCHESTRATOR if to else LATE):
+            held[to].add(p.parent.name)
+    idle = unplaced(run) if idle is None else idle
     parts = [
         f"{len(free)} free seat(s) with a ticket they may take: {', '.join(free)}; assign them" if free else "",
+        *(
+            f"{', '.join(names)} ({rung}): nothing at their rung: write a ticket for them or clear them"
+            for rung, names in idle.items()
+        ),
         f"{len(quiet)} taken ticket(s) quiet for {board.quiet_min():g}+ minutes: {', '.join(quiet)}; ask what they wait on"
         if quiet else "",
-        f"messages held over {LATE // 60} minutes for {', '.join(late)}: check those seats" if late else "",
+        f"messages held over {LATE // 60} minutes for {', '.join(sorted(held[False]))}: check those seats" if held[False] else "",
+        f"messages held over {LATE_ORCHESTRATOR // 60} minutes for the orchestrator: read its pane" if held[True] else "",
     ]  # fmt: skip
     return "; ".join(p for p in parts if p)
+
+
+def unplaced(run: Path) -> dict[str, list[str]]:
+    """rung -> the idle seats on it that no ready ticket fits and that were not yet told so: no ticket
+    held, none in review, a pane that takes typing, and nothing `first_free` would give them. Only reads;
+    `told-idle` is recorded once the line is sent."""
+    events, seats = board.read_events(run)[0], board.roster(run)
+    tickets = board.fold(events)
+    busy = {t["seat"] for t in tickets.values() if t["state"] == "taken"} | set(board.in_review(tickets))
+    told = {e.get("for_seat") for e in events if e["op"] == "told-idle" and board.ours(e, board.store.store_for(run).run_id)}
+    named = {
+        s: rung
+        for s, r in seats.items()
+        if r.get("role") != "orchestrator" and s not in busy and s not in told
+        and (rung := board.seat_rung(run, s)) and board.first_free(run, s, tickets) is None
+    }  # fmt: skip
+    typable = ready(run) if named else set()  # the panes are read only when a seat could be named
+    out: dict[str, list[str]] = {}
+    for s in sorted(named):
+        if s in typable:
+            out.setdefault(named[s], []).append(s)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -276,9 +310,11 @@ def main(argv: list[str] | None = None) -> int:
                 deliver(run)
                 if time.monotonic() - nagged >= NAG:
                     nag(run)
-                    line = counts(run)
-                    if line:
-                        send(run, "orchestrator", f"Minder counts: {line}.")
+                    idle = unplaced(run)
+                    line = counts(run, idle)
+                    if line and send(run, "orchestrator", f"Minder counts: {line}."):
+                        for seat in (s for names in idle.values() for s in names):
+                            record(run, "told-idle", f"told the orchestrator {seat} has nothing at its rung", for_seat=seat)
                     nagged = time.monotonic()
             except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                 complain(str(e))

@@ -151,6 +151,17 @@ def found(before: str, new: str, ticket: str = "", past: list[str] | None = None
     return list(out.values())
 
 
+def recorded_by(run: Path, seat: str, events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The (kind, quote) of each mistake already recorded for `seat` in this run, told or not, so one
+    found again is not saved again. Spaces and line ends in a quote do not tell two apart."""
+    run_id = board.store.store_for(run).run_id
+    return {
+        (str(e.get("kind")), " ".join(str(e.get("quote")).split()))
+        for e in events
+        if e["op"] == "mistake" and e.get("for_seat") == seat and board.ours(e, run_id)
+    }
+
+
 def check(run: Path, seat: str, session: str, path: Path) -> None:
     """Check what is new in a seat's session, one check of a seat at a time."""
     time.sleep(SETTLE)
@@ -171,11 +182,14 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
         past = [str(e["text"]) for e in board.mistakes(run, events) if e["for_seat"] == seat and e["told"]]
         about = f"{t['id']}: {t['title']} (PR {t['pr'] or 'none yet'})" if t else ""
         made: set[str] = set()  # one of a kind
+        recorded = recorded_by(run, seat, events)
         for part, end in transcript.pieces(path, start, PART):
             if not any(what in ("said", "ran") for what, _ in part):
                 before = f"{before}\n{shown(part)}"  # the evidence for what the seat says next
                 continue
             got = [m for m in found(before, shown(part), about, past) if m["kind"] not in made]
+            got = [m for m in got if (m["kind"], " ".join(m["quote"].split())) not in recorded]
+            recorded |= {(m["kind"], " ".join(m["quote"].split())) for m in got}
             made |= {m["kind"] for m in got}
             before = f"{before}\n{shown(part)}"
             save(run, seat, session, end, t["id"] if t else None, got)

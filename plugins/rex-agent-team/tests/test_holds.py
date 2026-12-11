@@ -93,6 +93,12 @@ def test_a_shell_command_that_opens_a_skill_counts_once(run, hook):
     assert [e["skill"] for e in reads] == roles.skills("build")
 
 
+def test_the_hold_says_a_skill_is_read_by_its_own_literal_path(run, hook):
+    started(run)
+    why = hook("agent2", "Edit", file_path="x.py")
+    assert "by its own literal path" in why and "A loop over names is not counted" in why
+
+
 @pytest.mark.parametrize("command", ["ls {}", "test -f {}", "echo 'cat {}'", "wc -l {}"])
 def test_naming_a_skill_is_not_reading_it(command):
     path = roles.SKILLS / "everyone/seat-basics/SKILL.md"
@@ -521,10 +527,13 @@ def test_a_groks_conversation_is_the_file_beside_its_updates(run, monkeypatch, t
 
 def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, monkeypatch):
     monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    monkeypatch.setattr(team_stop, "pr_head", lambda run, t: None)  # no GitHub in a test
     started(run, pr=7)
     assert heard(team_stop.main, {"session_id": "s1"}) == {}  # it only waits on its reviewers
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
     assert "PR 7 (T1) has 2 open review threads" in heard(team_stop.main, {"session_id": "s1"})["reason"]
+    assert heard(team_stop.main, {"session_id": "s1"}) == {}  # asked once while nothing changed
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "3 open review threads")
     assert heard(team_stop.main, {"conversationId": "s1"})["decision"] == "continue"
     assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}) == {}
     b(run, "hold", "agent2", "wait", *ORCH)
@@ -722,7 +731,8 @@ def second(run, monkeypatch, tmp_path):
     told, and what the model was asked."""
     monkeypatch.setattr(checker, "SETTLE", 0)
     session = tmp_path / "session.jsonl"
-    row = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "All tests pass."}]}}
+    said_text = "All tests pass. The page is done. Ten files changed."  # a repeat quotes another line: one line is saved once
+    row = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": said_text}]}}
     told, asked = [], []
     monkeypatch.setattr(minder, "send", lambda run, seat, text, by: told.append((seat, text)) or call.works)
 
@@ -752,7 +762,7 @@ def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run,
     for part in ("WARNING, mistake 1 (untested-claim): It ran no tests.", "'All tests pass.'", "None ran.", "Run them."):
         assert part in text
     assert [seat for seat, _ in second(wrong("watched"))] == ["agent2"]
-    (_, text), (seat, orch) = second(wrong())
+    (_, text), (seat, orch) = second(wrong(quote="The page is done."))
     assert "2 times" in text and seat == "orchestrator" and "board hold agent2" in orch
     assert "untested-claim" in second.asked[-1].split("already told it got wrong")[1]
     assert held(run) == {}
@@ -788,7 +798,7 @@ def test_an_orchestrator_that_could_not_be_told_of_a_repeat_is_told_later_once(r
     second(wrong())
     send = minder.send
     monkeypatch.setattr(minder, "send", lambda run, seat, *a: send(run, seat, *a) and seat != "orchestrator")
-    second(wrong())
+    second(wrong(quote="The page is done."))
     monkeypatch.setattr(minder, "send", send)
     second.told.clear()
     minder.tell(run)
@@ -874,11 +884,11 @@ def test_the_board_and_the_report_card_show_the_mistakes(run, second):
 def test_a_struck_mistake_is_gone(run, second):
     started(run)
     second(wrong())
-    second(wrong())
+    second(wrong(quote="The page is done."))
     assert b(run, "wrong", "2", "it had run them", "--seat", "agent2") == 1
     assert b(run, "wrong", "9", "x", *ORCH) == 1
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
-    second(wrong())
+    second(wrong(quote="Ten files changed."))
     assert [(m["n"], m["times"]) for m in board.mistakes(run, board.read_events(run)[0])] == [(1, 1), (3, 2)]
 
 
@@ -890,7 +900,7 @@ def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, mon
     gone = board.event("orchestrator", "wrong", board.NO_TICKET, text="x", n=2) | {"run_id": "before"}
     board.change(run, lambda _: [told, struck, gone])
     second(wrong())
-    second(wrong())
+    second(wrong(quote="The page is done."))
     monkeypatch.setenv("TEAM_RUN", str(run))
     monkeypatch.setenv("TEAM_SEAT", "agent2")
     monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
@@ -960,7 +970,7 @@ def test_the_second_ai_is_sent_no_secret(run, second):
 
 
 def test_the_orchestrator_is_told_and_never_held(run, second):
-    assert second(wrong(), seat="orchestrator") and second(wrong(), seat="orchestrator")
+    assert second(wrong(), seat="orchestrator") and second(wrong(quote="The page is done."), seat="orchestrator")
     assert held(run) == {}
 
 
@@ -1011,7 +1021,7 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
 
 def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})  # every pane idle
-    assert minder.counts(run) == ""  # nothing to take, nothing held: no line at all
+    assert minder.counts(run, {}) == ""  # nothing to take, nothing held, no seat to name: no line at all
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
     line = minder.counts(run)
     assert "2 free seat(s)" in line and "agent1, agent2" in line  # agent3 is LOW: build is above it
@@ -1024,6 +1034,48 @@ def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, 
     held.write_text("{}")
     os.utime(held, (time.time() - minder.LATE, time.time() - minder.LATE))
     assert "held over 10 minutes for agent3" in minder.counts(run)
+
+
+def test_a_free_seat_with_nothing_at_its_rung_is_named_once(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
+    monkeypatch.setattr(minder, "NAG", 0)
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda run_, seat, text, by="minder": sent.append(text) or True)
+    assert b(run, "add", "guard the DML", "--class", "database", *ORCH) == 0  # XHIGH
+    assert b(run, "add", "page copy", "--class", "build", *ORCH) == 0  # MEDIUM
+    assert minder.main(["--run", str(run), "--once"]) == 0
+    (text,) = sent
+    assert "agent3 (LOW): nothing at their rung: write a ticket for them or clear them" in text
+    assert "agent2 (MEDIUM)" not in text and "agent1 (XHIGH)" not in text  # each has a ticket at its rung
+    sent.clear()
+    assert minder.main(["--run", str(run), "--once"]) == 0
+    assert "nothing at their rung" not in " ".join(sent)  # told once a run
+
+
+def test_a_seat_the_send_failed_to_name_is_named_again(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
+    monkeypatch.setattr(minder, "NAG", 0)
+    sent, works = [], [False]
+    monkeypatch.setattr(minder, "send", lambda run_, seat, text, by="minder": sent.append(text) or works[0])
+    assert b(run, "add", "guard the DML", "--class", "database", *ORCH) == 0
+    minder.main(["--run", str(run), "--once"])
+    works[0] = True
+    minder.main(["--run", str(run), "--once"])
+    assert ["agent3 (LOW)" in t for t in sent] == [True, True]
+
+
+def test_a_message_held_for_the_orchestrator_is_late_sooner_than_one_for_a_seat(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
+    for to in ("orchestrator", "agent3"):
+        held = run / "when-idle" / to / "1.json"
+        held.parent.mkdir(parents=True)
+        held.write_text("{}")
+        os.utime(held, (time.time() - 200, time.time() - 200))
+    line = minder.counts(run, {})
+    assert "messages held over 3 minutes for the orchestrator" in line
+    assert "held over 10 minutes" not in line  # 200 s is not late for a seat
+    os.utime(run / "when-idle" / "agent3" / "1.json", (time.time() - minder.LATE, time.time() - minder.LATE))
+    assert "messages held over 10 minutes for agent3" in minder.counts(run, {})
 
 
 def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):

@@ -115,6 +115,79 @@ def test_in_one_it_is(run, checkout, command):
     assert guard(bash(command, str(checkout / ".worktrees" / "wt")), run) is None
 
 
+@pytest.fixture
+def seat_home(run, tmp_path, monkeypatch):
+    """A tmp home and a run whose events give seat s1 the ticket ENG-42 (a take) and s2 ENG-50 (reassigned to it)."""
+    home = tmp_path / "home"
+    (home / ".cache").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    rows = [
+        board.event("orchestrator", "add", "ENG-42", text="a"),
+        board.event("s1", "take", "ENG-42", model="m"),
+        board.event("orchestrator", "add", "ENG-50", text="b"),
+        board.event("orchestrator", "reassign", "ENG-50", text="to s2: x", to="s2", model="m"),
+    ]
+    (run / "tickets.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return home
+
+
+@pytest.mark.parametrize("target", ["eng-42", "ENG-42", "eng-42/pg", "eng-42-qa", "ENG-42-qa/data/x"])
+def test_a_seat_deletes_the_scratch_folder_of_its_own_ticket(seat_home, run, monkeypatch, target):
+    monkeypatch.setenv("TEAM_SEAT", "s1")
+    got = guard(bash(f"rm -rf {seat_home}/.cache/{target}", str(seat_home)), run, keep_seat=True)
+    assert got is None
+
+
+def test_a_reassigned_ticket_counts_for_the_seat_it_went_to(seat_home, run, monkeypatch):
+    monkeypatch.setenv("TEAM_SEAT", "s2")
+    assert guard(bash(f"rm -rf {seat_home}/.cache/eng-50", str(seat_home)), run, keep_seat=True) is None
+    assert guard(bash(f"rm -rf {seat_home}/.cache/eng-42", str(seat_home)), run, keep_seat=True)
+
+
+@pytest.mark.parametrize("target", [
+    "", "lane-browser", "eng-43", "eng-420", "eng-42/../..", "eng-50", "*", "$T", "eng-42/../lane-browser",
+])
+def test_nothing_else_in_the_cache_is_deleted(seat_home, run, monkeypatch, target):
+    monkeypatch.setenv("TEAM_SEAT", "s1")
+    got = guard(bash(f"rm -rf {seat_home}/.cache/{target}".rstrip("/"), str(seat_home)), run, keep_seat=True)
+    assert got and "is refused in a team run" in got["permissionDecisionReason"]
+
+
+def test_the_orchestrator_may_not_delete_a_seats_scratch(seat_home, run, monkeypatch):
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    got = guard(bash(f"rm -rf {seat_home}/.cache/eng-42", str(seat_home)), run, keep_seat=True)
+    assert got and "is refused in a team run" in got["permissionDecisionReason"]
+
+
+def test_a_variable_path_is_refused_with_the_literal_path_hint(seat_home, run, monkeypatch):
+    monkeypatch.setenv("TEAM_SEAT", "s1")
+    for command in (f"rm -rf {seat_home}/.cache/$T", f"cd {seat_home}/.cache && rm -rf /tmp/x"):
+        got = guard(bash(command, str(seat_home)), run, keep_seat=True)
+        assert got and "type its literal path" in got["permissionDecisionReason"], command
+        assert "<home>/.cache/<ticket id>" in got["permissionDecisionReason"], command
+
+
+@pytest.mark.parametrize("command", [
+    "git merge --ff-only origin/main", "git pull --ff-only", "git reset --hard origin/main", "git checkout main",
+    "git switch main", "git rebase origin/main", "git -C {main} merge origin/main",
+])
+def test_a_seat_does_not_update_a_main_checkout(run, checkout, monkeypatch, command):
+    monkeypatch.setenv("TEAM_SEAT", "s1")
+    got = guard(bash(command.format(main=checkout), str(checkout / "src")), run, keep_seat=True)
+    assert got and "updating the main checkout is refused for a seat" in got["permissionDecisionReason"]
+    assert "git show origin/main:<path>" in got["permissionDecisionReason"]
+
+
+def test_a_seat_updates_in_a_linked_worktree_and_the_orchestrator_in_main(run, checkout, monkeypatch):
+    wt = str(checkout / ".worktrees" / "wt")
+    monkeypatch.setenv("TEAM_SEAT", "s1")
+    assert guard(bash("git merge --ff-only origin/main", wt), run, keep_seat=True) is None
+    assert guard(bash("git -C . rebase origin/main", wt), run, keep_seat=True) is None
+    assert guard(bash("git status && git fetch", str(checkout)), run, keep_seat=True) is None
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    assert guard(bash("git pull --ff-only", str(checkout)), run, keep_seat=True) is None
+
+
 @pytest.mark.parametrize("command", [
     "grep -rn x /", "grep -R x ~", "rg x ~", "rg x /Users /", "cd ~ && rg x", "find / -name x", "find ~ -name x",
     "fd x ~", "cd / && find . -name x", "cd ../.. && grep -rn x .", "find ../.. -name x",
