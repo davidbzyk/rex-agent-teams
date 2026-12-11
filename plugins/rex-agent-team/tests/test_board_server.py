@@ -288,10 +288,10 @@ def test_a_send_that_went_is_not_called_failed(served, prun, monkeypatch, went):
     assert "not messaged" not in said(headers)
 
 
-def test_a_message_held_for_a_busy_seat_is_not_called_sent(served, prun, monkeypatch):
-    monkeypatch.setenv("FAKE_SEND_OUT", "held for agent3, busy: sent once its pane is idle (x.json)")
+def test_a_message_held_for_a_seat_with_an_open_prompt_is_not_called_sent(served, prun, monkeypatch):
+    monkeypatch.setenv("FAKE_SEND_OUT", "held for agent3, blocked: sent once its open prompt is gone (x.json)")
     _, headers, _ = post(served, {"id": "T1", "text": "hi"})
-    assert said(headers) == "comment saved on T1, held for agent3, busy: sent once its pane is idle (x.json)"
+    assert said(headers) == "comment saved on T1, held for agent3, blocked: sent once its open prompt is gone (x.json)"
 
 
 def test_a_failed_send_keeps_the_comment_and_says_so(served, prun, monkeypatch):

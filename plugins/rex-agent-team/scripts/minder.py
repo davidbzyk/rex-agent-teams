@@ -4,7 +4,8 @@
   minder.py --run RUN_DIR [--once]
 
 Every minute it tells a seat each mistake the second AI (checker.py) called out and could not tell it,
-and sends each message `team send --when-idle` held for a seat whose pane is now idle. Every ten
+and sends each message `team send` held for a seat whose open prompt is gone (a busy seat is no longer
+held, except Pi: the others queue what is typed to them, and messages an earlier version held for one are sent too). Every ten
 minutes it tells the orchestrator about a server a seat left running, until it is down, and sends it
 one line of counts when any is above zero: free seats while the board holds a ticket they may take,
 taken tickets gone quiet, and messages held over ten minutes. The orchestrator otherwise learns a
@@ -178,7 +179,7 @@ def nag(run: Path) -> None:
 
 
 def deliver(run: Path) -> None:
-    """Send each message held for a busy seat whose pane is now idle; a refused one stays held."""
+    """Send each held message whose seat no longer has an open prompt, busy or idle; a refused one stays held."""
     script = Path(__file__).resolve().parent / "team.py"
     for path in sorted((run / team.WHEN_IDLE).glob("*/*.json")):
         try:
@@ -190,7 +191,7 @@ def deliver(run: Path) -> None:
         r = subprocess.run(argv, input=m["text"], capture_output=True, text=True, check=False)
         if r.returncode in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice
             path.unlink(missing_ok=True)
-        elif r.returncode != 1:  # 1: the seat is still busy; asked again at the next read
+        elif r.returncode != 1:  # 1: the seat still has a prompt open; asked again at the next read
             complain(f"{m['to']}: {(r.stderr or r.stdout).strip()}")
 
 

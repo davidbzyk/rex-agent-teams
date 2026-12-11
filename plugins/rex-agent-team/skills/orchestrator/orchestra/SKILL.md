@@ -42,7 +42,8 @@ A lineup with `ssh: <host>` (or `O up --ssh <host>`) puts every seat on that mac
 | Seat | How a message reaches it |
 |---|---|
 | claude | a file in the run's inbox, any time; the seat's hooks hand it over: an idle seat wakes, a busy one gets it at its next step |
-| codex, agy, cursor-agent, grok | typed into its prompt, only when idle; `team send` refuses a busy one (`--force` overrides) |
+| codex, agy, cursor-agent, grok | typed into its prompt; a busy one queues it for after its current step, and `team send` says `queued, not delivered` |
+| pi | typed into its prompt when idle; `team send` refuses a busy one (`--force` overrides, `--when-idle` holds it for the minder), since Pi is not shown to queue a line typed mid-turn |
 
 Rex has no agent messages, so every seat but Claude is typed to, as on the server. Their busy shapes in `team.py` were captured live. Cursor's agent keeps the last prompt in its input, so `team` sends Ctrl-U before typing to it. Every seat replies with `team send orchestrator "<line>"`, which reaches the orchestrator as a message from that seat (`team` signs it with `TEAM_SEAT`).
 

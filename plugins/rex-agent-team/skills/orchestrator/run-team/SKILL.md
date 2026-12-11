@@ -36,9 +36,11 @@ Rex has no agent messages, so this plugin brings its own: a message is a file in
 | Claude, idle | It wakes up: its inbox wait (an async Stop hook) checks every 0.5 s. |
 | Claude, busy | At its next tool call (a PreToolUse hook) or next prompt. |
 | Claude, waiting on a permission, question or plan prompt | Only after that prompt is answered. `team status` shows the seat `blocked`. |
-| Codex, Antigravity (agy), Cursor, Grok | `team send` types the line, and only when the seat is idle. |
+| Codex, Antigravity (agy), Cursor, Grok, Pi, idle | `team send` types the line. |
+| Codex, Antigravity (agy), Cursor, Grok, busy | `team send` types the line anyway; its CLI queues it and reads it after its current step. The output says `queued, not delivered`. |
+| Pi, busy | `team send` refuses it (`--force` types it anyway); `team send --when-idle` holds it and the minder sends it once Pi is idle. Pi is not shown to queue a line typed mid-turn. |
 
-Headless `claude -p` and `codex exec` never receive messages. Unlike cmux, a busy Codex seat cannot queue a message: `team send` refuses it until the seat is idle (`--force` types it anyway). A busy non-Claude seat (Codex, Antigravity, Pi) gets `team send --when-idle <seat> "<text>"`, never `inbox.py post`: only a Claude seat's hooks read the inbox, so a message posted there is never seen.
+Headless `claude -p` and `codex exec` never receive messages. `team send` does not refuse a busy agy, Grok (cursor-agent) or Codex seat: each was seen queuing a line typed during a turn, over tmux in the agent-team plugin, not yet in a Rex run. Pi's mid-turn queueing is not verified, so a busy Pi seat is held (`--when-idle`) or refused, as before, until it can be shown to queue. A non-Claude seat gets `team send <seat> "<text>"`, never `inbox.py post`: only a Claude seat's hooks read the inbox, so a message posted there is never seen. `--when-idle` and `--force` are still accepted: `--when-idle` only holds a message for a seat with an open prompt or a busy Pi seat, and `--force` types into one (over cmux, only into an agy seat).
 
 Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `orchestra.py` starts every seat with `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run>; claude --plugin-dir <plugin> ...`. A Claude started some other way never receives anything, and the hooks do nothing in any session without those three variables.
 
@@ -50,8 +52,8 @@ Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `or
   - `queued` at an idle seat: exits 3 (it was sent; don't send it again). The seat has no inbox waiter (it was not started with `TEAM_TRANSPORT=rex`, or the plugin's hooks did not load), or a prompt is waiting on a human. `team peek` it.
   - `failed`: exits 1 with the reason.
 - A message that went but could not be logged exits 4: it was sent, so don't send it again.
-- A message to an orchestrator that is not Claude waits while it is busy (`held for orchestrator`) and the minder sends it once it is idle (with no minder running, it is refused, as before), as `--when-idle` does for a seat.
-- Any other harness gets the line typed: pasted, then Enter as its own call, then its screen read again. `(typed, but it still looks idle)` means `team peek` it; in the Mac run two typed tasks sat unsent for two hours.
+- A message to a busy orchestrator that is not Claude is typed into its prompt, which its CLI queues until after its current step (`queued, not delivered`), so a report reaches it while it works. Only one to a seat with an open prompt, or a busy Pi, waits (`held for orchestrator, blocked`): the minder sends it once the prompt is gone (with no minder running, it is refused).
+- Any other harness gets the line typed: pasted, then Enter as its own call, then its screen read again. A busy one is not read again: it says `queued, not delivered`, and the seat reads the line after its current step. `(typed, but it still looks idle)` means `team peek` it; in the Mac run two typed tasks sat unsent for two hours.
 - `team clear <seat>` types `/clear` (`/new` for Codex), because a slash command can't travel as a message. It refuses a busy seat and your own block; the Mac run typed `/clear` into the orchestrator's own prompt three times. Codex's `/new` and agy's `/clear` open a menu: `clear` presses Enter on it only when the row it wants is highlighted, and otherwise exits 1 `did not finish`, so `team peek` the seat.
 
 **Without `team`.** The raw commands:
@@ -61,7 +63,7 @@ Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `or
 
 **Your replies arrive the same way.** A seat's message wakes you, so never poll and never sleep-wait. Send the work, end your turn, and read replies as they come. Use `team status`, `team inbox` or `team peek` only when a seat has been silent for a long time.
 
-The minder posts you one line every 10 minutes, only when a count is above zero: free seats while the board holds a ticket at or below their rung, taken tickets quiet on the board (no event for `$BOARD_QUIET_MIN` minutes, 20 by default), and messages held for a seat over 10 minutes.
+The minder posts you one line every 10 minutes, only when a count is above zero: free seats while the board holds a ticket at or below their rung, taken tickets quiet on the board (no event for `$BOARD_QUIET_MIN` minutes, 20 by default), and messages held over 10 minutes for a seat with an open prompt.
 
 **Before the first task,** `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat> --run <RUN_DIR>"` to every seat: one told only to reply looks for a way. Each send must say `delivered` (a Claude seat) or `typed, started` (any other), and each seat must answer. A seat that doesn't is fixed before it gets work.
 

@@ -181,7 +181,7 @@ def notify(run: Path, t: dict[str, Any], text: str) -> str:
         return (lines or [f"sent to {tab}"])[-1].strip()
     if r.returncode:
         return f"{tab} was not messaged: {(lines or [f'exit {r.returncode}'])[-1].strip()}"
-    if lines and lines[-1].startswith("held for"):  # a busy orchestrator's: the minder sends it when idle
+    if lines and lines[-1].startswith("held for"):  # a seat with an open prompt: the minder sends it once it is gone
         return lines[-1].strip()
     return f"sent to {tab}"
 

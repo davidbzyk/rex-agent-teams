@@ -160,6 +160,34 @@ def test_a_block_that_refuses_the_line_gets_no_enter(env, capsys):
     assert [c[0] for c in typed(env)] == ["send"]  # the refused send, and no Enter after it
 
 
+def test_a_busy_non_claude_seat_gets_the_line_typed_and_is_not_read_again(env, capsys):
+    (env.state / "screens" / (B["codex1"] + ".txt")).write_text(CODEX_BUSY)
+    assert team(env, "send", "codex1", "take T2", "--from", "orchestrator") == 0
+    assert "queued, not delivered" in capsys.readouterr().out
+    t = B["codex1"]
+    assert typed(env) == [
+        ["send", "-s", t, "-b", t, "--", "[from orchestrator] take T2"],
+        ["send-key", "-s", t, "-b", t, "enter"],
+    ]
+
+
+def test_a_non_claude_seat_with_an_open_prompt_is_not_typed_into_but_held_on_request(env, capsys, monkeypatch):
+    import minder
+
+    monkeypatch.setenv("TEAM_PAUSE", "0")  # the minder's send is a new process: no test sleep there
+    (env.state / "status" / B["codex1"]).write_text("blocked")
+    assert team(env, "send", "codex1", "take T2") == 1
+    assert "a prompt is open in it" in capsys.readouterr().err and typed(env) == []
+    assert team(env, "send", "codex1", "take T2", "--when-idle") == 0
+    assert "held for codex1, blocked" in capsys.readouterr().out and typed(env) == []
+    (held,) = (env.run / ht.WHEN_IDLE).glob("*/*.json")
+    minder.deliver(env.run)  # the prompt is still open: it stays held
+    assert typed(env) == [] and held.exists()
+    (env.state / "status" / B["codex1"]).write_text("working")  # answered, and busy again
+    minder.deliver(env.run)
+    assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T2", "enter"] and not held.exists()
+
+
 def test_a_cursor_seats_input_is_emptied_before_the_line(env, capsys, monkeypatch):
     listed(env, "starts", B["cursor1"])
     monkeypatch.setenv("FAKE_REX_BUSY", "⠘⠣ Running\n")  # cursor-agent's working shape

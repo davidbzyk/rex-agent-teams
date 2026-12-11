@@ -190,7 +190,7 @@ def test_post_refuses_a_seat_whose_cli_never_reads_the_inbox(tmp_path):
     }}  # fmt: skip
     (tmp_path / "agents.json").write_text(json.dumps(seats))
     r = subprocess.run([*HOOK, "post", str(tmp_path), "agent4", "orchestrator", "approved"], capture_output=True, text=True)
-    assert r.returncode == 2 and "--when-idle agent4" in r.stderr
+    assert r.returncode == 2 and "team.py send agent4" in r.stderr
     assert inbox.listing(tmp_path, "agent4") == []
     r = subprocess.run([*HOOK, "post", str(tmp_path), "agent1", "orchestrator", "approved"], capture_output=True, text=True)
     assert r.returncode == 0 and len(inbox.listing(tmp_path, "agent1")) == 1
