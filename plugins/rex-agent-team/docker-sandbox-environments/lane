@@ -248,6 +248,12 @@ case "${1-}" in
         setup
         psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
             sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
+        # Your browser sign-ins in local/, for every seat's lane-browser (sandbox.md): each on a pipe, readable by the
+        # lane's user alone, and never in the image.
+        for f in auth-admin auth-user; do
+            [[ ! -f $here/local/$f.json ]] ||
+                sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json; echo "$0.json is in, for lane-browser"' "$f" < "$here/local/$f.json"
+        done
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | sbx --cloud exec -i "$2" bash -lc \
             'eval "$(cat)"; touch ~/.lane-env; chmod 600 ~/.lane-env; exec lane-start "$0" "$1" </dev/null' "$2" "$repo"
