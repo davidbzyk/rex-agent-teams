@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -201,6 +202,53 @@ def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
     assert "x says it is finished" in out  # though saving it fails here
 
 
+def hour_left(tmp, marker=False, exec_exit=0):
+    """Follow a lane through four rounds, then Docker reports it deleted. Round 1: made 2 hours ago. Rounds 2 to 4: made
+    23h30m ago, so 30 minutes from Docker's 24 hours, though its own time limit, kept off by the Mac's connection, is
+    4 hours away. Return what was run in the lane, and what follow printed."""
+    lane_in(tmp)
+    now, stamp = datetime.now(timezone.utc), "%Y-%m-%dT%H:%M:%S.%fZ"
+    for name, made in (("early", timedelta(hours=2)), ("late", timedelta(hours=23, minutes=30))):
+        row = {"id": "sbx_1", "status": "running", "created_at": (now - made).strftime(stamp), "expires_at": (now + timedelta(hours=4)).strftime(stamp)}
+        (tmp / name).write_text(json.dumps([row]))
+    if marker:
+        (tmp / "sync" / "x.sbx_1.wrapped").touch()
+    env = fake(
+        tmp,
+        sbx=f"""case "$*" in
+            *"ls --json"*) echo x >> {tmp}/looks; n=$(wc -l < {tmp}/looks)
+                if ((n == 1)); then cat {tmp}/early; elif ((n <= 4)); then cat {tmp}/late; else echo '[]'; fi ;;
+            *exec*) echo "$*" >> {tmp}/execs; exit {exec_exit} ;;
+        esac""",
+        psql='q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; true',
+        ssh="cat >/dev/null", rex="", osascript="", pkill="", sleep="", createdb="",
+    )  # fmt: skip
+    run = subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, text=True)
+    return (tmp / "execs").read_text() if (tmp / "execs").exists() else "", run.stdout
+
+
+def test_the_orchestrator_is_told_once_to_wrap_up_an_hour_before_the_limit(tmp_path):
+    execs, out = hour_left(tmp_path)
+    assert execs.count("Wrap up now: Docker ends this lane in about an hour.") == 1
+    assert execs.startswith("--cloud exec sbx_1 bash -lc ")
+    assert 'send orchestrator "$0" --from minder --when-idle' in execs  # held for a busy orchestrator, as the minder sends
+    assert "told its orchestrator to wrap up" in out
+    assert not (tmp_path / "sync" / "x.sbx_1.wrapped").exists()  # the lane is deleted, so its marker goes
+
+
+def test_a_follow_that_starts_again_does_not_tell_it_twice(tmp_path):
+    execs, _ = hour_left(tmp_path, marker=True)
+    assert execs == ""
+
+
+def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_path):
+    execs, out = hour_left(tmp_path, exec_exit=1)
+    assert execs.count("Wrap up now") == 1  # the next try is a minute away, past this lane's last round
+    assert "could not tell x's orchestrator to wrap up" in out
+    assert "told its orchestrator" not in out
+    assert "is deleted: no longer copying" in out
+
+
 def up(tmp, dotenv, *args, given=None):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in."""
     lane_in(tmp)
@@ -233,6 +281,12 @@ def test_up_reads_the_build_from_env_file(tmp_path, args, given, repo, ttl):
     assert f"create --name x -t img-20260101-000000 --static-mcp linear --ttl {ttl} " in did
     assert f"</dev/null x {repo}\n" in did
     assert "export KEY=stand-in\nexport LANE_SETUP=make\\ it\n" in did
+
+
+def test_up_without_a_setting_asks_for_the_longest_time_limit_docker_allows(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=owner/mine\nLANE_IMAGE=img\n")
+    assert run.returncode == 0, run.stderr
+    assert "create --name x -t img-20260101-000000 --static-mcp linear --ttl 23h50m --on-timeout stop" in did
 
 
 PROXY = "LANE_REPO=o/r\nLANE_PROXY=https://Box.example.ts.net:8317/\nLANE_PROXY_KEY=client\n"
