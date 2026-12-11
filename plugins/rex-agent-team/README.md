@@ -224,7 +224,7 @@ Other lineup keys: `workspace` (the Rex session's label on the Mac), `store` (a 
 
 ### QA on released work
 
-After a merge releases, a seat on MEDIUM or higher that did not build the change checks it on the running app. Close the build ticket at merge and keep a separate QA ticket and tracker issue open until QA passes. Record failures and checks not run, file fixes against the same issue, and ask for any user-provided access as soon as the work is planned. Changes with nothing running to check close at merge with a reason. The `live-qa` skill describes the QA step.
+A merge does not ship: the orchestrator gathers merged PRs, about 5 to 10 at a time, and cuts a release (`gh release create`), sooner when a PR depends on one being live or a fix is urgent. A PR that touches migrations or release infrastructure gets a release of its own. After a release, a seat on MEDIUM or higher that did not build the changes checks them on the running app, once per release. Close each build ticket at merge and keep one QA ticket for the release, and the tracker issues, open until QA passes. Record failures and checks not run, file fixes against the same issue, and ask for any user-provided access as soon as the work is planned. Changes with nothing running to check close at merge with a reason. The `live-qa` skill describes the QA step.
 
 ### Group skills and rungs
 

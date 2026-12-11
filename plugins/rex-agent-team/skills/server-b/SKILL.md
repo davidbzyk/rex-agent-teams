@@ -38,7 +38,8 @@ class goes to which rung, and how a seat moves rung.
 5. Review: a board ticket for another seat (`P6` below). Never a subagent.
 6. Approve it yourself (validate against the spec, check CI and threads, test it for real), then
    merge it without asking the user when `merge_by` is `orchestrator` (`merge-and-wrapup.md`).
-7. QA after release (`live-qa`); pre-merge testing is not released QA.
+7. Merged PRs gather into a release (`orchestrator-loop`, "Releases"); QA runs per release (`live-qa`);
+   pre-merge testing is not released QA.
 8. Grade per `grading.md`: the counted outcome (`board outcome`) and the judged conduct.
 
 ## No subagents

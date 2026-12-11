@@ -42,11 +42,12 @@ or not built. One written only when the user asks is a deduction on your own car
 3. **Agreed changes become plugin PRs.** A rule the team agreed on goes into the plugin (its skills,
    brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
    is lost. A lesson a seat should have had goes into the matching skill, with the event that taught it.
-4. Nothing is done until every released change passed QA or has a recorded reason that nothing runs to
-   check (the `live-qa` skill).
+4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in
+   the handoff as merged but not released. Nothing is done until every released change passed QA or has
+   a recorded reason that nothing runs to check (the `live-qa` skill).
 5. Nothing is running.
-6. Tell the user what merged, what QA passed or remains open and who holds it, and what went wrong, with
-   the "Pick up here" link.
+6. Tell the user what merged, what is released and what is not, what QA passed or remains open and who
+   holds it, and what went wrong, with the "Pick up here" link.
 7. **In a cloud lane** (the run's `brief.md` says it is a temporary sandbox), the handoff ends with
    `lane-done`, in the same turn as step 6, once every branch is pushed. Don't wait for the user to say
    so: nobody watches the lane, and until it runs the lane keeps billing. It saves every seat's logs and

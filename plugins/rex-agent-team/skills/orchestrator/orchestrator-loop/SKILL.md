@@ -97,14 +97,24 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
    now.
 3. `board ready <pr>`: the head, every review thread, every check, and `main` green.
-4. `gh pr merge <pr> --squash --match-head-commit <sha>`. Only a PR that touches migrations or release
-   infrastructure waits for the release before it to succeed; merge the rest back to back and follow one
-   release. The hook refuses a commit that did not pass `board ready`. A failed release
-   stops the line. A PR pushed with `--no-verify` is tested at its
-   head first.
+4. `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
+   ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
+   not pass `board ready`. A PR pushed with `--no-verify` is tested at its head first.
 5. In the same step: `team log`, `board done <ticket>`, the outcome and deductions (the `report-cards`
-   skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). Then
-   QA after release (the `live-qa` skill).
+   skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). QA
+   waits for the release that carries the PR (the `live-qa` skill).
+
+**Releases.** The app ships when a release is published, not when a PR merges. Merged PRs are batched,
+about 5 to 10 at a time, by your judgment.
+
+1. Cut a release once a batch is ready. Cut it sooner when a PR needs one already live (it depends on it)
+   or a fix is urgent.
+2. A PR that touches migrations or release infrastructure goes in a release of its own.
+3. Cut it from a `main` commit whose image build succeeded:
+   `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`.
+4. Follow that release to its outcome: its Migrate database and Deploy runs. Cut no other release until
+   it has succeeded or failed. A failed release stops the line.
+5. QA runs per release, not per merge: one `qa` ticket for the release (the `live-qa` skill).
 
 **Stacks:** a stacked ticket may start once the one below is in review (`board take <ticket>`, by name).
 Rebase once, when the line clears. Migrations land one at a time.
