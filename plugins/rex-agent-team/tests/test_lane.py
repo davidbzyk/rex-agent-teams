@@ -441,6 +441,11 @@ def test_roster_b_goes_in_with_the_settings_and_a_missing_one_starts_nothing(tmp
     did, run = up(other, "LANE_REPO=o/r\nLANE_ROSTER=c\n")
     assert run.returncode == 2 and "no rosters/c.json" in run.stderr
     assert "create" not in did  # no lane, no credits
+    (two := tmp_path / "two").mkdir()
+    (two / "rosters").mkdir()
+    (two / "rosters" / "b.json").write_text("{}\n{}\n")  # lane-roster's --argjson takes one, after the lane is made
+    did, run = up(two, "LANE_REPO=o/r\nLANE_ROSTER=b\n")
+    assert run.returncode == 2 and "not one JSON object" in run.stderr and "create" not in did
 
 
 @pytest.mark.parametrize("proxy", [False, True], ids=["roster B", "roster B through your proxy"])

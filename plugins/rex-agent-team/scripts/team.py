@@ -98,7 +98,8 @@ send --when-idle to a busy or blocked pane that would refuse it holds the messag
 RUN_DIR/when-idle/<tab>/, and exits 0 saying so; minder.py sends it once the pane is idle, and tells
 the orchestrator about one held over ten minutes. Only a Claude seat's hooks read inbox.py's files,
 so this is the way to reach a busy Codex, Antigravity or Pi seat. A send to the orchestrator is held
-so without asking, as an orchestrator that is not Claude is busy for most of a run; --held, the
+so without asking while the run's minder runs, as an orchestrator that is not Claude is busy for
+most of a run; --held, the
 minder's delivery of a held message, is refused (exit 1) at a busy pane and stays held.
 
 tally reads RUN_DIR/ledger.jsonl, one row per assignment: round, dataset, step, tab, model, started,
@@ -1031,8 +1032,9 @@ def cmd_send(
             isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex"
         )
         # A seat's report to an orchestrator that is not Claude waits for it, never refused for its
-        # turn; the minder's delivery of a held one (--held) leaves it held, with its age, instead.
-        wait = args.when_idle or (agent.tab == "orchestrator" and not args.held)
+        # turn, while a minder is there to send it; the minder's delivery of a held one (--held)
+        # leaves it held, with its age, instead.
+        wait = args.when_idle or (agent.role == "orchestrator" and not args.held and minded(run))
         state = check_pane(tmux, agent, args.force, queue_ok=queue_ok or wait)
         if wait and not (queue_ok or args.force) and state in ("busy", "blocked"):
             row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}
@@ -1077,6 +1079,16 @@ def cmd_send(
             raise Unlogged(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))
     return UNSEEN if problem else 0
+
+
+def minded(run: Path) -> bool:
+    """Whether a minder runs for this run, to send what is held: minder.py writes its pid in the lock it
+    holds. Not by taking that lock, which would turn away a minder starting at that moment."""
+    try:
+        os.kill(int((run / "locks" / "minder.lock").read_text().strip()), 0)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def hold(run: Path, row: dict[str, Any]) -> Path:

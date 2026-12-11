@@ -1245,6 +1245,10 @@ def test_a_report_to_a_busy_orchestrator_that_is_not_claude_waits_for_it_and_kee
     agents["agents"]["orchestrator"] |= {"cli": "agy", "command": "agy --model gemini-4-neon-high"}
     (env.run / "agents.json").write_text(json.dumps(agents))
     pane(env, "%23", BUSY_BY["agy"])
+    assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 1  # no minder to send it later
+    assert not (env.run / ht.WHEN_IDLE).exists()
+    (env.run / "locks").mkdir(exist_ok=True)
+    (env.run / "locks" / "minder.lock").write_text(f"{os.getpid()}\n")  # as a running minder leaves it
     assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 0  # no --when-idle
     assert "held for orchestrator" in capsys.readouterr().out and keys(env) == []
     (held,) = (env.run / ht.WHEN_IDLE).glob("*/*.json")

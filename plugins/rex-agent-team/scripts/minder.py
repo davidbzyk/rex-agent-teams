@@ -262,6 +262,9 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             print(f"{run.name}: already minded")
             return 0
+        lock.truncate(0)  # its pid, for team.py's minded()
+        lock.write(f"{os.getpid()}\n")
+        lock.flush()
         nagged = time.monotonic()
         while run.is_dir():
             try:

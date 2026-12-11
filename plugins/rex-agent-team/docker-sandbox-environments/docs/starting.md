@@ -72,7 +72,7 @@ A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex
 
 Seats run with permission prompts off, so assume they use whatever they can read. Keep your app's own `.env` out of a lane: writing code and opening PRs needs only GitHub. Never save a lane as an image.
 
-Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their seats out. To use them, take them off that list and use your own CLI API proxy. With `LANE_PROXY` set, a lane drops every model key or login `local/secrets` hands over, but not a GitHub token.
+Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their seats out. To use them, take them off that list and use your own CLI API proxy. With `LANE_PROXY` set, `./lane up` asks `local/secrets` for nothing: no agent needs a login of its own, and GitHub comes from Docker, which `./secrets` gives your `gh` sign-in.
 
 ## Making it yours
 
