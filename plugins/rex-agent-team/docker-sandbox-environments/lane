@@ -252,7 +252,7 @@ case "${1-}" in
         # lane's user alone, and never in the image.
         for f in auth-admin auth-user; do
             [[ ! -f $here/local/$f.json ]] ||
-                sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json; echo "$0.json is in, for lane-browser"' "$f" < "$here/local/$f.json"
+                sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json && echo "$0.json is in, for lane-browser"' "$f" < "$here/local/$f.json"
         done
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | sbx --cloud exec -i "$2" bash -lc \
