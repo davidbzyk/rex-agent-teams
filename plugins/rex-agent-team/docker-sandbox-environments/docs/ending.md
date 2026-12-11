@@ -14,6 +14,8 @@ The Mac has to be awake, and copying the lane's record. `./lane up` starts that,
 
 A `lane-done` that the Mac missed still counts: the lane ends when the copying starts again, even if you have since given the team more work.
 
+A lane still running an hour before Docker's 24-hour limit gets one line from your Mac, once, telling its orchestrator to wrap up and run `lane-done`.
+
 ## Ending one yourself
 
 ```

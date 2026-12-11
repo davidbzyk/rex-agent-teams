@@ -10,11 +10,12 @@
 #   ./lane ls                        the lanes running, and lanes.csv: each one's Rex and ssh addresses and board
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
 # Once, before the first lane: sbx login; sbx --cloud setup ssh; ./secrets; ./build; ./lane upload
-# A lane stops after LANE_TTL (default 4h); its disk is kept. Every LANE_ setting is in .env.example.
+# A lane stops after LANE_TTL (default 23h50m, the longest Docker allows); its disk is kept. An hour before Docker's
+# 24 hours are up, its orchestrator is told to wrap up. Every LANE_ setting is in .env.example.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-usage() { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 images() { sbx --cloud template ls --json | jq -r --arg i "$image" '.[].name | select(test("^" + $i + "(-[0-9]{8}-[0-9]{6})?$"))' | sort; }
 id() { sbx --cloud ls --json | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }; }
 port() { echo $((20000 + $(printf %s "$1" | cksum | cut -d" " -f1) % 10000)); }  # lane-start works out the same one
@@ -125,11 +126,29 @@ poke() {  # <lane> <vm id> <text>: type a line to the lane's orchestrator, as ./
 # Docker whether the lane is running before every connection. While Docker does not answer, it closes the board's and
 # keeps asking. A running lane with nothing new in its record for 20 minutes (LANE_IDLE seconds) has nobody working:
 # this pokes its orchestrator and tells you, and does so again every 20 minutes it stays quiet.
+# Docker ends a lane 24 hours after it was made, whatever LANE_TTL says. With an hour left, this tells its orchestrator
+# once to wrap up. Docker's list of lanes, which this reads every round anyway, says when it was made. Its expires_at is
+# not that end: it is the idle timeout, which this loop's own connections keep putting off. A marker in sync/ keeps a
+# restarted follow from telling it twice.
+wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
+left() {  # <Docker's list of lanes> <vm id>: seconds until that lane's 24 hours are up
+    jq -er --arg v "$2" '.[] | select(.id == $v) | .created_at | sub("\\.[0-9]+Z$"; "Z") | fromdate + 86400 - now | floor' <<<"$1"
+}
+wrap() {  # <vm id>: send the note to the orchestrator as the minder would; held if it is busy, which is what --when-idle asks
+    local r=0
+    # the newest run folder, found by the lineup.json launch/mac writes in every one (a run on Postgres has no agents.json)
+    sbx --cloud exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
+        run=${run%%$'"'"'\n'"'"'*} && [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
+        exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$wrapnote" || r=$?
+    ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
+}
 follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, stops or is deleted
-    local state new last= why= lost=0 bad=0 said tried=  # lost, bad: how many times in a row Docker, or a copy, has failed
+    local state vms new last= why= lost=0 bad=0 said tried= secs holdoff=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
+    # lost, bad: how many times in a row Docker, or a copy, has failed. holdoff: rounds to wait before telling the orchestrator again
+    if [[ -e $mark ]]; then wrapped=1; fi
     SECONDS=0
     while [[ -z $why ]]; do
-        if ! state=$(sbx --cloud ls --json | jq -r --arg v "$2" '.[] | select(.id == $v).status'); then
+        if ! vms=$(sbx --cloud ls --json) || ! state=$(jq -r --arg v "$2" '.[] | select(.id == $v).status' <<<"$vms"); then
             ((++lost != 60)) || { unboard "$2"; tell "Docker has not answered for 10 minutes, so $1 is not being copied. It may be running and billing"; }
             sleep 10
             continue
@@ -149,6 +168,19 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
         else
             ((++bad != 60)) || tell "$1 has not been copied for 10 minutes, and is running and billing. Still trying: see sync/$1.log"
         fi
+        # A time that cannot be read now is read again next round.
+        if [[ -z $why ]] && ((!wrapped)) && secs=$(left "$vms" "$2") && ((secs <= 3600)); then
+            if ((holdoff > 0)); then
+                ((holdoff--))
+            elif wrap "$2"; then
+                wrapped=1
+                echo "$(date) $1 has $((secs / 60)) minutes left: told its orchestrator to wrap up"
+                : >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
+            else
+                holdoff=6  # a minute
+                echo "$(date) could not tell $1's orchestrator to wrap up: trying again in a minute"
+            fi
+        fi
         if [[ -z $why ]] && ((SECONDS > ${LANE_IDLE:-1200})); then
             echo "$(date) $1 has had nothing new for $SECONDS seconds: poking its orchestrator"
             if poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, wind down and run lane-done. If not, say on the board what each seat is doing, and get the stuck ones going."; then
@@ -162,6 +194,7 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
         [[ -n $why ]] || sleep 10
     done
     unboard "$2"
+    [[ $why != *deleted ]] || rm -f -- "$mark"  # a stopped lane may start again, and has been told
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
 }
@@ -238,7 +271,7 @@ case "${1-}" in
         mcp=${LANE_MCP-linear}  # chosen now or never: Docker adds no servers to a lane made without any
         lane=$2 ready=
         trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running and billing; ./lane rm $lane ends it" >&2' EXIT
-        sbx --cloud create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} --ttl "${LANE_TTL:-4h}" --on-timeout stop
+        sbx --cloud create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} --ttl "${LANE_TTL:-23h50m}" --on-timeout stop
         # Rex's server first, so a lane can be opened at once: one that a connection starts quits when it has no sessions.
         sbx --cloud exec "$2" bash -lc 'rex server start && rex server status | grep -E "^(version|started)"'
         show "$2"

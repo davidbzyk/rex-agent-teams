@@ -5,6 +5,7 @@
 local
 # What the scripts write.
 sync/*.log
+sync/*.wrapped
 saved/
 lanes.csv
 lanes.csv.*
