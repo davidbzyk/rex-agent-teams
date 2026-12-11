@@ -1751,7 +1751,7 @@ def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypat
     capsys.readouterr()
     assert b(run, "left") == 1
     out = capsys.readouterr().out
-    assert "PR 11 (T2) is not merged" in out and "T3 is taken by agent1" in out
+    assert "PR 11 (T2) has no merge recorded" in out and "T3 is taken by agent1" in out
     assert "T2 has no handoff" in out and "T3 has no handoff" in out
     assert "T1" not in out and "T4" not in out  # merged and recorded; never started
     b(run, "drop", "T3", "out of time", "--seat", "agent1")
@@ -1761,3 +1761,27 @@ def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypat
     capsys.readouterr()
     assert b(run, "left") == 0
     assert "nothing left" in capsys.readouterr().out
+
+
+def test_left_needs_a_handoff_for_work_reopened_after_its_merge(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 1)])})
+    b(run, "add", "merged once", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "done", "T1", "--seat", "user")
+    b(run, "reopen", "T1", "it broke the page", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "block", "T1", "waits on a ruling", "--seat", "agent4")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    assert "T1 has no handoff" in capsys.readouterr().out
+
+
+def test_left_refuses_when_a_board_record_cannot_be_read(run, capsys):
+    b(run, "add", "anything", "--seat", "user")
+    with (run / "tickets.jsonl").open("a") as f:
+        f.write("{not json\n")
+    capsys.readouterr()
+    assert b(run, "left") != 0
+    assert "1 board record could not be read" in capsys.readouterr().err

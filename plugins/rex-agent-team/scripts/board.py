@@ -2341,26 +2341,32 @@ def pick_up_here(run: Path) -> str:
 
 def left_open(tickets: dict[str, dict[str, Any]]) -> list[str]:
     """What stops the team from ending, one line each: an unmerged PR on a ticket not done, a ticket
-    still taken, and a started ticket that is neither done nor merged and has no handoff line."""
+    still taken, and a started ticket that is neither done nor merged and has no handoff line. A
+    ticket reopened after its merge is not merged work: only one in review with its PR merged is."""
     out = []
     for t in sorted(tickets.values(), key=lambda t: t["order"]):
         if t["state"] == "done":
             continue
         if t["pr"] and not merged_pr(t):
             out.append(
-                f"PR {t['pr']} ({t['id']}) is not merged: merge it and record `board outcome {t['id']}`, "
-                f"or close the PR and `board done {t['id']}`"
+                f"PR {t['pr']} ({t['id']}) has no merge recorded: once it merges, `board outcome {t['id']}` "
+                f"(merging alone does not clear it); or close the PR and `board done {t['id']}`"
             )
         elif t["state"] == "taken":
             out.append(f"{t['id']} is taken by {t['seat']}: put it back, drop it or block it")
-        if (t["owner"] or t["state"] != "open") and not t["handoff"] and not merged_pr(t):
+        merged = t["state"] == "review" and merged_pr(t)
+        if (t["owner"] or t["state"] != "open") and not t["handoff"] and not merged:
             out.append(f"{t['id']} has no handoff: `board handoff {t['id']} '<state; what is left; next step>'`")
     return out
 
 
 def cmd_left(run: Path, args: argparse.Namespace) -> int:
-    """`left`: what stops the team from ending, and exit 1 while anything does."""
-    left = left_open(tickets_now(run))
+    """`left`: what stops the team from ending, and exit 1 while anything does. A record it cannot
+    read may hold a ticket in flight, so any unreadable record refuses too."""
+    events, bad = read_events(run)
+    if bad:
+        raise BoardError(f"{plural(bad, 'board record')} could not be read, so what is left is unknown")
+    left = left_open(fold(events))
     print("\n".join(f"- {x}" for x in left) if left else "nothing left: the team can end")
     return 1 if left else 0
 
