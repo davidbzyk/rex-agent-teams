@@ -14,8 +14,13 @@ if ! left=$("${LANE_PLUGIN:-/opt/lane/plugin}/bin/board" left --end 2>&1); then
     printf 'lane-done: not ending the lane, this is left:\n%s\nDo each, then run lane-done again.\n' "$left" >&2
     exit 1
 fi
-psql -Xq -v ON_ERROR_STOP=1 -v team="$team" -d "postgresql:///rex_agent_team?port=5433" <<'SQL'
+if ! psql -Xq -v ON_ERROR_STOP=1 -v team="$team" -d "postgresql:///rex_agent_team?port=5433" <<'SQL'
 insert into notes (team, key, value, by) values (:'team', 'lane-done', 'true', 'orchestrator')
     on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();
 SQL
+then  # the lane stays up, so its board must take work again
+    "${LANE_PLUGIN:-/opt/lane/plugin}/bin/board" left --resume >&2 || true
+    echo "lane-done: the end was not recorded, so the lane stays up and its board is open again" >&2
+    exit 1
+fi
 echo "Signalled. The Mac will save everything and delete this lane in a couple of minutes. Stop here."

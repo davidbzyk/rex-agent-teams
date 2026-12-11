@@ -1788,14 +1788,8 @@ def test_left_refuses_when_a_board_record_cannot_be_read(run, capsys):
     assert "1 board record could not be read" in capsys.readouterr().err
 
 
-def ticking(monkeypatch):
-    """Each event a minute after the last, so the order of a handoff and a take shows in their times."""
-    minutes = iter(range(10, 60))
-    monkeypatch.setattr(board, "now", lambda: f"2026-01-01T10:{next(minutes):02d}:00+00:00")
-
-
 def test_left_needs_a_new_handoff_once_handed_off_work_is_taken_again(run, monkeypatch, capsys):
-    ticking(monkeypatch)
+    monkeypatch.setattr(board, "now", lambda: "2026-01-01T10:00:00+00:00")  # all in one second
     b(run, "add", "slow page", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
     b(run, "handoff", "T1", "blocked on a ruling; the ruling; rerun", "--seat", "agent1")
@@ -1833,3 +1827,35 @@ def test_left_end_closes_the_board_to_changes_only_when_nothing_is_left(run, cap
     assert b(run, "left", "--end") == 0
     assert b(run, "take", "T1", "--seat", "agent4") == 1
     assert "the team has ended" in capsys.readouterr().err
+
+
+def test_a_pr_with_no_known_repo_is_unreadable_not_read_from_the_callers_checkout(run, monkeypatch):
+    monkeypatch.delenv("GH_REPO")
+    monkeypatch.setattr(board, "gh_graphql", lambda *a: pytest.fail("asked GitHub with no repo"))
+    assert board.pr_state(run, {"pr": 12, "worktree": None}) is None
+
+
+def test_left_refuses_a_run_folder_that_is_missing(tmp_path, capsys):
+    assert b(tmp_path / "gone", "left", "--end") != 0
+    assert "holds no run" in capsys.readouterr().err
+    assert not (tmp_path / "gone").exists()
+
+
+def test_left_counts_only_tickets_this_run_picked_up():
+    old = {"op": "take", "id": "T1", "run_id": "r1"}
+    new = [{"op": "add", "id": "T2", "run_id": "r2"}, {"op": "reopen", "id": "T3", "run_id": "r2"}]
+    mine, _ = board.run_attempts([{"op": "add", "id": "T1", "run_id": "r1"}, old, *new], "r2")
+    assert mine == {"T2", "T3"}
+
+
+def test_a_comment_is_refused_once_the_team_has_ended(run, monkeypatch):
+    saved = []
+    monkeypatch.setattr(board, "pg_store", lambda run: type("S", (), {"append_comment": lambda *a: saved.append(a)})())
+    b(run, "add", "anything", "--seat", "user")
+    b(run, "left", "--end")
+    with pytest.raises(board.BoardError, match="the team has ended"):
+        board.add_comment(run, "user", "T1", "one more thing")
+    assert not saved
+    assert b(run, "left", "--resume") == 0
+    board.add_comment(run, "user", "T1", "one more thing")
+    assert len(saved) == 1

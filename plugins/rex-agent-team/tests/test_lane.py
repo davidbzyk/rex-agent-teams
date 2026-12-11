@@ -915,3 +915,12 @@ def test_lane_done_refuses_while_the_board_has_work_left(tmp_path):
     run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
     assert run.returncode == 1 and "PR 7 (T2) is not merged" in run.stderr
     assert not (tmp_path / "sql").exists()
+
+
+def test_lane_done_opens_the_board_again_when_its_end_is_not_recorded(tmp_path):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    env = fake(tmp_path, psql="cat >/dev/null; exit 3", board=f'echo "$*" >> {tmp_path}/board')
+    env |= {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path)}
+    run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
+    assert run.returncode == 1 and "the end was not recorded" in run.stderr
+    assert (tmp_path / "board").read_text().splitlines() == ["left --end", "left --resume"]
