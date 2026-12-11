@@ -55,6 +55,17 @@ grep -qxF '. ~/.lane-env' /etc/sandbox-persistent.sh || echo '. ~/.lane-env' >> 
 if [[ -n ${MCP_GATEWAY_URL-} ]]; then
     mcp=$(jq --arg u "$MCP_GATEWAY_URL" '.mcpServers.docker = {type: "http", url: $u}' ~/.claude.json)
     printf '%s\n' "$mcp" > ~/.claude.json
+    # Codex and Antigravity read their own config files, not Claude's.
+    mkdir -p $HOME/.codex $HOME/.gemini/config
+    grep -qxF '[mcp_servers.docker]' $HOME/.codex/config.toml 2>/dev/null ||
+        printf '\n[mcp_servers.docker]\nurl = "%s"\n' "$MCP_GATEWAY_URL" >> $HOME/.codex/config.toml
+    [[ -f $HOME/.gemini/config/mcp_config.json ]] || echo '{}' > $HOME/.gemini/config/mcp_config.json
+    mcp=$(jq --arg u "$MCP_GATEWAY_URL" '.mcpServers.docker = {serverUrl: $u}' $HOME/.gemini/config/mcp_config.json)
+    printf '%s\n' "$mcp" > $HOME/.gemini/config/mcp_config.json
+    for cli in codex agy; do
+        listed=$("$cli" mcp list 2>&1 || true)
+        grep -q '^docker ' <<< "$listed" || echo "lane-start: $cli does not list the docker tracker server; its seats may have no tracker" >&2
+    done
 fi
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
 # same name: the page takes comments only at its own port, so the tunnel has to use it at both ends.

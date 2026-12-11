@@ -5,6 +5,7 @@
 | The lane is not in the Rex app | The app keeps its own host list, apart from the `rex` command's | `./lane show <lane>`, then Add Remote Host… |
 | Claude: `Not logged in`, or Codex: `Missing environment variable` | The keys did not reach the seat's shell | `grep -c export ~/.lane-env` in the lane. If the file is short, run `./secrets` and start a new lane |
 | Antigravity: `UNAUTHENTICATED (code 401)`, or a sign-in page | It is not signed in. A sign-in that a `local/secrets` passed in lasts an hour | Sign in from its pane, or leave those seats out with `LANE_WITHOUT` |
+| Antigravity: `search_web: Error 400 unknown provider for model gemini-3.1-flash-lite-preview` | The proxy does not answer the helper model Antigravity's search uses | Add that model to the proxy; until then the seat fetches the primary pages directly |
 | Grok: `Server error: Something went wrong` | Docker's cloud proxy refuses HTTP/2 | `http_compatibility = "http1.1"` under `[network]` in `~/.grok/config.toml` |
 | `unable to get local issuer certificate` | The shell did not read `~/.lane-env`, which names Docker's certificate | Open a new shell, and check that `/etc/sandbox-persistent.sh` sources the file |
 | `served by a managed integration` from `sbx secret set-custom` | Docker has its own setting for that host | `sbx --cloud secret set <service>` |

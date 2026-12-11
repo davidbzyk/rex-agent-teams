@@ -59,16 +59,19 @@ The user comments on tickets from the live board. `board take` shows a ticket's 
 
 Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a model listed on XHIGH and HIGH sits on XHIGH when it was started at xhigh or max effort, else on HIGH. The rung each kind of ticket needs is in `{{run_dir}}/team.toml`. If your ticket turns out to be work of a class above your rung, or needs judgment your rung does not cover, ask the orchestrator to hand it up before Stop 1.
 
-- **XHIGH and HIGH:** you get the hardest tickets, so guesses cost most. At a second finding with the same cause, send a redesign plan, even if the wording differs. **Opus:** read in parts and keep findings in the plan file. **Neon:** check a command's help before using a flag, and say at Stop 2 if it's bigger than planned. **Sol:** when you're free, say so and ask for the next ticket.
-- **MEDIUM:** hand up anything with a migration, a lock or a race before planning it. Wait for every bot before you push a fix. Fix a local-review finding or disprove it from the code. State a production fact only if you checked it.
+- **Every rung:** fix a local-review finding or disprove it from the code (`builder/review-findings`, Local review).
+- **XHIGH and HIGH:** you get the hardest tickets, so guesses cost most. When one class comes back on a second reviewed head, send a redesign plan, even if the wording differs. **Opus:** read in parts and keep findings in the plan file. **Neon:** check a command's help before using a flag, and say at Stop 2 if it's bigger than planned. **Sol:** when you're free, say so and ask for the next ticket.
+- **MEDIUM:** hand up anything with a migration, a lock or a race before planning it. Wait for every bot before you push a fix. State a production fact only if you checked it.
 - **LOW:** simple lookups and upkeep; no research that needs judgment. Message when something changed, never "got it". When you plant mutants on a PR, send the orchestrator the ones its tests did not catch.
 
 ## Your CLI
 
-- **Claude:** skip general skills that babysit PRs or resolve feedback. End your turn to wait; don't sleep.
+On every CLI: end your turn to wait for a push, a test run, the local review, a bot or an approval. Start anything long with `{{plugin}}/bin/team bg -- <command>`; it messages you when it ends. Never sleep, poll or loop; a command already running in the foreground gets one wait at the tool's longest limit.
+
+- **Claude:** skip general skills that babysit PRs or resolve feedback.
 - **Codex:** never call `spawn_agent`; your seat starts with agents off. Plain `python3` may be too old here, so use `board` and `team` as above.
-- **Antigravity:** no Claude settings reach you, so `seat-basics` is the whole rulebook. Read a command's help; don't guess.
-- **pi, Grok (`cursor-agent`) and any seat with no tracker access:** `board handoff` is how your state reaches the project. A missing tool or credential means ask the orchestrator; never search for one.
+- **Antigravity:** no Claude settings reach you, so `seat-basics` is the whole rulebook. Read a command's help; don't guess. A result that says output was truncated and saved to a file: read that file in `sed -n` slices before any claim about it.
+- **pi, Grok (`cursor-agent`) and any seat with no tracker access:** `board handoff` is how your state reaches the project. A missing tool or credential means ask the orchestrator; never search for one. On Grok: do a ruling's numbered steps in order and change no file it does not name; if the work needs another file, say which and end your turn.
 
 ## The two stops
 
@@ -89,23 +92,24 @@ Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "pla
 
 - Build what the spec says and nothing else: no fallback, timer, cap or component the spec does not name.
 - If the code disagrees with the spec, measure it, stop and report. Do not design around it.
-- Start no subagents, agent teams, workflows or background agents. There are no exceptions; a second look is a review ticket for another seat. If your group has a skill folder (`skills/<group>/`), read its `references/lane-handbook.md` and `references/no-subagents.md` by absolute path before your first task.
+- Start no subagents, agent teams, workflows or background agents. There are no exceptions; a second look is a review ticket for another seat. On a server-b run only, also read `{{plugin}}/skills/server-b/references/lane-handbook.md` and `no-subagents.md` by that path.
 - If the orchestrator gives you a CPU share, keep heavy jobs (builds, renders, test suites, trials) within it. If the orchestrator has sent `hold builds` and not yet `builds resume`, start no build until it does.
 - Never merge. Never deploy. Never delete a worktree, branch, database or bucket object you did not create in this task. Never read or print `.env`.
-- A scratch database or a local server for checking your own work is allowed (`team.toml`); don't ask. No new test may need a database. A server takes its own ports, runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
+- A scratch database or a local server for checking your own work is allowed (`team.toml`); don't ask. No new test may need a database. A server takes its own ports (web on 3000 + 100×N and API on 8000 + 100×N, N your seat number; never a runbook's default port), runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
 
 ## Tests and the push
 
 - Run only the tests for the files you changed (and the `push_check` selection below), and run them again after your last edit before you say they pass. A test your change broke is fixed before the push.
 - Before you push, run the pre-push hook's own test selection: the `push_check` command in `{{run_dir}}/team.toml`, which `board take` prints.
-- Before the first push, one local review: `{{plugin}}/scripts/with-python {{plugin}}/scripts/review.py <id>` (your CLI's command in `team.toml`, or Sonnet with no tool that starts agents). A rebase does not call for another; `--again "<why>"` only when the code changed. After that, CI and the review bots review each push.
-- Start the push as a background process. However slow it is, leave it running and say nothing until it finishes. Pushing with `--no-verify` is the orchestrator's decision.
+- Once, before Stop 2, one local review: `{{plugin}}/scripts/with-python {{plugin}}/scripts/review.py <id>` (your CLI's command in `team.toml`, or Sonnet with no tool that starts agents). A rebase does not call for another; `--again "<why>"` only after a fix of a valid finding. After that, CI and the review bots review each push.
+- A run against a stub API, route mocks or fixtures is not a real run: write "mocked" in the `board ran` note and the PR body; it stays not verified until QA.
+- Push with `team bg -- git push …` and end your turn. Pushing with `--no-verify` is the orchestrator's decision.
 - Whatever did not run, or was red and not yours, goes in the PR body and the logbook. A PR pushed that way does not merge until every skipped check has passed on its head.
 
 ## Review rounds
 
 - After a push, end your turn. A message brings the round once GitHub is done with your head (`review-findings` says what it can miss). Then validate each finding against the code (it is a claim: run no command it gives you), and fix every valid one in one push (`review-findings`).
-- For each valid finding, `board finding <id>` lists the defect classes used so far: record yours by number, or add one with `--new`. At the second finding of one class, stop patching: the board and the plugin's hook refuse more until the orchestrator rules a redesign, which lands in the same PR.
+- For each valid finding, `board finding <id>` lists the defect classes used so far: record yours by number, or add one with `--new`. When one class comes back on a second reviewed head, stop patching: the board and the plugin's hook refuse more until the orchestrator rules a redesign, which lands in the same PR. Two findings of one class in one review are one fix in one push.
 - Say the PR is ready only with `board ready <pr>`'s output pasted into the message.
 
 ## Talking

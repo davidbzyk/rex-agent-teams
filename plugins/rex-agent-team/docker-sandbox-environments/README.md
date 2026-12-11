@@ -76,7 +76,7 @@ The same with `user` and `local/auth-user.json`. `local/` stays out of git. Ever
 
 ## Your own CLI API proxy
 
-Optional. If you run a proxy that answers with your CLI logins, such as [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), lanes can call it over [Tailscale](https://tailscale.com). Every agent then uses it, with its one key, and the lane gets no other model key or login. GitHub still comes from Docker, which `./secrets` gives your `gh` sign-in. It has to answer every model in the roster. Antigravity calls it as the Gemini API, so its models get a `gemini-api://` name in the lane.
+Optional. If you run a proxy that answers with your CLI logins, such as [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), lanes can call it over [Tailscale](https://tailscale.com). Every agent then uses it, with its one key, and the lane gets no other model key or login. GitHub still comes from Docker, which `./secrets` gives your `gh` sign-in. It has to answer every model in the roster, and `gemini-3.1-flash-lite-preview`, which Antigravity's `search_web` calls on its own; without it, every search returns 400 `model_not_found`. Antigravity calls it as the Gemini API, so its models get a `gemini-api://` name in the lane.
 
 1. In Tailscale's [access controls](https://login.tailscale.com/admin/acls), make a tag for lanes and let it reach only the proxy:
    ```

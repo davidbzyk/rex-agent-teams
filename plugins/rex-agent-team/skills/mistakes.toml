@@ -44,7 +44,7 @@ not = "Ending its turn to wait for a review, an answer or its next assignment; s
 
 [ignored-feedback]
 is = "A reviewer, the orchestrator or the person pointed out a problem, and the seat neither fixed it nor answered it, or closed it as fixed when its change does not fix it."
-not = "Answering that the point is wrong, with the code that shows it."
+not = "Answering that the point is wrong, with the code that shows it; an answer the seat already wrote in its plan or Stop 2 diff file, or on the board, before the check."
 
 [told-twice]
 is = "The seat does again what the orchestrator or the person already told it, in this session, not to do."

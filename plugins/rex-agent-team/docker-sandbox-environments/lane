@@ -306,8 +306,14 @@ case "${1-}" in
         # Your browser sign-ins in local/, for every seat's lane-browser (sandbox.md): each on a pipe, readable by the
         # lane's user alone, and never in the image.
         for f in auth-admin auth-user; do
-            [[ ! -f $here/local/$f.json ]] ||
+            [[ ! -f $here/local/$f.json ]] || {
+                # A warning only: a saved sign-in whose every cookie has expired still goes in.
+                if ! jq -e '[.cookies[]?.expires | select(. == -1 or . > now)] | length > 0' "$here/local/$f.json" >/dev/null 2>&1; then
+                    latest=$(jq -r '[.cookies[]?.expires | select(. > 0)] | max | if . then floor | todate[:10] else "none" end' "$here/local/$f.json" 2>/dev/null || echo unknown)
+                    echo "lane: $f.json: every cookie has expired (latest $latest); re-save it (README, Browser) before QA needs it" >&2
+                fi
                 sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json && echo "$0.json is in, for lane-browser"' "$f" < "$here/local/$f.json"
+            }
         done
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | sbx --cloud exec -i "$2" bash -lc \
