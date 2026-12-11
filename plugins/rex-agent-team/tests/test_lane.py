@@ -632,7 +632,7 @@ def test_a_lane_is_made_ready_for_the_pre_push_hook_and_then_checks_clean(tmp_pa
     assert (tmp_path / "node-ok").exists()  # n ran, for the Node .nvmrc names
     # All three packages pin one pnpm, so it is the default as well.
     assert (tmp_path / "corepack").read_text() == "prepare pnpm@10.32.1 --activate\n"
-    assert hooks_path(repo, env) == f"{repo.resolve()}/.githooks"
+    assert hooks_path(repo, env) == ".githooks"
     assert (repo / "tool/node_modules").is_dir()
     assert lane_ready(repo, env, "--check").returncode == 0
 
@@ -706,7 +706,7 @@ def test_a_hooks_path_that_does_not_hold_the_hook_is_replaced(tmp_path, set_to):
     assert hooks_path(repo, env) == set_to  # a check changes nothing
     run = lane_ready(repo, env)
     assert run.returncode == 0, run.stderr
-    assert hooks_path(repo, env) == f"{repo.resolve()}/.githooks"
+    assert hooks_path(repo, env) == ".githooks"
 
 
 def test_a_folder_that_is_not_there_stops_it(tmp_path):
@@ -725,7 +725,7 @@ def test_a_hooks_path_with_some_other_hook_is_replaced(tmp_path):
     subprocess.run(["git", "-C", repo, "config", "core.hooksPath", str(other)], check=True, env=env)
     assert "which is not the repo's .githooks/pre-push" in lane_ready(repo, env, "--check").stderr
     assert lane_ready(repo, env).returncode == 0
-    assert hooks_path(repo, env) == f"{repo.resolve()}/.githooks"
+    assert hooks_path(repo, env) == ".githooks"
 
 
 def test_check_passes_an_alias_only_once_n_has_resolved_it(tmp_path):
@@ -766,6 +766,30 @@ def test_a_hook_without_its_execute_bit_is_named(tmp_path):
     run = lane_ready(repo, env, "--check")
     assert run.returncode == 1
     assert "pre-push: it is not executable" in run.stderr
+
+
+def test_a_worktree_whose_branch_changes_the_hook_runs_its_own(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    tree = tmp_path / "tree"
+    subprocess.run(["git", "-C", repo, "worktree", "add", "-q", tree], check=True, env=env)
+    (tree / ".githooks/pre-push").write_text("#!/bin/sh\nexit 1  # this branch's hook\n")
+    assert lane_ready(tree, env).returncode == 0
+    run = subprocess.run(["git", "-C", tree, "hook", "run", "pre-push"], check=False, env=env)
+    assert run.returncode == 1  # the branch's hook ran, not the clone's
+
+
+def test_a_failed_make_install_hooks_is_not_counted_when_the_hook_runs_anyway(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    (repo / "Makefile").write_text("install-hooks:\n\tfalse\n")
+    assert lane_ready(repo, env).returncode == 0
+    assert hooks_path(repo, env) == ".githooks"
+
+
+def test_a_venv_that_does_not_match_the_lock_is_named(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path, uv='[[ " $* " != *" --check "* ]] || exit 1')
+    (repo / "uv.lock").write_text("")
+    run = lane_ready(repo, env, "--check")
+    assert "does not match uv.lock" in run.stderr
 
 
 def test_a_hooks_path_that_holds_the_hook_is_left_alone(tmp_path):

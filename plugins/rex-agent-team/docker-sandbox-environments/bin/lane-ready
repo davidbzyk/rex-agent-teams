@@ -18,8 +18,6 @@ check=
 cd -- "${1:-$PWD}" || exit 1
 top=$(git rev-parse --show-toplevel) && cd -- "$top" || { echo "lane-ready: $PWD is not in a git checkout" >&2; exit 1; }
 here=$PWD
-# The clone itself. A worktree shares its git config, so the hooks path is set there; everything else is set up in this checkout.
-main=$(cd -- "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P)
 problems=0
 bad() { echo "lane-ready: $*" >&2; problems=$((problems + 1)); }
 # A step is done unless only checking. Its output goes to stderr, so stdout stays for lane-repo's caller.
@@ -66,7 +64,8 @@ fi
 # Each worktree has its own virtualenv; a hook that runs `uv run` in one without it makes it with the default packages only.
 if [[ -f uv.lock ]]; then
     fix uv sync --all-packages --frozen
-    [[ -x .venv/bin/python ]] || bad "no .venv in $here; run lane-ready there"
+    # A .venv can exist without the packages the lock names; uv itself says whether they match, offline.
+    uv sync --all-packages --frozen --check --offline >/dev/null 2>&1 || bad "the .venv in $here does not match uv.lock; run lane-ready there"
 fi
 
 # pnpm comes from corepack, which takes the version from the package.json of the folder it runs in. From any
@@ -93,20 +92,22 @@ if [[ -n $versions ]]; then
 fi
 
 # The hook runs only when git is told where it is. Git runs it from the hooks folder it resolves in this checkout, so
-# that folder has to hold the repo's own pre-push, executable: a hooksPath set to somewhere else is no better than
-# none, and git skips a hook without its execute bit.
+# that folder has to hold this checkout's own pre-push, executable: a hooksPath set to somewhere else is no better
+# than none, and git skips a hook without its execute bit. The relative path .githooks resolves in each worktree
+# to that worktree's own hooks, so a branch that changes its hook runs its own.
 hook_runs() {
     hooks=$(git -C "$here" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) &&
-        [[ -x $hooks/pre-push ]] && cmp -s "$hooks/pre-push" "$main/.githooks/pre-push"
+        [[ -x $hooks/pre-push ]] && cmp -s "$hooks/pre-push" "$here/.githooks/pre-push"
 }
-if [[ -f $main/.githooks/pre-push ]]; then
-    if ! hook_runs; then
-        # make -n still runs a Makefile's $(shell ...) as it reads it, so a check does not ask make at all.
-        if [[ -z $check ]] && make -C "$main" -n install-hooks >/dev/null 2>&1; then fix make -C "$main" install-hooks; fi
-        hook_runs || fix git -C "$main" config core.hooksPath "$main/.githooks"
+if [[ -f $here/.githooks/pre-push ]]; then
+    if ! hook_runs && [[ -z $check ]]; then
+        # make -n still runs a Makefile's $(shell ...) as it reads it, so a check does not ask make at all. Neither
+        # step counts as a problem by itself: whether the hook runs afterwards is what is reported.
+        if make -C "$here" -n install-hooks >/dev/null 2>&1; then make -C "$here" install-hooks >&2; fi
+        hook_runs || git -C "$here" config core.hooksPath .githooks >&2
     fi
     if ! hook_runs; then
-        if [[ -f $hooks/pre-push ]] && ! cmp -s "$hooks/pre-push" "$main/.githooks/pre-push"; then
+        if [[ -f $hooks/pre-push ]] && ! cmp -s "$hooks/pre-push" "$here/.githooks/pre-push"; then
             bad "git runs $hooks/pre-push, which is not the repo's .githooks/pre-push"
         elif [[ -f $hooks/pre-push ]]; then bad "git skips $hooks/pre-push: it is not executable"
         else bad "git runs no pre-push hook: its hooks folder, $hooks, has no pre-push"; fi
