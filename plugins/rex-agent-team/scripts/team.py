@@ -1085,12 +1085,14 @@ def cmd_send(
 
 def minded(run: Path) -> bool:
     """Whether a minder runs for this run, to send what is held: minder.py writes its pid in the lock it
-    holds. Not by taking that lock, which would turn away a minder starting at that moment."""
+    holds. Not by taking that lock, which would turn away a minder starting at that moment. The pid is
+    left when it exits, and may be another process's by then, so that process has to be this run's minder."""
     try:
-        os.kill(int((run / "locks" / "minder.lock").read_text().strip()), 0)
+        pid = int((run / "locks" / "minder.lock").read_text().strip())
+        ps = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False)
     except (OSError, ValueError):
         return False
-    return True
+    return "minder.py" in ps.stdout and run.name in ps.stdout
 
 
 def hold(run: Path, row: dict[str, Any]) -> Path:
