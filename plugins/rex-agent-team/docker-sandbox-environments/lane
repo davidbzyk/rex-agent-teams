@@ -96,14 +96,23 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     done <lane-saved/counts
     # One folder per lane, one run in it per save: <date>-<time>-<first 8 of the session id>, or of the VM id's last 8
     # when no orchestrator ran (every VM id starts alike). run.json names the lane, so nothing reads it from a path.
-    now=$(date +%s) id=${session:0:8}
+    read -r stamp at < <(date '+%F-%H%M%S %FT%T%z')  # one reading of the clock, for the name and run.json alike
+    id=${session:0:8}
     [[ $session != "$vm" ]] || { id=$vm; ((${#id} <= 8)) || id=${id: -8}; }
-    dir=$saved/$lane/$(date -r "$now" +%F-%H%M%S)-$id
-    [[ ! -e $dir ]] || keep "$dir is already there"
-    jq -n --arg lane "$lane" --arg session "$session" --arg vm "$vm" --arg at "$(date -r "$now" +%FT%T%z)" \
+    dir=$saved/$lane/$stamp-$id
+    jq -n --arg lane "$lane" --arg session "$session" --arg vm "$vm" --arg at "$at" \
         '{lane: $lane, session: (if $session == $vm then null else $session end), vm: $vm, saved_at: $at}' >run.json ||
         keep "could not write its run.json"
+    # The follow loop and ./lane rm can save one lane at once: mv onto a folder that is there moves into it.
+    lock=$saved/.saving waited=0
+    until mkdir "$lock" 2>/dev/null; do
+        ((++waited != 100)) || echo "lane: waiting for $lock (remove it if no ./lane is running)" >&2
+        sleep 0.1
+    done
+    trap 'rmdir "$lock"' EXIT
+    [[ ! -e $dir ]] || keep "$dir is already there"
     mkdir -p "$saved/$lane" && mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
+    rmdir "$lock" && trap - EXIT
     echo "Saved $lane in $dir: $(wc -l <lane-saved/files.sha256 | tr -d ' ') files, all checked; its record is in psql $db"
     [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
     sbx --cloud rm "$lane" --force || keep "Docker would not delete it"
