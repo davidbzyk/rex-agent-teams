@@ -15,9 +15,13 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
   2. The ping: each `clear` row the orchestrator has not been told, of a PR on one of the run's
-     tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
-     `pinged` row with the same key is written once the message has gone. One that does not go is
-     sent at the next minute. A PR on no ticket of the run is on the board page only.
+     tickets, goes to the ticket's seat in one message, with what the reviewers wrote on each open
+     thread, and to the orchestrator as one line (a ticket with no seat: the whole message goes to
+     the orchestrator). A `pinged` row with the same key is written once both have gone. One that
+     does not go is sent at the next minute. A PR on no ticket of the run is on the board page only.
+  3. The release notice: for each workflow in team.toml's `release_workflows`, the latest run on the
+     default branch is read. A run seen not completed gets a `release-seen` row; once it has
+     completed, the orchestrator is told once and a `release-told` row (keyed by run id) is written.
 
 A read GitHub refuses is asked again at the next minute. One per run; each launcher starts it, and it
 ends when the run's workspace is another run's.
@@ -27,8 +31,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -171,9 +177,51 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
         now = next((p for p in prs if p["number"] == e["pr"]), None)
         said = [minder.words(i, None) for i in e.get("open") or [] if now and i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
-        if minder.send(run, lead(run), full, by="pr-queue"):
+        if t["seat"]:  # the round goes to the seat that owns it; the orchestrator gets one line
+            line = f"{text} Sent to {t['seat']}. Record the round: board round {t['id']} <cause> \"<line>\"."
+            sent = minder.send(run, t["seat"], full, by="pr-queue") and minder.send(run, lead(run), line, by="pr-queue")
+        else:
+            sent = minder.send(run, lead(run), full, by="pr-queue")
+        if sent:
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
             board.change(run, lambda _, done=done: [done])
+
+
+def runs(name: str, branch: str) -> list[dict[str, Any]]:
+    """The latest run of workflow `name` on `branch` of $GH_REPO, as `gh run list` gives it."""
+    argv = ["gh", "run", "list", "--workflow", name, "--branch", branch, "--limit", "1", "--json", "databaseId,status,conclusion,headSha"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=60)
+        if r.returncode:
+            raise board.BoardError((r.stderr or r.stdout).strip()[:300])
+        return json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError, board.BoardError) as e:
+        minder.complain(f"pr_queue: cannot read the {name} runs: {e}")
+        return []
+
+
+def releases(run: Path, ref: dict[str, Any]) -> None:
+    """Step 3: tell the orchestrator once when a run of a release workflow ends. A run is told only
+    after it was seen not completed (a `release-seen` row, so no read holds it in memory), and its
+    `release-told` row keeps it from being told twice."""
+    names = board.team_settings(run).get("release_workflows") or []
+    if not names or not ref.get("name"):
+        return
+    mine = ours(run)[1]
+    seen = {e.get("key") for e in mine if e["op"] == "release-seen"}
+    told = {e.get("key") for e in mine if e["op"] == "release-told"}
+    for name in names:
+        for r in runs(str(name), ref["name"])[:1]:
+            key = f"{name}:{r['databaseId']}"
+            if r["status"] != "completed":
+                if key not in seen:
+                    e = board.event("pr-queue", "release-seen", board.NO_TICKET, key=key, text=f"{name} is running")
+                    board.change(run, lambda _, e=e: [e])
+            elif key in seen and key not in told:
+                text = f"{name} on {r['headSha'][:10]} finished: {r['conclusion']}; QA proves the released commit from its log (live-qa)"
+                if minder.send(run, lead(run), text, by="pr-queue"):
+                    e = board.event("pr-queue", "release-told", board.NO_TICKET, key=key, text=text)
+                    board.change(run, lambda _, e=e: [e])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -201,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
                 ref, prs = queue()
                 record(run, ref, prs)
                 ping(run, prs)
+                releases(run, ref)
             except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                 minder.complain(f"pr_queue: {e}")
             if args.once:

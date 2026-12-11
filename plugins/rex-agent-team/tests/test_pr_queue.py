@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -163,5 +165,93 @@ def test_only_a_pr_on_one_of_the_runs_tickets_is_pinged(monkeypatch, tmp_path):
     pr_queue.ping(tmp_path, prs)
     pr_queue.ping(tmp_path, prs)  # a minute later: still nothing for PR 8
     assert [e["pr"] for e in log if e["op"] == "clear"] == [7, 8]  # both on the board page
-    assert len(sent) == 1 and "PR 7" in sent[0] and "T1, agent1's" in sent[0]
+    assert len(sent) == 2 and all("PR 7" in s for s in sent) and "T1, agent1's" in sent[0]  # the seat's, then the orchestrator's line
     assert [e["pr"] for e in log if e["op"] == "pinged"] == [7]
+
+
+def ping_once(monkeypatch, tmp_path, ticket, sends_land=True):
+    """What ping() sends, as (to, text), for one clear PR 7 on `ticket`; the orchestrator's tab is `orchestrator`."""
+    log, sent = [], []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: ticket)
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append((to, text)) or sends_land)
+    pr = {"number": 7, "headRefOid": "a", "state": "OPEN", "open": []}
+    pr_queue.record(tmp_path, {}, [pr])
+    pr_queue.ping(tmp_path, [pr])
+    return sent, [e for e in log if e["op"] == "pinged"]
+
+
+def test_a_clear_pr_on_a_ticket_with_a_seat_goes_to_the_seat_and_one_line_to_the_orchestrator(monkeypatch, tmp_path):
+    sent, pinged = ping_once(monkeypatch, tmp_path, {"id": "T1", "seat": "agent1", "owner": "agent1"})
+    assert [to for to, _ in sent] == ["agent1", "orchestrator"]
+    seat_text, lead_text = sent[0][1], sent[1][1]
+    assert "PR 7" in seat_text and "Sent to" not in seat_text
+    assert "PR 7" in lead_text and "Sent to agent1. Record the round: board round T1 <cause>" in lead_text
+    assert "\n" not in lead_text and len(pinged) == 1
+
+
+def test_a_clear_pr_on_a_ticket_with_no_seat_goes_to_the_orchestrator_only(monkeypatch, tmp_path):
+    sent, pinged = ping_once(monkeypatch, tmp_path, {"id": "T1", "seat": None, "owner": None})
+    assert [to for to, _ in sent] == ["orchestrator"] and "no seat on it" in sent[0][1] and len(pinged) == 1
+
+
+def test_a_clear_pr_is_not_told_as_sent_until_both_messages_have_gone(monkeypatch, tmp_path):
+    sent, pinged = ping_once(monkeypatch, tmp_path, {"id": "T1", "seat": "agent1", "owner": None}, sends_land=False)
+    assert [to for to, _ in sent] == ["agent1"] and pinged == []  # the seat's did not land: no line, no `pinged` row
+
+
+def release_run(monkeypatch, tmp_path, toml):
+    """A run folder whose team.toml is `toml`, and a fake `gh` on PATH that answers `gh run list` from
+    a file and logs each call; returns (set_reply, calls, sent, log)."""
+    (tmp_path / "team.toml").write_text(toml)
+    reply, calls = tmp_path / "reply.json", tmp_path / "gh.log"
+    fake = tmp_path / "bin" / "gh"
+    fake.parent.mkdir()
+    fake.write_text(f'#!/bin/sh\necho "$*" >> {calls}\ncat {reply}\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+    monkeypatch.setenv("GH_REPO", "o/r")
+    log, sent = [], []
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append((to, text)) or True)
+
+    def set_reply(status, conclusion=""):
+        reply.write_text(json.dumps([{"databaseId": 9, "status": status, "conclusion": conclusion, "headSha": "0123456789abcdef"}]))
+
+    return set_reply, lambda: calls.read_text().splitlines() if calls.exists() else [], sent, log
+
+
+def test_a_release_run_that_completes_is_told_once(monkeypatch, tmp_path):
+    set_reply, calls, sent, log = release_run(monkeypatch, tmp_path, 'release_workflows = ["deploy"]\n')
+    ref = {"name": "main"}
+    set_reply("in_progress")
+    pr_queue.releases(tmp_path, ref)
+    assert sent == []  # still running: nothing to tell
+    set_reply("completed", "success")
+    pr_queue.releases(tmp_path, ref)
+    assert sent == [("orchestrator", "deploy on 0123456789 finished: success; QA proves the released commit from its log (live-qa)")]
+    pr_queue.releases(tmp_path, ref)  # a second read of the same finished run
+    assert len(sent) == 1 and [e["op"] for e in log] == ["release-seen", "release-told"]
+    assert "run list --workflow deploy --branch main --limit 1 --json databaseId,status,conclusion,headSha" in calls()[0]
+
+
+def test_a_release_run_never_seen_running_is_not_told(monkeypatch, tmp_path):
+    set_reply, _, sent, _ = release_run(monkeypatch, tmp_path, 'release_workflows = ["deploy"]\n')
+    set_reply("completed", "success")  # the run that was already finished when the watch began
+    pr_queue.releases(tmp_path, {"name": "main"})
+    assert sent == []
+
+
+def test_no_release_workflows_reads_no_run(monkeypatch, tmp_path):
+    set_reply, calls, sent, log = release_run(monkeypatch, tmp_path, "release_workflows = []\n")
+    set_reply("in_progress")
+    pr_queue.releases(tmp_path, {"name": "main"})
+    assert calls() == [] and sent == [] and log == []

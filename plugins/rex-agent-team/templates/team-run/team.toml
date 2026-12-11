@@ -3,7 +3,7 @@
 # on exactly one rung; the orchestrator fills `tabs` from it at the start, one lane per seat
 # (docs/tiering.md). `team.py init` warns about tab names the roster lacks.
 # Settings read from here: merge_by, explore_per_round, max_pr_lines, handoff_repo, review_command,
-# review_commands, scratch_database, push_check, setup_check.
+# review_commands, scratch_database, push_check, setup_check, release_workflows.
 
 merge_by = "orchestrator"  # "orchestrator": merge a PR once CI and its reviews are clean; "user": the user merges
 explore_per_round = 1      # each round, try this many seats on a step class they have no grade on, at or below their rung
@@ -28,6 +28,8 @@ push_check = ""
 # (a missing package, a pinned tool at the wrong version) shows before any seat pushes. A cloud lane
 # sets it to `lane-ready --check`.
 setup_check = ""
+# workflow names on the default branch that a release or a merge-triggered deploy runs (deploy, migrate); the PR queue tells the orchestrator when each run ends
+release_workflows = []
 
 [steps.research]
 does = "research that needs judgment: code, rows, logs and specs read in full, cited, with confidence and gaps (skills/research/research-brief)"
@@ -35,7 +37,7 @@ rung = "HIGH"
 tabs = []
 
 [steps.mechanical]
-does = "simple lookups, renames, one-file fixes, boilerplate, data work, board and logbook upkeep, trials"
+does = "simple lookups, renames, one-file fixes, boilerplate, data work, board and logbook upkeep, trials, read-only release traces and tracker upkeep that open no PR"
 rung = "LOW"
 tabs = []
 
