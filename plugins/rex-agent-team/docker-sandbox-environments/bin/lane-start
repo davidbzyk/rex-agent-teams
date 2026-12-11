@@ -77,5 +77,7 @@ fi
 set=$(awk '/^setup_check = / { print "setup_check = \"lane-ready --check\""; next } 1' "$run")
 printf '%s\n' "$set" > "$run"
 rex server start >/dev/null 2>&1 || true
-nohup lane-usage >/dev/null 2>&1 </dev/null &  # how busy the VM is over the run, kept with its record
+# How busy the VM is over the run, kept with its record. It writes its id within milliseconds, long before a save can
+# run; a save that still caught it writing would fail its checksum and refuse, not keep a bad copy.
+nohup lane-usage >/dev/null 2>&1 </dev/null &
 AGENT_TEAM_MAC_LINEUP=~/.lane.json exec /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"
