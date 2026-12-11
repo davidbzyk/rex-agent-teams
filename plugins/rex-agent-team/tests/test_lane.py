@@ -422,6 +422,24 @@ def test_the_boards_history_goes_in_before_the_team_starts(tmp_path):
     assert did.index(".lane-carry") < did.index("lane-start")
 
 
+@pytest.mark.parametrize("saved", [True, False], ids=["saved in local", "none saved"])
+def test_the_browser_sign_ins_in_local_go_in_before_the_team_starts(tmp_path, saved):
+    if saved:
+        (tmp_path / "local").mkdir()
+        for name in ("auth-admin", "auth-user"):
+            (tmp_path / "local" / f"{name}.json").write_text(f'{{"session": "{name}"}}\n')
+    did, run = up(tmp_path, "LANE_REPO=o/r\n")
+    assert run.returncode == 0, run.stderr
+    went = [c for c in did.split("\n> ") if 'cat > ~/"$0".json' in c]
+    if not saved:
+        assert went == []
+        return
+    assert [c.split("\n", 1)[0].rsplit(" ", 1)[1] for c in went] == ["auth-admin", "auth-user"]
+    for c, name in zip(went, ("auth-admin", "auth-user")):
+        assert c.startswith("--cloud exec -i x bash -lc umask 077;") and f'"session": "{name}"' in c
+    assert did.index('cat > ~/"$0".json') < did.index("lane-start")
+
+
 def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
     (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
     env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql') | {"TEAM_SEAT": "orchestrator"}
