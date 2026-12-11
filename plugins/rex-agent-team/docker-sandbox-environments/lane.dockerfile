@@ -38,6 +38,11 @@ ENV IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
     GROK_DISABLE_AUTOUPDATER=1 GROK_WORKFLOWS=0 GROK_SUBAGENTS=0 \
     PI_SKIP_VERSION_CHECK=1 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true
 
+# Every seat compacts at about 400k tokens, not near the end of a 1M window. Claude Code reads autoCompactWindow
+# in home/.claude/settings.json and Pi compaction.modelOverrides in home/.pi/agent/settings.json; Antigravity
+# has only this variable, which lane-start puts in every shell. Codex and Grok compact on their own, earlier.
+ENV AGY_CLI_AUTO_COMPACT_OVERRIDE=400000
+
 # Each CLI's settings (home/ and etc/), the lane's commands (bin/) and the one plugin. Nothing else.
 COPY --chown=agent:agent home/ /home/agent/
 COPY --chown=agent:agent bin/ /home/agent/.local/bin/
