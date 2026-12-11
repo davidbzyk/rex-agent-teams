@@ -579,7 +579,7 @@ def repo_for_the_hook(tmp, node=False, **commands):
         tmp,
         # pnpm is the pinned version once corepack has been told to make it the default, as a fresh lane's is not.
         corepack=f'echo "$*" >> {tmp}/corepack; touch {tmp}/pnpm-ok',
-        pnpm=f'printf "%s|" "$@" >> {tmp}/pnpm-calls; echo >> {tmp}/pnpm-calls; [[ -f {tmp}/pnpm-ok ]] || {{ echo ERR_PNPM_BAD_PM_VERSION >&2; exit 1; }}; [[ $1 != --version ]] || echo 10.32.1; [[ $1 != --config.verify-deps-before-run=error ]] || [[ -f node_modules/.installed ]]',
+        pnpm=f'printf "%s|" "$@" >> {tmp}/pnpm-calls; echo >> {tmp}/pnpm-calls; [[ -f {tmp}/pnpm-ok ]] || {{ echo ERR_PNPM_BAD_PM_VERSION >&2; exit 1; }}; [[ $1 != --version ]] || echo 10.32.1; [[ $1 != --config.verify-deps-before-run=error ]] || [[ -f node_modules/.modules.yaml ]]',
         node=f"[[ -f {tmp}/node-ok ]] && echo v24.22.1 || echo v22.0.0",
         n=f"touch {tmp}/node-ok",
         **commands,
@@ -593,7 +593,7 @@ def repo_for_the_hook(tmp, node=False, **commands):
         "landing/package.json": '{"packageManager": "pnpm@10.32.1"}',
         "tool/package.json": '{"packageManager": "pnpm@10.32.1"}',
         "tool/pnpm-lock.yaml": "",
-        "tool/setup.sh": "mkdir -p node_modules && touch node_modules/.installed\n",
+        "tool/setup.sh": "mkdir -p node_modules && touch node_modules/.modules.yaml\n",
         "other/setup.sh": "exit 1\n",  # no package.json beside it: not a tool package
     }
     for name, body in files.items():
@@ -747,6 +747,15 @@ def test_a_failed_n_leaves_no_record_for_check(tmp_path):
     assert lane_ready(repo, env, "--check").returncode == 1
 
 
+def test_a_pnpm_that_ignores_verify_still_needs_a_finished_install(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    assert lane_ready(repo, env).returncode == 0
+    (tmp_path / "bin/pnpm").write_text("#!/bin/bash\n[[ $1 != --version ]] || echo 10.32.1\n")  # ignores the setting
+    (repo / "tool/node_modules/.modules.yaml").unlink()  # an install that stopped halfway
+    run = lane_ready(repo, env, "--check")
+    assert "tool/ is not installed as its pnpm-lock.yaml says" in run.stderr
+
+
 def test_check_does_not_read_the_makefile(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
     (repo / "Makefile").write_text(f"X := $(shell touch {tmp_path}/made)\ninstall-hooks:\n\ttrue\n")
@@ -810,9 +819,9 @@ def test_a_hooks_path_that_holds_the_hook_is_left_alone(tmp_path):
 )  # fmt: skip
 def test_setup_sh_runs_under_its_own_interpreter(tmp_path, shebang):
     # Under sh, a bash in posix mode or a dash with no [[ at all, the second line fails and no node_modules appears.
-    repo, env = repo_for_the_hook(tmp_path, interp="mkdir -p node_modules && touch node_modules/.installed")
+    repo, env = repo_for_the_hook(tmp_path, interp="mkdir -p node_modules && touch node_modules/.modules.yaml")
     setup = repo / "tool/setup.sh"
-    setup.write_text(shebang.format(tmp=tmp_path) + "[[ $SHELLOPTS != *posix* ]] && mkdir -p node_modules && touch node_modules/.installed\n")
+    setup.write_text(shebang.format(tmp=tmp_path) + "[[ $SHELLOPTS != *posix* ]] && mkdir -p node_modules && touch node_modules/.modules.yaml\n")
     setup.chmod(0o755 if "interp" in shebang else 0o644)
     run = lane_ready(repo, env)
     assert run.returncode == 0, run.stderr
@@ -821,7 +830,7 @@ def test_setup_sh_runs_under_its_own_interpreter(tmp_path, shebang):
 
 def test_the_repos_setup_gets_none_of_the_lanes_logins(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
-    (repo / "tool/setup.sh").write_text(f"env > {tmp_path}/seen; mkdir -p node_modules && touch node_modules/.installed\n")
+    (repo / "tool/setup.sh").write_text(f"env > {tmp_path}/seen; mkdir -p node_modules && touch node_modules/.modules.yaml\n")
     logins = ["GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY",
               "CLAUDE_CODE_OAUTH_TOKEN", "LANE_CODEX_TOKEN", "LANE_AGY_TOKEN", "CURSOR_AUTH_TOKEN", "LANE_PROXY_KEY", "LANE_TAILSCALE_KEY"]  # fmt: skip
     run = lane_ready(repo, env | {v: "s3cret" for v in logins} | {"NODE_EXTRA_CA_CERTS": "/etc/ca.pem"})
@@ -867,7 +876,7 @@ def test_a_copy_of_the_hook_in_the_shared_hooks_folder_is_not_the_checkouts_own(
 
 def test_a_setup_script_that_moves_the_hooks_path_does_not_leave_the_hook_unrun(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
-    (repo / "tool/setup.sh").write_text("mkdir -p node_modules && touch node_modules/.installed\ngit config core.hooksPath /nonexistent\n")
+    (repo / "tool/setup.sh").write_text("mkdir -p node_modules && touch node_modules/.modules.yaml\ngit config core.hooksPath /nonexistent\n")
     run = lane_ready(repo, env)
     assert run.returncode == 0, run.stderr
     assert hooks_path(repo, env) == ".githooks"
