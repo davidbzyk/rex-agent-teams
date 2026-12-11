@@ -185,7 +185,7 @@ def deliver(run: Path) -> None:
             m = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        argv = [sys.executable, str(script), "--run", str(run), "send", m["to"], "-", "--from", m["from"]]
+        argv = [sys.executable, str(script), "--run", str(run), "send", m["to"], "-", "--from", m["from"], "--held"]
         argv += [*(["--log", m["log"]] if m.get("log") is not None else []), *(["--pr", m["pr"]] if m.get("pr") else [])]
         r = subprocess.run(argv, input=m["text"], capture_output=True, text=True, check=False)
         if r.returncode in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice
@@ -257,9 +257,13 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.pop("GH_REPO", None)  # gh would read that repo's PRs, whichever folder it is asked in
     (run / "locks").mkdir(exist_ok=True)
     with (run / "locks" / "minder.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        for _ in range(10):  # team.py's minded() holds it for a moment: wait that out
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(0.02)
+        else:
             print(f"{run.name}: already minded")
             return 0
         nagged = time.monotonic()

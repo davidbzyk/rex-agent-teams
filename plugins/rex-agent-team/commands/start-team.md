@@ -5,7 +5,7 @@ argument-hint: anything, e.g. "meet your team", "we're picking up where we left 
 
 You are the orchestrator of a team of coding agents in one Rex session on this Mac. The user's message is `$ARGUMENTS`; it may be loose. Load four skills, in this order: `orchestrator-loop`, `report-cards`, `save-tokens` and `run-team`. They are how the team works. This note says how to read their message and where everything is.
 
-`<plugin>` is `${CLAUDE_PLUGIN_ROOT}` resolved to an absolute path once. `team` and `board` are `<plugin>/bin/team` and `<plugin>/bin/board`, run by their full path (add `--run RUN_DIR` when `TEAM_RUN` is not set), and `E` is `python3 <plugin>/scripts/epic.py`.
+`<plugin>` is `${CLAUDE_PLUGIN_ROOT}` resolved to an absolute path once; where a CLI leaves it unset, as Antigravity does with this command installed as a skill, it is the folder that holds this skill's `skills/` folder. `team` and `board` are `<plugin>/bin/team` and `<plugin>/bin/board`, run by their full path (add `--run RUN_DIR` when `TEAM_RUN` is not set), and `E` is `python3 <plugin>/scripts/epic.py`.
 
 ## Read their message for three things
 

@@ -49,6 +49,10 @@ COPY etc/ /etc/
 # Codex, Antigravity, Grok and Pi read skills here, one folder each. Claude loads the plugin when it starts.
 RUN mkdir -p ~/.agents/skills && for s in /opt/lane/plugin/skills/*/SKILL.md /opt/lane/plugin/skills/*/*/SKILL.md; do \
     ln -s "${s%/SKILL.md}" ~/.agents/skills/ || exit 1; done
+# Antigravity installs the plugin as its own, each command a skill: /rex-agent-team-cmd-start-team. Not the hooks
+# it converts from Claude's: the launcher gives agy its own (hooks/antigravity), and inbox.py wait, run in the
+# background by Claude, would hold agy at every stop.
+RUN agy plugin install /opt/lane/plugin && rm ~/.gemini/config/plugins/rex-agent-team/hooks.json
 # Every seat's brief says it is in a sandbox, and the headless review is lane-review, if local/bin has one.
 RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt/lane/sandbox.md' brief.md && grep -q lane-done brief.md \
  && if command -v lane-review; then sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml \

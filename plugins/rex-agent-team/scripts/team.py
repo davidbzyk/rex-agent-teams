@@ -3,7 +3,7 @@
 
   team.py [--run RUN_DIR] roster [--json]
   team.py [--run RUN_DIR] status
-  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force|--when-idle] [--log EVENT [--pr N]]
+  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force|--when-idle|--held] [--log EVENT [--pr N]]
   team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME]
   team.py [--run RUN_DIR] clear TAB [--force]
   team.py [--run RUN_DIR] peek TAB [-n N]
@@ -97,7 +97,10 @@ A message that went but could not be logged exits 4.
 send --when-idle to a busy or blocked pane that would refuse it holds the message instead, in
 RUN_DIR/when-idle/<tab>/, and exits 0 saying so; minder.py sends it once the pane is idle, and tells
 the orchestrator about one held over ten minutes. Only a Claude seat's hooks read inbox.py's files,
-so this is the way to reach a busy Codex, Antigravity or Pi seat.
+so this is the way to reach a busy Codex, Antigravity or Pi seat. A send to the orchestrator is held
+so without asking while the run's minder runs, as an orchestrator that is not Claude is busy for
+most of a run; --held, the
+minder's delivery of a held message, is refused (exit 1) at a busy pane and stays held.
 
 tally reads RUN_DIR/ledger.jsonl, one row per assignment: round, dataset, step, tab, model, started,
 ended, outcome (pass|fail|escalated|abandoned; empty means still open), rework_rounds,
@@ -1028,8 +1031,14 @@ def cmd_send(
         queue_ok = agent.harness == "claude" or (
             isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex"
         )
-        state = check_pane(tmux, agent, args.force, queue_ok=queue_ok or args.when_idle)
-        if args.when_idle and not (queue_ok or args.force) and state in ("busy", "blocked"):
+        # A seat's report to an orchestrator that is not Claude waits for it, never refused for its
+        # turn, while a minder is there to send it; the minder's delivery of a held one (--held)
+        # leaves it held, with its age, instead. Not the run's scripts' notes: they come again, so
+        # held they would stack, and the minder's count would call its own notes late.
+        report = agent.role == "orchestrator" and sender not in HELPERS and not args.held
+        wait = args.when_idle or (report and minded(run))
+        state = check_pane(tmux, agent, args.force, queue_ok=queue_ok or wait)
+        if wait and not (queue_ok or args.force) and state in ("busy", "blocked"):
             row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}
             print(f"held for {agent.tab}, {state}: sent once its pane is idle ({hold(run, row)})")
             return 0
@@ -1072,6 +1081,23 @@ def cmd_send(
             raise Unlogged(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))
     return UNSEEN if problem else 0
+
+
+def minded(run: Path) -> bool:
+    """Whether a minder runs for this run, to send what is held: minder.py holds locks/minder.lock for as
+    long as it lives, so a shared lock on it is refused. Taken and let go at once; a minder starting in that
+    moment waits it out (minder.py)."""
+    try:
+        f = (run / "locks" / "minder.lock").open("r")
+    except OSError:  # no minder has started here
+        return False
+    with f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(f, fcntl.LOCK_UN)
+    return False
 
 
 def hold(run: Path, row: dict[str, Any]) -> Path:
@@ -1121,7 +1147,7 @@ def cmd_assign(
         f' run, these win" settles any clash with your own rules), then `{take}`.'
         f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
     )
-    args.sender, args.log, args.pr, args.when_idle = sender, None, None, False
+    args.sender, args.log, args.pr, args.when_idle, args.held = sender, None, None, False, False
     return cmd_send(roster, args, sleep)
 
 
@@ -1757,6 +1783,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     how.add_argument(
         "--when-idle", action="store_true", help="hold it for a busy seat, sent once the seat is idle"
+    )
+    how.add_argument(
+        "--held", action="store_true", help="a held message, sent by the minder: refused, not held again, at a busy pane"
     )
     s.add_argument("--log", metavar="EVENT", help="also write it to the logbook, as this event")
     s.add_argument("--pr", help="with --log, the row's PR or spec number")

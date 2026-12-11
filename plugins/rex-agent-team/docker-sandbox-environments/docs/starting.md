@@ -21,6 +21,24 @@ You can connect while `./lane up` is still working: it starts Rex first, then cl
 
 This goes over Docker's own SSH. It needs no Tailscale and no open port. Do not publish a lane's Rex port: anyone who reaches it can run anything in the lane.
 
+## Roster B
+
+Roster A is the image's own, `lineups/mac-roster.json`, and every lane uses it unless told otherwise. Roster B is `rosters/b.json` on your Mac: what it names goes over roster A for one lane, field by field, so it can be only another orchestrator (Neon at high effort, as shipped), or a seat list of its own. Change it whenever you like; it needs no new build.
+
+```
+LANE_ROSTER=b ./lane up billing
+```
+
+The board is still the lane's name, so A and B share one board, its report cards and its notes: switch between them from one lane to the next. A board runs in one lane at a time, as each lane starts from the Mac's copy of the last. Another file in `rosters/`, such as `c.json`, is `LANE_ROSTER=c`. With `LANE_PROXY`, an Antigravity or Grok orchestrator goes through your proxy as the seats do.
+
+The image installs the plugin into Antigravity (`agy plugin install`), which makes each command a skill, so in an Antigravity orchestrator's pane start it with:
+
+```
+/rex-agent-team-cmd-start-team here's an issue: <url>
+```
+
+Type `/` there to see the plugin's other commands and skills. A seat's message to it waits while it works, and the minder sends it once it is idle.
+
 ## While it runs
 
 **The record** is a Postgres database inside the lane: the board, its comments, and every message between seats. `./lane up` copies it into the Mac's own Postgres, the database `lanes`, about every 10 seconds. After a Mac restart or a pause, `./lane sync <lane>` starts that again. To read it:
@@ -54,7 +72,7 @@ A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex
 
 Seats run with permission prompts off, so assume they use whatever they can read. Keep your app's own `.env` out of a lane: writing code and opening PRs needs only GitHub. Never save a lane as an image.
 
-Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their seats out. To use them, take them off that list and use your own CLI API proxy. With `LANE_PROXY` set, a lane drops every model key or login `local/secrets` hands over, but not a GitHub token.
+Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their seats out. To use them, take them off that list and use your own CLI API proxy. With `LANE_PROXY` set, `./lane up` asks `local/secrets` for nothing: no agent needs a login of its own, and GitHub comes from Docker, which `./secrets` gives your `gh` sign-in.
 
 ## Making it yours
 

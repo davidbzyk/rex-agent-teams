@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import itertools
 import json
 import os
@@ -1235,6 +1236,40 @@ def test_send_when_idle_holds_a_message_for_a_busy_codex_and_the_minder_sends_it
     minder.deliver(env.run)
     assert [k[-1] for k in keys(env)] == ["[from orchestrator] approved, go on", "Enter"]
     assert list((env.run / ht.WHEN_IDLE).glob("*/*.json")) == []
+
+
+def test_a_report_to_a_busy_orchestrator_that_is_not_claude_waits_for_it_and_keeps_its_age(env, capsys, monkeypatch, request):
+    import minder
+
+    monkeypatch.setenv("TEAM_PAUSE", "0")
+    agents = json.loads((env.run / "agents.json").read_text())
+    agents["agents"]["orchestrator"] |= {"cli": "agy", "command": "agy --model gemini-4-neon-high"}
+    (env.run / "agents.json").write_text(json.dumps(agents))
+    pane(env, "%23", BUSY_BY["agy"])
+    assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 1  # no minder to send it later
+    assert not (env.run / ht.WHEN_IDLE).exists()
+    (env.run / "locks").mkdir(exist_ok=True)
+    (env.run / "locks" / "minder.lock").touch()  # a minder ran here, and is gone
+    assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 1
+    up = (env.run / "locks" / "minder.lock").open("a")
+    request.addfinalizer(up.close)
+    fcntl.flock(up, fcntl.LOCK_EX | fcntl.LOCK_NB)  # as a running minder holds it
+    assert team(env, "send", "orchestrator", "Minder counts: 1.", "--from", "minder") == 1  # it comes again: never stacked
+    assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 0  # no --when-idle
+    assert "held for orchestrator" in capsys.readouterr().out and keys(env) == []
+    (held,) = (env.run / ht.WHEN_IDLE).glob("*/*.json")
+    minder.deliver(env.run)  # still busy: the same message stays, so its age still counts
+    assert keys(env) == [] and list((env.run / ht.WHEN_IDLE).glob("*/*.json")) == [held]
+    pane(env, "%23", IDLE)
+    minder.deliver(env.run)
+    assert [k[-1] for k in keys(env)] == ["[from agent1] plan ready T1", "Enter"] and not held.exists()
+
+
+def test_a_report_to_a_busy_claude_orchestrator_is_queued_not_held(env, capsys):
+    pane(env, "%23", BUSY)
+    assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 0
+    assert "held" not in capsys.readouterr().out and not (env.run / ht.WHEN_IDLE).exists()
+    assert [k[-1] for k in keys(env)][-2:] == ["[from agent1] plan ready T1", "Enter"]
 
 
 def test_a_message_that_went_but_was_not_logged_exits_4_and_the_minder_never_sends_it_again(env, monkeypatch, capsys):

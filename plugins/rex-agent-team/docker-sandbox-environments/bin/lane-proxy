@@ -24,11 +24,13 @@ printf '%s\n' '# Your own CLI API proxy, for every codex run here.' 'model_provi
 agy=~/.gemini/antigravity-cli/settings.json
 settings=$(jq '.modelProvider = "gemini"' "$agy")
 printf '%s\n' "$settings" > "$agy"
-jq '.seats |= map(if .cli == "agy" then .command |= sub("\\{model\\}"; "gemini-api://{model}") else . end)' "$roster" > ~/.lane-roster.json
+# The orchestrator as well as the seats: a lane's roster B may put another CLI there.
+jq 'def api: if .cli == "agy" then .command |= sub("\\{model\\}"; "gemini-api://{model}") else . end;
+    .seats |= map(api) | .orchestrator |= api' "$roster" > ~/.lane-roster.json
 # Grok knows a model by its name and effort together, so each pair the roster can ask for is a table of its own,
 # in place of any table of that name already there: TOML refuses one named twice.
 grok=~/.grok/config.toml tables=
-for m in $(jq -r '.seats[] | select(.cli == "cursor-agent") | .model | sub("-\\{reasoning\\}$"; "")' "$roster" | sort -u); do
+for m in $(jq -r '.orchestrator, .seats[] | select(.cli == "cursor-agent") | .model | sub("-\\{reasoning\\}$"; "")' "$roster" | sort -u); do
     for e in low medium high xhigh; do
         tables+=$(printf '\n[model."%s-%s"]\nmodel = "%s"\nbase_url = "%s/v1"\nenv_key = "LANE_PROXY_KEY"\nreasoning_effort = "%s"\n_' \
             "$m" "$e" "$m" "$LANE_PROXY" "$e")

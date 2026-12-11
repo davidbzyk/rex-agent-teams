@@ -211,16 +211,26 @@ case "${1-}" in
             { echo "lane: name a lane after its board, in letters, digits, '.', '_' and '-': $2 has others" >&2; exit 2; }
         repo=${3:-${LANE_REPO-}}
         [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
-        keys=$("$here/secrets" --lane)  # first, so that a missing one stops this before there is a lane to pay for
-        # Your own CLI API proxy, on a Tailscale network, where the lane joins it.
-        address='^https?://([a-z0-9-]+([.][a-z0-9-]+)+)(:[0-9]+)?$' host=
+        # Your own CLI API proxy, on a Tailscale network, where the lane joins it. It answers every agent, so no
+        # agent's own login goes in (lane-start would drop it): secrets is asked for them only without one.
+        address='^https?://([a-z0-9-]+([.][a-z0-9-]+)+)(:[0-9]+)?$' host= keys=
         if [[ -n ${LANE_PROXY-} ]]; then
             LANE_PROXY=$(tr A-Z a-z <<<"${LANE_PROXY%/}")  # as Tailscale writes its names
             [[ -n ${LANE_PROXY_KEY-} && -n ${LANE_TAILSCALE_KEY-} && $LANE_PROXY =~ $address ]] ||
                 { echo "lane: LANE_PROXY is an address, by the machine's full name, with nothing after the port, and needs LANE_PROXY_KEY and LANE_TAILSCALE_KEY" >&2; exit 2; }
             host=${BASH_REMATCH[1]}
+        else
+            keys=$("$here/secrets" --lane)  # first, so that a missing one stops this before there is a lane to pay for
         fi
-        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+        # LANE_ROSTER=b: rosters/b.json goes over the image's roster (roster A), so B's orchestrator, or whatever
+        # it names, runs this time. The board is still the lane's name: A and B keep the same report cards.
+        if [[ -n ${LANE_ROSTER-} ]]; then
+            [[ $LANE_ROSTER =~ ^[A-Za-z0-9._-]+$ && -f $here/rosters/$LANE_ROSTER.json ]] ||
+                { echo "lane: LANE_ROSTER names a file in rosters/: there is no rosters/$LANE_ROSTER.json" >&2; exit 2; }
+            LANE_ROSTER_JSON=$(jq -sce 'if length == 1 and (.[0] | type) == "object" then .[0] else error("not one object") end' "$here/rosters/$LANE_ROSTER.json") ||
+                { echo "lane: rosters/$LANE_ROSTER.json is not one JSON object" >&2; exit 2; }
+        fi
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
         from=$(images | tail -1)

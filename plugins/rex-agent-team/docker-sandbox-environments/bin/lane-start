@@ -6,7 +6,7 @@ lane=${1:?usage: lane-start <lane> [owner/name | git URL | folder]}
 dir=${2:-$PWD}
 [[ -d $dir ]] || dir=$(lane-repo "$dir")
 dir=$(cd -- "$dir" && pwd -P)
-# LANE_PROXY: your own CLI API proxy answers every agent (lane-proxy, below), so no other key or login for them is kept.
+# LANE_PROXY: your own CLI API proxy answers every agent (lane-proxy, from lane-roster below), so no other key or login for them is kept.
 [[ -z ${LANE_PROXY-} ]] ||
     unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY DEEPSEEK_API_KEY LANE_CODEX_TOKEN LANE_AGY_TOKEN CURSOR_AUTH_TOKEN
 # Claude asks about each repo it has not seen, whatever it was told about the folder above.
@@ -48,11 +48,7 @@ if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
     done
     rm -r -- "$certs"
 fi
-roster=$(jq -r .roster /opt/lane/lane.json)
-if [[ -n ${LANE_PROXY-} ]]; then
-    lane-proxy "$roster"
-    roster=~/.lane-roster.json
-fi
+roster=$(lane-roster "$(jq -r .roster /opt/lane/lane.json)")
 grep -qxF '. ~/.lane-env' /etc/sandbox-persistent.sh || echo '. ~/.lane-env' >> /etc/sandbox-persistent.sh
 # Linear and whatever else the lane was created with, through Docker's gateway, which holds their logins.
 if [[ -n ${MCP_GATEWAY_URL-} ]]; then
