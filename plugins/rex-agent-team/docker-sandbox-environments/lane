@@ -127,16 +127,17 @@ poke() {  # <lane> <vm id> <text>: type a line to the lane's orchestrator, as ./
 # keeps asking. A running lane with nothing new in its record for 20 minutes (LANE_IDLE seconds) has nobody working:
 # this pokes its orchestrator and tells you, and does so again every 20 minutes it stays quiet.
 # Docker ends a lane 24 hours after it was made, whatever LANE_TTL says. With an hour left, this tells its orchestrator
-# once to wrap up. Docker's list of lanes, which this reads every round anyway, says when. A marker in sync/ keeps a
+# once to wrap up. Docker's list of lanes, which this reads every round anyway, says when it was made. Its expires_at is
+# not that end: it is the idle timeout, which this loop's own connections keep putting off. A marker in sync/ keeps a
 # restarted follow from telling it twice.
 wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
-left() {  # <Docker's list of lanes> <vm id>: seconds until Docker stops that one, or until its 24 hours are up if sooner
-    jq -er --arg v "$2" 'def t: sub("\\.[0-9]+Z$"; "Z") | fromdate;
-        .[] | select(.id == $v) | [(.expires_at // empty | t), ((.created_at // empty | t) + 86400)] | min - now | floor' <<<"$1"
+left() {  # <Docker's list of lanes> <vm id>: seconds until that lane's 24 hours are up
+    jq -er --arg v "$2" '.[] | select(.id == $v) | .created_at | sub("\\.[0-9]+Z$"; "Z") | fromdate + 86400 - now | floor' <<<"$1"
 }
 wrap() {  # <vm id>: send the note to the orchestrator as the minder would; held if it is busy, which is what --when-idle asks
     local r=0
-    sbx --cloud exec "$1" bash -lc 'run=$(ls -t ~/.local/state/rex-agent-team/mac/runs/*/agents.json 2>/dev/null | head -1)
+    # the newest run folder, found by the lineup.json launch/mac writes in every one (a run on Postgres has no agents.json)
+    sbx --cloud exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null | head -1)
         [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
         exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$wrapnote" || r=$?
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
