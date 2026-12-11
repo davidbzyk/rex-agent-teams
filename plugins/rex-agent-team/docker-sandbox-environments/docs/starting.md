@@ -31,13 +31,13 @@ LANE_ROSTER=b ./lane up billing
 
 The board is still the lane's name, so A and B share one board, its report cards and its notes: switch between them from one lane to the next. A board runs in one lane at a time, as each lane starts from the Mac's copy of the last. Another file in `rosters/`, such as `c.json`, is `LANE_ROSTER=c`. With `LANE_PROXY`, an Antigravity or Grok orchestrator goes through your proxy as the seats do.
 
-An orchestrator that is not Claude has no slash commands, so in its pane type the start command's text instead:
+The image installs the plugin into Antigravity (`agy plugin install`), which makes each command a skill, so in an Antigravity orchestrator's pane start it with:
 
 ```
-Read /opt/lane/plugin/commands/start-team.md and do what it says. <plugin> is /opt/lane/plugin, and the user's message is: here's an issue: <url>
+/rex-agent-team-cmd-start-team here's an issue: <url>
 ```
 
-It reads the orchestrator's skills where Antigravity, Codex, Grok and Pi find them. A seat's message to it waits while it works, and the minder sends it once it is idle.
+Type `/` there to see the plugin's other commands and skills. A seat's message to it waits while it works, and the minder sends it once it is idle.
 
 ## While it runs
 
