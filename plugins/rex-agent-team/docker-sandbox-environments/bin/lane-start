@@ -77,4 +77,5 @@ fi
 set=$(awk '/^setup_check = / { print "setup_check = \"lane-ready --check\""; next } 1' "$run")
 printf '%s\n' "$set" > "$run"
 rex server start >/dev/null 2>&1 || true
+nohup lane-usage >/dev/null 2>&1 </dev/null &  # how busy the VM is over the run, kept with its record
 AGENT_TEAM_MAC_LINEUP=~/.lane.json exec /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"

@@ -46,6 +46,7 @@ panes() {
 panes || echo "some panes could not be captured; the logs still are"
 
 # A log that is still growing would not match its checksum.
+[[ ! -x ~/.local/bin/lane-usage ]] || ~/.local/bin/lane-usage --stop  # a lane from an older image has none
 for signal in TERM KILL; do
     for p in /proc/[0-9]*; do
         p=${p#/proc/}
