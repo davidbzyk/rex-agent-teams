@@ -431,6 +431,15 @@ def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
     assert "values (:'team', 'lane-done'" in (tmp_path / "sql").read_text()
 
 
+@pytest.mark.parametrize("arg", ["--help", "-h", "now"])
+def test_lane_done_with_anything_after_it_ends_nothing(tmp_path, arg):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    env = fake(tmp_path, psql=f"cat > {tmp_path}/sql") | {"TEAM_SEAT": "orchestrator"}
+    run = subprocess.run([HERE / "bin/lane-done", arg], env=env, capture_output=True, text=True)
+    assert run.returncode == 2 and "usage: lane-done" in run.stderr
+    assert not (tmp_path / "sql").exists()
+
+
 def test_roster_b_goes_in_with_the_settings_and_a_missing_one_starts_nothing(tmp_path):
     (tmp_path / "rosters").mkdir()
     (tmp_path / "rosters" / "b.json").write_text('{"orchestrator": {"cli": "agy", "model": "neon-{reasoning}"}}\n')

@@ -3,6 +3,8 @@
 # saves the session logs and the record, checks them, and then deletes this lane and its disk.
 #   lane-done
 set -euo pipefail
+# It takes nothing: anything after it, --help included, is a question, and must not end the lane.
+(($# == 0)) || { echo "usage: lane-done (no arguments). It ends this lane: the Mac saves everything, then deletes it." >&2; exit 2; }
 [[ ${TEAM_SEAT-} == orchestrator ]] || { echo "lane-done: only the orchestrator ends the lane" >&2; exit 2; }
 team=$(jq -er .lineup ~/.lane.json)  # the lane's name, which lane-start made the team's
 psql -Xq -v ON_ERROR_STOP=1 -v team="$team" -d "postgresql:///rex_agent_team?port=5433" <<'SQL'
