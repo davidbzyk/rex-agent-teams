@@ -3,12 +3,15 @@ lock under concurrent takes; a view that fails writes nothing; epic import; work
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import types
 from concurrent.futures import ProcessPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -129,7 +132,8 @@ def test_block_and_waiting_on_the_user_free_the_seat(run):
 
 def github(monkeypatch, prs: dict) -> list:
     """Serve each PR to board.gh_graphql as GitHub does, two nodes a page: `prs` maps a number to
-    (merged, the commit each review landed on, its files as (path, additions, deletions))."""
+    (merged, the commit each review landed on, its files as (path, additions, deletions)). A commit
+    given as (oid, date) carries its commit date."""
     calls = []
 
     def page(nodes: list, cursor: str | None) -> dict:
@@ -140,7 +144,10 @@ def github(monkeypatch, prs: dict) -> list:
     def fake(variables: dict, cwd: str | None, repo: str | None) -> dict:
         calls.append(variables)
         merged, heads, files = prs[int(variables["number"])]
-        reviews = [{"commit": {"oid": h}} for h in heads]
+        reviews = [
+            {"commit": {"oid": h[0], "committedDate": h[1]} if isinstance(h, tuple) else {"oid": h}}
+            for h in heads
+        ]
         changed = [{"path": p, "additions": a, "deletions": d} for p, a, d in files]
         pr = {"merged": merged, "reviews": page(reviews, variables.get("reviews")),
               "files": page(changed, variables.get("files"))}  # fmt: skip
@@ -420,14 +427,18 @@ def test_the_pr_is_read_through_gh_in_the_repo_named_or_the_ticket_worktree(run,
     b(run, "take", "T1", "--seat", "agent1")
     b(run, "note", "T1", "here", "--worktree", str(wt), "--seat", "agent1")
     b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    b(run, "add", "b", "--seat", "user")
+    b(run, "take", "T2", "--seat", "agent4")
+    b(run, "put", "T2", "--pr", "8", "--seat", "agent4")
     assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
-    assert b(run, "outcome", "T1", "--repo", "acme/widgets", "--seat", "orchestrator") == 0
-    assert b(run, "outcome", "T1", "--repo", "not a repo", "--seat", "orchestrator") == 2
+    assert b(run, "outcome", "T2", "--repo", "acme/widgets", "--seat", "orchestrator") == 0
+    assert b(run, "outcome", "T2", "--repo", "not a repo", "--seat", "orchestrator") == 2
     first, second = log.read_text().splitlines()
     assert first.startswith(f"none|{wt.resolve()}|api graphql")
     assert second.startswith("acme/widgets|")
-    for arg in ("-F owner={owner}", "-F name={repo}", "-F number=7"):
+    for arg in ("-F owner={owner}", "-F name={repo}"):
         assert arg in first and arg in second
+    assert "-F number=7" in first and "-F number=8" in second
 
 
 def test_who_is_acting_must_be_known(run, capsys, monkeypatch):
@@ -1927,3 +1938,292 @@ def test_left_will_not_end_and_reopen_in_one_call(run):
     with pytest.raises(SystemExit):
         b(run, "left", "--end", "--resume", "--seat", "user")
     assert not board.ended_marker(run).exists()
+
+
+# ------------------------------------------------------------------------------- shapes and heads
+
+
+def git_repo(path: Path, files: dict[str, str] | None = None) -> str:
+    """A git repo at `path` with one commit of `files`; its HEAD."""
+    path.mkdir(parents=True, exist_ok=True)
+    run_ = lambda *a: subprocess.run(["git", "-C", str(path), *a], check=True, capture_output=True, text=True)  # noqa: E731
+    run_("init", "-q", "-b", "main")
+    for name, text in (files or {"a.py": "a = 1\n"}).items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(text)
+    run_("add", "-A")
+    run_("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "one")
+    return run_("rev-parse", "HEAD").stdout.strip()
+
+
+def test_run_may_follow_the_subcommand(run, capsys):
+    assert board.main(["add", "x", "--run", str(run), "--seat", "user"]) == 0
+    assert board.main(["take", "T1", "--run", str(run), "--seat", "agent1"]) == 0
+    assert tickets(run)["T1"]["seat"] == "agent1"
+    assert board.main(["show", "--run", str(run)]) == 0
+
+
+def test_show_with_an_id_prints_that_ticket_only(run, capsys):
+    b(run, "add", "guard the DML", "--seat", "user")
+    b(run, "add", "page copy", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    b(run, "handoff", "T1", "review round 2 next", "--seat", "agent1")
+    b(run, "finding", "T1", "quoting", "--head", "aaa111", "--seat", "orchestrator")
+    b(run, "ruling", "T1", "redesign", "one parser for every input", "--seat", "orchestrator")
+    capsys.readouterr()
+    assert b(run, "show", "T1") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("T1: guard the DML\n") and "page copy" not in out
+    assert "state: review; seat: agent1; PR: 7" in out
+    assert "last handoff:" in out and "review round 2 next" in out
+    assert "finding: quoting at aaa111" in out and "redesign: one parser for every input" in out
+    assert b(run, "show", "T9") == 2
+
+
+def test_a_long_reason_is_kept_whole_as_a_comment_and_its_line_is_300_characters(prun, capsys):
+    import store
+
+    why = "the migration needs a ruling on " + "x" * 418  # 450 characters
+    b(prun, "take", "T1", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(prun, "block", "T1", why, "--seat", "agent1") == 0
+    assert "the whole text (450 characters) is a comment" in capsys.readouterr().out
+    line = [e for e in board.read_events(prun)[0] if e["op"] == "block"][-1]["text"]
+    assert len(line) == 300 and line.endswith(board.MORE) and why.startswith(line[: -len(board.MORE)])
+    assert [c["body"] for c in store.store_for(prun).comments("T1")] == [why]
+    assert tickets(prun)["T1"]["state"] == "blocked"
+
+
+def test_a_long_reason_is_refused_whole_where_the_run_keeps_no_comments(run, capsys):
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "note", "T1", "y" * 301, "--seat", "agent1") == 2
+    assert "keeps no comments" in capsys.readouterr().err
+    assert not [e for e in board.read_events(run)[0] if e["op"] == "note"]
+
+
+def test_a_handoff_from_stdin_keeps_its_text_as_written(run, monkeypatch):
+    import io
+
+    b(run, "add", "a", "--seat", "user")
+    monkeypatch.setattr("sys.stdin", io.StringIO("cost $48.92 a month; next: the cache\n"))
+    assert b(run, "handoff", "T1", "-", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["handoff"]["text"] == "cost $48.92 a month; next: the cache"
+
+
+def test_ran_says_when_the_run_is_not_on_the_head_it_records(run, tmp_path, capsys):
+    wt = tmp_path / "wt"
+    head = git_repo(wt)
+    b(run, "add", "a", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    (wt / "new.txt").write_text("untracked\n")  # not tracked: not part of the run's code
+    capsys.readouterr()
+    assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0
+    assert "uncommitted" not in capsys.readouterr().err
+    assert "dirty" not in tickets(run)["T1"]["ran"]
+    (wt / "a.py").write_text("a = 2\n")
+    assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0
+    assert f"uncommitted changes: this run is recorded on {head}, not on the code you ran" in capsys.readouterr().err
+    ran = tickets(run)["T1"]["ran"]
+    assert (ran["head"], ran["dirty"]) == (head, True)
+
+
+def test_a_run_stopped_by_hand_is_recorded_as_exit_130(run, tmp_path):
+    b(run, "add", "a", "--worktree", str(tmp_path), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "--seat", "agent1", "ran", "T1", "kill -INT $PPID; sleep 5") == 1
+    e = [e for e in board.read_events(run)[0] if e["op"] == "ran"][-1]
+    assert (e["code"], e["text"]) == (130, "ran `kill -INT $PPID; sleep 5`: exit 130")
+
+
+def test_ran_bg_hands_the_same_line_to_team_bg(run, tmp_path, monkeypatch):
+    b(run, "add", "a", "--worktree", str(tmp_path), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    calls, real = [], board.subprocess.run
+
+    def fake(argv, **kw):
+        if any(str(a).endswith("team.py") for a in argv):
+            calls.append((argv, kw))
+            return subprocess.CompletedProcess(argv, 0)
+        return real(argv, **kw)
+
+    monkeypatch.setattr(board.subprocess, "run", fake)
+    for given in (["--bg", "T1"], ["T1", "--bg"]):
+        assert b(run, "--seat", "agent1", "ran", *given, "pytest -q | tail -3") == 0
+    scripts = Path(board.__file__).resolve().parent
+    again = [sys.executable, str(scripts / "board.py"), "--run", str(run), "--seat", "agent1", "ran", "T1", "--", "pytest -q | tail -3"]
+    for argv, kw in calls:
+        assert argv == [sys.executable, str(scripts / "team.py"), "--run", str(run), "bg", "--", *again]
+        assert kw["cwd"] == str(tmp_path) and kw["env"]["TEAM_SEAT"] == "agent1"
+    assert len(calls) == 2 and tickets(run)["T1"]["ran"] is None  # the run itself records it
+
+
+def test_ready_refuses_a_real_run_on_another_head(run, tmp_path, monkeypatch, capsys):
+    wt = tmp_path / "wt"
+    head = git_repo(wt)
+    b(run, "add", "a", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "--seat", "agent1", "ran", "T1", "true")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    github_pr(monkeypatch, [], head="abc")
+    capsys.readouterr()
+    assert b(run, "ready", "7") == 1
+    assert f"real run on {head}, PR head abc: run it again on the PR head" in capsys.readouterr().err
+    github_pr(monkeypatch, [], head=head)
+    assert b(run, "ready", "7") == 0
+    (wt / "a.py").write_text("a = 3\n")
+    b(run, "--seat", "agent1", "ran", "T1", "true")
+    capsys.readouterr()
+    assert b(run, "ready", "7") == 1
+    assert f"real run on {head} with uncommitted changes, PR head {head}" in capsys.readouterr().err
+
+
+def test_take_names_the_rung_and_the_ready_ticket_above_it(run, capsys):
+    lineup = {"agents": {"agent1": {"model_window": "opus"}, "agent4": {"model_window": "sol"}},
+              "rungs": {"XHIGH": ["opus"], "HIGH": [], "MEDIUM": [], "LOW": ["sol"]}}  # fmt: skip
+    (run / "lineup.json").write_text(json.dumps(lineup))
+    (run / "team.toml").write_text('[steps.database]\nrung = "XHIGH"\n')
+    b(run, "add", "guard the DML", "--class", "database", "--seat", "orchestrator")
+    capsys.readouterr()
+    assert b(run, "take", "--seat", "agent4") == 1
+    assert (
+        "nothing ready at or below your rung (LOW); ready above it: T1 (database, XHIGH); "
+        "tell the orchestrator you are free"
+    ) in capsys.readouterr().err
+    assert b(run, "take", "--seat", "agent1") == 0
+
+
+def test_take_names_a_branch_on_origin_that_holds_the_ticket_id(run, tmp_path, capsys):
+    origin = tmp_path / "origin"
+    sha = git_repo(origin)
+    for name in ("feat/t1-guard", "other-work"):
+        subprocess.run(["git", "-C", str(origin), "branch", name], check=True)
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "clone", "-q", str(origin), str(wt)], check=True)
+    b(run, "add", "guard", "--worktree", str(wt), "--seat", "user")
+    b(run, "add", "copy", "--worktree", str(wt), "--seat", "user")
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    out = capsys.readouterr().out
+    assert f"existing branch feat/t1-guard at {sha}: read it and build on it; never push over it" in out
+    assert "other-work" not in out and "existing branch main" not in out
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    assert "existing branch" not in capsys.readouterr().out  # no branch names t2
+
+
+def test_take_names_no_branch_where_there_is_no_remote(run, tmp_path, capsys):
+    git_repo(tmp_path / "wt")
+    b(run, "add", "guard", "--worktree", str(tmp_path / "wt"), "--seat", "user")
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert "existing branch" not in capsys.readouterr().out
+
+
+def test_one_reviews_findings_count_as_one_head_for_the_stop(run):
+    b(run, "add", "guard", "--seat", "user")
+    ORCH = ("--seat", "orchestrator")
+    assert b(run, "finding", "T1", "quoting", "--head", "aaa", *ORCH) == 0
+    assert b(run, "finding", "T1", "1", "--head", "aaa", *ORCH) == 0
+    assert tickets(run)["T1"]["stop"] is None  # two findings, one reviewed head
+    assert b(run, "finding", "T1", "1", "--head", "bbb", *ORCH) == 0
+    assert tickets(run)["T1"]["stop"] == "quoting"  # the same class at a second head
+    assert b(run, "ruling", "T1", "redesign", "one parser", *ORCH) == 0
+    t = tickets(run)["T1"]
+    assert (t["stop"], t["findings"], t["finding_heads"]) == (None, [], [])
+
+
+def test_a_finding_takes_its_head_from_the_worktree_else_the_prs_last_read_head(run, tmp_path, monkeypatch):
+    ORCH = ("--seat", "orchestrator")
+    head = git_repo(tmp_path / "wt")
+    b(run, "add", "in a worktree", "--worktree", str(tmp_path / "wt"), "--seat", "user")
+    b(run, "finding", "T1", "quoting", *ORCH)
+    b(run, "finding", "T1", "1", *ORCH)
+    t = tickets(run)["T1"]
+    assert (t["finding_heads"], t["stop"]) == ([head, head], None)
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": False, "rounds": 1, "lines": 1, "head": "h1"})
+    b(run, "add", "no worktree", "--seat", "user")
+    b(run, "take", "T2", "--seat", "agent1")
+    b(run, "put", "T2", "--pr", "8", "--seat", "agent1")
+    b(run, "round", "T2", "fix", "a missed case", *ORCH)  # records PR 8's head, h1
+    b(run, "finding", "T2", "1", *ORCH)
+    b(run, "finding", "T2", "1", *ORCH)
+    assert (tickets(run)["T2"]["finding_heads"], tickets(run)["T2"]["stop"]) == (["h1", "h1"], None)
+
+
+def test_a_second_outcome_for_one_pr_is_refused(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [("src/x.py", 1, 0)])})
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 1
+    assert "T1 already has an outcome for PR 10" in capsys.readouterr().err
+    assert sum(e["op"] == "outcome" for e in board.read_events(run)[0]) == 1
+
+
+def test_round_gaps_count_no_review_of_a_commit_from_before_the_first_take(run, monkeypatch, capsys):
+    old, new = "2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z"
+    heads = [("a", old), ("b", new), ("c", new)]  # an earlier run's review, then two of this run's
+    github(monkeypatch, {10: (False, heads, []), 11: (True, heads, [])})
+    b(run, "add", "open", "--seat", "user")
+    b(run, "add", "merged", "--seat", "user")
+    for tid, pr, seat in (("T1", "10", "agent1"), ("T2", "11", "agent4")):
+        b(run, "take", tid, "--seat", seat)
+        b(run, "put", tid, "--pr", pr, "--seat", seat)
+    b(run, "outcome", "T2", "--seat", "orchestrator")
+    assert tickets(run)["T2"]["outcome"]["reviewed"] == {"a": old, "b": new, "c": new}
+    capsys.readouterr()
+    assert b(run, "cards") == 0
+    out = capsys.readouterr().out
+    assert "PR 10 (T1): 1 round missing from the record" in out
+    assert "PR 11 (T2): 1 round missing from the record" in out
+
+
+def test_size_leaves_terraform_lockfiles_out(run, tmp_path, capsys):
+    wt = tmp_path / "wt"
+    base = git_repo(wt)
+    (wt / "main.tf").write_text("a\nb\nc\n")
+    (wt / ".terraform.lock.hcl").write_text("x\n" * 40)
+    (wt / "infra").mkdir()
+    (wt / "infra" / ".terraform.lock.hcl").write_text("y\n" * 40)
+    subprocess.run(["git", "-C", str(wt), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "two"], check=True)
+    b(run, "add", "a", "--worktree", str(wt), "--seat", "user")
+    capsys.readouterr()
+    assert b(run, "size", "T1", "--base", base) == 0
+    assert "T1: 3 changed lines outside tests and lockfiles" in capsys.readouterr().out
+
+
+class SendSpy:
+    """board.subprocess.Popen for a hold: a team.py call is recorded with what it was given on
+    stdin; any other command runs."""
+
+    def __init__(self, real):
+        self.real, self.calls = real, []
+
+    def __call__(self, argv, **kw):
+        if not any(str(a).endswith("team.py") for a in argv):
+            return self.real(argv, **kw)
+        spy = self
+
+        class Stdin(io.StringIO):
+            def close(self):
+                spy.calls.append((argv, self.getvalue()))
+                super().close()
+
+        return type("P", (), {"stdin": Stdin()})()
+
+
+def test_hold_messages_the_held_seat_from_a_live_tab(run, monkeypatch):
+    spy = SendSpy(board.subprocess.Popen)
+    monkeypatch.setattr(board.subprocess, "Popen", spy)
+    assert b(run, "hold", "agent1", "stop pushing: $48.92 is wrong", "--seat", "orchestrator") == 0
+    assert spy.calls == []  # not from a live tab: nothing is sent
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    assert b(run, "hold", "agent1", "stop pushing: $48.92 is wrong") == 0
+    ((argv, text),) = spy.calls
+    assert argv[1:] == [str(Path(board.__file__).resolve().parent / "team.py"), "--run", str(run),
+                        "send", "agent1", "-", "--from", "board"]  # fmt: skip
+    assert "stop pushing: $48.92 is wrong" in text

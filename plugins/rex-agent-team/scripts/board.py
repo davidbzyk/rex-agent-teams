@@ -11,24 +11,24 @@
   board.py [--run RUN_DIR] block ID WHY [--human [--keep]]
   board.py [--run RUN_DIR] done ID [NOTE]
   board.py [--run RUN_DIR] reopen ID WHY [--defect]
-  board.py [--run RUN_DIR] ran ID COMMAND...
+  board.py [--run RUN_DIR] ran ID [--bg] COMMAND...
   board.py [--run RUN_DIR] norun ID WHY
   board.py [--run RUN_DIR] hold SEAT WHY
   board.py [--run RUN_DIR] release SEAT WHY
   board.py [--run RUN_DIR] round ID fix|spec|rebase|note|repeat TEXT
-  board.py [--run RUN_DIR] handoff [ID TEXT | --seat SEAT]
+  board.py [--run RUN_DIR] handoff [ID TEXT|- | --seat SEAT]
   board.py [--run RUN_DIR] outcome ID [--pr N] [--followup-of ID] [--repo OWNER/NAME]
   board.py [--run RUN_DIR] regression ID EVIDENCE
   board.py [--run RUN_DIR] backfill [--repo OWNER/NAME]
   board.py [--run RUN_DIR] grade ID NOTE [--deduct CODE [--for SEAT]]
-  board.py [--run RUN_DIR] finding ID [NUMBER | DEFECT_CLASS [--new WHY]]
+  board.py [--run RUN_DIR] finding ID [NUMBER | DEFECT_CLASS [--new WHY]] [--head SHA]
   board.py [--run RUN_DIR] ruling ID redesign TEXT
   board.py [--run RUN_DIR] reassign ID SEAT WHY
   board.py [--run RUN_DIR] size ID [--base REF | --lines N]
   board.py [--run RUN_DIR] ready PR [--repo OWNER/NAME] [--without BOT]...
   board.py [--run RUN_DIR] comment ID TEXT|-
   board.py [--run RUN_DIR] comments ID [--json]
-  board.py [--run RUN_DIR] show [--json]
+  board.py [--run RUN_DIR] show [ID] [--json]
   board.py [--run RUN_DIR] cards [--json]
   board.py [--run RUN_DIR] render
   board.py [--run RUN_DIR] watch [--every SECONDS] [--once]
@@ -37,7 +37,12 @@
 
 Every command that changes the board acts as --seat, default env TEAM_SEAT (the orchestra
 launcher sets it in each tab). The person running the team is the seat $AGENT_TEAM_HUMAN names
-(human.py; `user` when unset). RUN_DIR defaults to env TEAM_RUN.
+(human.py; `user` when unset). RUN_DIR defaults to env TEAM_RUN. --run and --seat may also follow
+the subcommand.
+
+Free text in block, reopen, note, handoff and ruling is one line of at most 300 characters on the
+board. In a run that keeps comments (Postgres), a longer one is not refused: its whole text is kept as
+a comment on the ticket and the line is its start, ending "… (whole text in comments)".
 
 The source of truth is RUN_DIR/tickets.jsonl: one JSON event per line, appended under
 RUN_DIR/locks/board.lock and never rewritten. board.md and board.html are views rebuilt after every
@@ -50,7 +55,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           prio, then age. A ticket that also needs an outside PR (`#1234`) is only taken by name,
           with --outside-merged once that PR merged. Taken by name, a ticket may also stack on one
           in review with a PR (never a qa ticket). A seat holds one ticket at a time: it puts one
-          back before it takes one. It prints the skills to read and where the rulings are.
+          back before it takes one. It prints the skills to read and where the rulings are, and
+          each branch on origin whose name holds the ticket's id, to build on and never push over.
   note    one line of progress. --branch, --worktree and --pr record where the work lives, so a
           seat that takes the ticket over knows where to go. Any seat may note any ticket. --pr from
           a taken ticket's holder or a chief also moves it to review (not a qa ticket).
@@ -66,7 +72,7 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           mistake), spec, rebase, note or repeat. Only fix lowers the grade.
   handoff one line on a ticket (its state, what's left, the next step), shown under it. With no
           ticket it prints the text for the project's "Pick up here" issue and names the started
-          tickets with no line; with --seat, that seat's history in this run.
+          tickets with no line; with --seat, that seat's history in this run. TEXT - reads stdin.
   left    what stops the team from ending: a PR not merged (or its merge not recorded with
           `outcome`), a ticket still taken, a started ticket with no handoff line. It exits 1 while
           any is left, so a cloud lane's `lane-done` refuses to end the lane. A handoff written before
@@ -77,7 +83,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   outcome records a merged PR, read from GitHub with `gh`: its review rounds (the distinct commits
           its reviews landed on) and its changed lines outside tests and lockfiles. The PR is --pr
           or the ticket's; the repo is --repo or the ticket's worktree. --followup-of names the
-          ticket whose leftover findings this one fixed. Only `orchestrator` and the person record.
+          ticket whose leftover findings this one fixed. Only `orchestrator` and the person record,
+          once per PR.
   regression records that merged work broke something; EVIDENCE is required, and any seat may
           record one. It adds a hard-class audit ticket, prio 0, for the ticket and everything
           built on it (tickets that need it or follow it up), and their open PRs show as held
@@ -95,11 +102,13 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           makes it 0.
   add and note take --class, a step class in the run's team.toml (a note's only from a chief).
   take    also refuses a ticket whose class's rung (team.toml) is above the seat's rung (the run
-          lineup's `rungs`), and the first-ready pick skips those; a higher rung may take a lower
-          class.
+          lineup's `rungs`), and the first-ready pick skips those (naming them when nothing else is
+          ready); a higher rung may take a lower class.
   finding records a valid review finding with the defect class the model named for it: a number
-          from the list that `finding ID` prints, or a new class with --new WHY. At the
-          second finding of one class since the last redesign ruling the ticket is stopped:
+          from the list that `finding ID` prints, or a new class with --new WHY, and the head it was
+          found at (--head SHA, else the worktree's HEAD, else the PR head the board last read).
+          When one class has been found at a second head since the last redesign ruling the ticket
+          is stopped (one review's findings are one head; a finding with no head is its own):
           take, reassign, finding and ready refuse it until `ruling ID redesign TEXT` (a chief).
   reassign moves a ticket to another seat (a chief), one in review with its PR; the seat that held
           it or put it in review scores an F for the attempt, as a drop taken over does. An open
@@ -111,8 +120,14 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           merge base with --base (default origin/main), or a planned --lines count; exit 1 over
           team.toml's max_pr_lines.
   ready   reads PR's head, its unresolved review threads (every page), the checks at its head and
-          the default branch's checks from GitHub; exit 1 when any is not ready or the PR's ticket
-          is stopped. A seat pastes its output into its ready message.
+          the default branch's checks from GitHub; exit 1 when any is not ready, the ticket's real
+          run was on another head or with uncommitted changes, or the PR's ticket is stopped. A
+          seat pastes its output into its ready message.
+  ran     runs COMMAND in the ticket's worktree and records its exit and HEAD, and `dirty` when
+          tracked files had uncommitted changes; Ctrl-C is recorded as exit 130. With --bg, `team.py
+          bg` runs the same line and messages the seat when it ends.
+  hold    also messages the held seat (`team.py send SEAT - --from board`) from a live tab.
+  show    with ID, only that ticket: its state, seat, PR, last handoff, rulings, findings, comments.
 put, drop and block need the holder, `orchestrator` or the person; done and reopen need the seat
 that last held it, `orchestrator` or the person. When RUN_DIR/agents.json exists, --seat must be
 one of its tabs (or orchestrator or the person), and take records the seat's model there, so scores follow the
@@ -129,7 +144,8 @@ cards prints the report cards, per seat and per model: tickets taken, put back t
 dropped, blocked, finally done, PRs merged, their mean review rounds, follow-ups and regressions,
 the mean grade with each graded item's reason, and the median minutes from take to put; this run's
 grade apart from all time, one line per PR with its review rounds, any defect class a seat has had on
-two or more tickets, and this run's PRs whose rounds on GitHub are not all recorded. A seat
+two or more tickets, and this run's PRs whose rounds on GitHub are not all recorded (counting only
+reviews of commits made after the ticket's first take in this run). A seat
 holding a ticket with no event on it for $BOARD_QUIET_MIN minutes (default 20) shows as quiet.
 
 The seats on the board are the tabs that are open right now, not only the ones agents.json
@@ -262,6 +278,9 @@ OP_TEXT = {
     "unready": "no longer ready",
     "clear": "clear on GitHub",
     "pinged": "orchestrator told a PR is clear",
+    "told-idle": "orchestrator told a seat has nothing at its rung",
+    "release-seen": "release run seen",
+    "release-told": "orchestrator told a release run ended",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
@@ -272,7 +291,9 @@ F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
 CAUSES = ("fix", "spec", "rebase", "note", "repeat")  # why a review round; only fix costs
 RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
 TOP_EFFORTS = ("xhigh", "max")  # a seat launched at one of these may sit on XHIGH
-FINDINGS_STOP = 2  # findings of one defect class that stop the patching until a redesign ruling
+FINDINGS_STOP = 2  # reviewed heads with findings of one defect class that stop the patching
+LINE_MAX = 300  # characters in a board line; longer free text is kept whole as a comment
+MORE = "… (whole text in comments)"  # ends a line cut from a longer text
 # The judged deductions a chief records with `grade --deduct`, as the run's report-cards.md lists
 # them: points off that ticket's grade for the seat named, or None for an automatic F.
 DEDUCTIONS: dict[str, float | None] = {
@@ -310,12 +331,13 @@ LOCKFILES = frozenset(
         "composer.lock",
         "bun.lock",
         "bun.lockb",
+        ".terraform.lock.hcl",
     }
 )
 PR_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!, $reviews: String, $files: String) {"
     " repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged headRefOid"
-    " reviews(first: 100, after: $reviews) { nodes { commit { oid } }"
+    " reviews(first: 100, after: $reviews) { nodes { commit { oid committedDate } }"
     " pageInfo { hasNextPage endCursor } }"
     " files(first: 100, after: $files) { nodes { path additions deletions }"
     " pageInfo { hasNextPage endCursor } } } } }"
@@ -445,7 +467,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "reason": None,
                 "held_by": None,
                 "findings": [],  # defect classes found since the last redesign ruling
-                "stop": None,  # the class that reached FINDINGS_STOP, until a redesign ruling
+                "finding_heads": [],  # the reviewed head of each of those findings, in step
+                "stop": None,  # the class found at FINDINGS_STOP heads, until a redesign ruling
                 "order": len(tickets),
                 "last": {"ts": ts, "by": by, "text": e.get("text") or "added"},
             }
@@ -468,11 +491,15 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t.update(state="taken", seat=to, owner=to, model=e.get("model"), taken_at=ts)
             t["models"][to] = e.get("model")
         elif op == "finding":
-            t["findings"].append(str(e.get("defect")))
-            if t["stop"] is None and t["findings"].count(t["findings"][-1]) >= FINDINGS_STOP:
-                t["stop"] = t["findings"][-1]
+            # one review's findings share a head; a finding with no head counts as its own
+            cls = str(e.get("defect"))
+            t["findings"].append(cls)
+            t["finding_heads"].append(e.get("head") or len(t["finding_heads"]))
+            heads = {h for c, h in zip(t["findings"], t["finding_heads"]) if c == cls}
+            if t["stop"] is None and len(heads) >= FINDINGS_STOP:
+                t["stop"] = cls
         elif op == "ruling" and e.get("kind") == "redesign":
-            t.update(findings=[], stop=None)
+            t.update(findings=[], finding_heads=[], stop=None)
         elif op == "put":
             t.update(state="done" if e.get("done") else "review", seat=None)
         elif op == "drop":
@@ -958,7 +985,7 @@ def sync_roster(run: Path, tabs: dict[str, str]) -> list[str]:
 # --------------------------------------------------------------------------------------- changes
 
 
-def one_line(text: str | None, what: str, limit: int = 300) -> str:
+def one_line(text: str | None, what: str, limit: int = LINE_MAX) -> str:
     text = (text or "").strip()
     if not text or "\n" in text:
         raise BoardError(f"{what} must be one non-empty line")
@@ -969,6 +996,37 @@ def one_line(text: str | None, what: str, limit: int = 300) -> str:
             f"{what} is over {limit} characters: put the detail in a file and name it"
         )
     return text
+
+
+def long_line(run: Path, text: str | None, what: str) -> tuple[str, str | None]:
+    """Free text as its board line, and the whole text when it is over LINE_MAX characters: the line
+    is then its start ending in MORE, and `keep_whole` saves the whole as a comment once the change
+    is recorded. A refusal in a `set -e` batch drops the commands after it, so the length alone is
+    never refused where the run keeps comments (Postgres)."""
+    text = (text or "").strip()
+    if len(text) <= LINE_MAX:
+        return one_line(text, what), None
+    one_line(text, what, len(text))  # one line, no control character
+    if not store.store_for(run).pg:
+        raise BoardError(
+            f"{what} is over {LINE_MAX} characters and this run keeps no comments (its record is in"
+            " files): put the detail in a file and name it"
+        )
+    return text[: LINE_MAX - len(MORE)] + MORE, clean_comment(text)
+
+
+def keep_whole(run: Path, seat: str, tid: str, whole: str | None) -> None:
+    """Save `long_line`'s whole text as `seat`'s comment on `tid`, after its line was recorded."""
+    if whole is None:
+        return
+    try:
+        add_comment(run, seat, tid, whole)
+    except (BoardError, pg.PgError) as e:
+        raise BoardError(
+            f"{tid}: the line is recorded, but its whole text was not kept ({e}): "
+            f"`board comment {tid} -` adds it"
+        )
+    print(f"{tid}: the whole text ({len(whole)} characters) is a comment; the line keeps its start")
 
 
 def seat_of(args: argparse.Namespace, run: Path) -> str:
@@ -1292,6 +1350,28 @@ def tell_orchestrator(run: Path, seat: str, text: str) -> None:
         print(f"warning: the orchestrator was not told ({e})", file=sys.stderr)
 
 
+def tell_seat(run: Path, by: str, to: str, text: str) -> None:
+    """Message seat `to` from the board (`team.py send TO - --from board`, the text on stdin so the
+    shell reads none of it), without waiting for it to arrive. Only from the acting seat's own tab of
+    a live run (TEAM_SEAT names it), and only to a seat of the roster."""
+    if os.environ.get("TEAM_SEAT") != by or to not in roster(run):
+        return
+    script = Path(__file__).resolve().parent / "team.py"
+    try:
+        p = subprocess.Popen(
+            [sys.executable, str(script), "--run", str(run), "send", to, "-", "--from", "board"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            text=True,
+        )
+        with p.stdin:  # short text: the pipe takes it whole, so this never waits on the send
+            p.stdin.write(text)
+    except OSError as e:  # the hold is on the board either way
+        print(f"warning: {to} was not told ({e})", file=sys.stderr)
+
+
 def wanted_skills(tickets: dict[str, dict[str, Any]], seat: str) -> list[str]:
     """The skills `seat` reads before it ships anything: the orchestrator's own, or those of the
     ticket it holds or has in review. None for a seat with no ticket."""
@@ -1427,6 +1507,16 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
         else:
             t = first_free(run, seat, tickets)
             if t is None:
+                higher = [
+                    f"{x['id']} ({x['class']}, {class_rung(run, x['class'])})"
+                    for x in tickets.values()
+                    if ready(x, tickets) and not x["waits_on"] and not x["stop"] and above(run, seat, x)
+                ]
+                if higher:
+                    raise Refused(
+                        f"nothing ready at or below your rung ({seat_rung(run, seat)}); ready above it: "
+                        f"{', '.join(higher)}; tell the orchestrator you are free"
+                    )
                 counts = {
                     s: sum(t["state"] == s for t in tickets.values()) for s in STATES
                 }
@@ -1440,6 +1530,22 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
         return [event(seat, "take", t["id"], model=model)]
 
     return print_taken(run, seat, change(run, build)[0]["id"])
+
+
+def branches_named(t: dict[str, Any]) -> list[tuple[str, str]]:
+    """The branches on origin whose names hold ticket `t`'s id (lowercased), with their commits, read
+    from its worktree, else from the folder a live seat's tab runs in. None with no such folder, no
+    remote, or no match: empty."""
+    cwd = workdir(t) or (os.getcwd() if os.environ.get("TEAM_SEAT") else None)
+    if cwd is None:
+        return []
+    out = ask(["git", "-C", cwd, "ls-remote", "--heads", "origin", f"*{t['id'].lower()}*"]) or ""
+    found = []
+    for row in out.splitlines():
+        sha, _, ref = row.partition("\t")
+        if ref.startswith("refs/heads/"):
+            found.append((ref.removeprefix("refs/heads/"), sha))
+    return found
 
 
 def print_taken(run: Path, seat: str, tid: str) -> int:
@@ -1463,6 +1569,8 @@ def print_taken(run: Path, seat: str, tid: str) -> int:
         print(f"  before you push, run: {check.strip()} (team.toml push_check)")
     if t["handoff"]:
         print(f"  last handoff: {handoff_line(t)}")
+    for name, sha in branches_named(t):
+        print(f"  existing branch {name} at {sha}: read it and build on it; never push over it")
     history = [
         x for x in events if x["id"] == t["id"] and x["op"] in ("note", "drop", "block")
     ]
@@ -1553,7 +1661,7 @@ def cmd_comments(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    text = one_line(args.text, "note")
+    text, whole = long_line(run, args.text, "note")
     fields = where(args) | {"class": step_class(run, args.cls)}
     held = ticket(tickets_now(run), args.id)
     # moves it to review, as `put` does, when its holder or a chief says so; anyone else only notes
@@ -1573,6 +1681,7 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{args.id}: {text}")
+    keep_whole(run, seat, args.id, whole)
     return 0
 
 
@@ -1599,23 +1708,42 @@ def must_be_down(run: Path, seat: str, t: dict[str, Any]) -> None:
 
 
 def cmd_ran(run: Path, args: argparse.Namespace) -> int:
-    """`ran ID COMMAND...`: run it in the ticket's worktree and record that it ran, and how it ended."""
+    """`ran ID COMMAND...`: run it in the ticket's worktree and record that it ran, and how it ended.
+    With --bg (before the command), `team.py bg` runs that same line without it, and messages the
+    seat when it ends."""
     seat = seat_of(args, run)
     t = ticket(tickets_now(run), args.id)
-    argv = args.command[1:] if args.command[:1] == ["--"] else args.command
+    argv = args.command
+    bg = args.bg or argv[:1] == ["--bg"]  # REMAINDER keeps an option given after ID
+    argv = argv[1:] if argv[:1] == ["--bg"] else argv
+    argv = argv[1:] if argv[:1] == ["--"] else argv
     if not argv:
         raise BoardError("say what to run: board ran ID COMMAND...")
     where_ = workdir(t)
     if where_ is None:  # a run in some other folder says nothing about this ticket
         raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
+    if bg:
+        here = Path(__file__).resolve().parent
+        again = [sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", t["id"], "--", *argv]
+        try:  # it prints the log's path and returns at once
+            return subprocess.run(
+                [sys.executable, str(here / "team.py"), "--run", str(run), "bg", "--", *again],
+                cwd=where_, check=False, env={**os.environ, "TEAM_SEAT": seat},
+            ).returncode
+        except OSError as e:
+            raise BoardError(f"cannot start team.py bg: {e.strerror}")
     line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
     try:  # pipefail: `tests | tail` failed when the tests did
         code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
-    head = ask(["git", "-C", where_, "rev-parse", "HEAD"])
+    except KeyboardInterrupt:  # stopped by hand: recorded as the shell's own exit for SIGINT
+        code = 130
+    head = (ask(["git", "-C", where_, "rev-parse", "HEAD"]) or "").strip()
+    # the head names the code run only when the tracked files match it
+    dirty = bool((ask(["git", "-C", where_, "status", "--porcelain", "--untracked-files=no"]) or "").strip())
     text = f"ran `{' '.join(line.split())}`: exit {code}"
-    e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip())
+    e = event(seat, "ran", t["id"], text=text, code=code, head=head, dirty=dirty)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         now = ticket(tickets, args.id)
@@ -1625,6 +1753,12 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{t['id']}: {text}", file=sys.stderr)
+    if dirty:
+        print(
+            f"uncommitted changes: this run is recorded on {head or 'HEAD'}, not on the code you ran;"
+            " commit, then run it again",
+            file=sys.stderr,
+        )
     return 0 if code == 0 else 1
 
 
@@ -1649,6 +1783,7 @@ def cmd_hold(run: Path, args: argparse.Namespace) -> int:
         raise BoardError(f"{args.to!r} is not a seat of this run")
     change(run, lambda _: [event(seat, "hold", NO_TICKET, rule="stop", for_seat=args.to, text=why)])
     print(f"{args.to}: held ({why})")
+    tell_seat(run, seat, args.to, f"you are held by {seat}: {why}. Ship nothing until it releases you")
     return 0
 
 
@@ -1798,7 +1933,7 @@ def cmd_drop(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_block(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    why = one_line(args.why, "why")
+    why, whole = long_line(run, args.why, "why")
     if args.keep and not args.human:
         raise BoardError("--keep goes with --human: a question its seat works on through")
     held = ticket(tickets_now(run), args.id)
@@ -1828,8 +1963,9 @@ def cmd_block(run: Path, args: argparse.Namespace) -> int:
     change(run, build)
     if args.keep:
         print(f"{args.id}: still taken, its question waits on {human.name()} ({why})")
-        return 0
-    print(f"{args.id}: {'waiting on ' + human.name() if args.human else 'blocked'} ({why})")
+    else:
+        print(f"{args.id}: {'waiting on ' + human.name() if args.human else 'blocked'} ({why})")
+    keep_whole(run, seat, args.id, whole)
     return 0
 
 
@@ -1856,7 +1992,7 @@ def cmd_done(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_reopen(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    why = one_line(args.why, "why")
+    why, whole = long_line(run, args.why, "why")
     cause = "defect" if args.defect else "other"  # an event from before causes has none: a defect
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1868,6 +2004,7 @@ def cmd_reopen(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{args.id}: open again")
+    keep_whole(run, seat, args.id, whole)
     return 0
 
 
@@ -1972,7 +2109,7 @@ def pr_facts(pr: int, cwd: str | None, repo: str | None) -> dict[str, Any]:
             f"PR {pr}: the ticket's worktree is not on this machine; pass --repo OWNER/NAME "
             "or set GH_REPO"
         )
-    heads: set[str] = set()
+    heads: dict[str, str | None] = {}  # each reviewed commit -> its commit date
     files: dict[str, int] = {}
     cursors: dict[str, str] = {}
     while True:
@@ -1980,7 +2117,11 @@ def pr_facts(pr: int, cwd: str | None, repo: str | None) -> dict[str, Any]:
         p = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
         if not p:
             raise BoardError(f"GitHub has no PR {pr} in that repo")
-        heads |= {n["commit"]["oid"] for n in p["reviews"]["nodes"] if n.get("commit")}
+        heads |= {
+            n["commit"]["oid"]: n["commit"].get("committedDate")
+            for n in p["reviews"]["nodes"]
+            if n.get("commit")
+        }
         files |= {
             n["path"]: n["additions"] + n["deletions"] for n in p["files"]["nodes"]
         }
@@ -1994,6 +2135,7 @@ def pr_facts(pr: int, cwd: str | None, repo: str | None) -> dict[str, Any]:
             return {
                 "merged": bool(p["merged"]),
                 "rounds": len(heads),
+                "reviewed": heads,
                 "lines": lines,
                 "head": p.get("headRefOid"),
             }
@@ -2010,6 +2152,7 @@ def outcome_event(
         text=f"PR {pr} merged: {plural(facts['rounds'], 'round')}, {facts['lines']} lines",
         pr=pr,
         rounds=facts["rounds"],
+        reviewed=facts.get("reviewed"),  # the dated review commits; round_gaps reads them
         lines=facts["lines"],
         followup_of=parent,
         for_seat=t["owner"],
@@ -2026,6 +2169,8 @@ def cmd_outcome(run: Path, args: argparse.Namespace) -> int:
     pr = args.pr if args.pr is not None else t["pr"]
     if pr is None:
         raise BoardError(f"{t['id']} has no PR on the board: pass --pr N")
+    if str(pr) in t["merged_prs"]:  # a second row would count the PR twice on the cards
+        raise Refused(f"{t['id']} already has an outcome for PR {pr}")
     if not repo and not in_repo(t, os.environ.get("GH_REPO")):  # gh reads it before the worktree
         raise BoardError(f"GH_REPO is not the repo of {t['id']}: pass --repo OWNER/NAME")
     parent = on_board(args.followup_of or t["followup_of"], tickets)
@@ -2038,6 +2183,8 @@ def cmd_outcome(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = put_back(ticket(tickets, args.id), "its outcome is recorded")
+        if str(pr) in t["merged_prs"]:
+            raise Refused(f"{t['id']} already has an outcome for PR {pr}")
         if (t["pr"], t["owner"], t["taken_at"]) != attempt:
             raise Refused(
                 f"{t['id']} changed while PR {pr} was read (now PR {t['pr']}, "
@@ -2191,9 +2338,30 @@ def defect_classes(run: Path, tid: str) -> list[str]:
     return list(dict.fromkeys(str(e["defect"]) for e in found if e["id"] == tid or ours(e, mine)))
 
 
+def reviewed_head(run: Path, t: dict[str, Any]) -> str | None:
+    """The head a finding on ticket `t` is about when --head names none: its worktree's HEAD, else
+    its PR's head as GitHub last gave it to the board (a round recorded on `t`, or a ready, unready
+    or clear row of that PR in a repo `t` may be in; read from the record, so a finding never waits
+    on GitHub). None when neither is known: the finding then counts as its own head."""
+    wt = workdir(t)
+    if wt:
+        return (ask(["git", "-C", wt, "rev-parse", "HEAD"]) or "").strip() or None
+    if t["pr"] is None:
+        return None
+    for e in reversed(read_events(run)[0]):
+        if str(e.get("pr")) != str(t["pr"]) or not e.get("head"):
+            continue
+        if (e["op"] == "round" and e["id"] == t["id"]) or (
+            e["op"] in ("ready", "unready", "clear") and in_repo(t, e.get("repo") or None)
+        ):
+            return str(e["head"])
+    return None
+
+
 def cmd_finding(run: Path, args: argparse.Namespace) -> int:
-    """A valid review finding on a ticket, with the defect class the model named for it. The
-    FINDINGS_STOP-th of one class stops the patching until a redesign ruling. The model picks a class
+    """A valid review finding on a ticket, with the defect class the model named for it and the head
+    it was found at. Findings of one class at FINDINGS_STOP different heads stop the patching until a
+    redesign ruling: one review's findings are one round of patching. The model picks a class
     from the list by number, or says why a new one differs, so one cause keeps one name."""
     t = ticket(tickets_now(run), args.id)
     known = defect_classes(run, args.id)
@@ -2220,6 +2388,7 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
             f"{defect!r} is a new class: pick one of these by number, or add it with "
             f'--new "<why it is different>":{lines}'
         )
+    head = one_line(args.head, "head", 64) if args.head else reviewed_head(run, t)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
@@ -2229,7 +2398,7 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
         model = t["models"].get(who)
         return [
             event(seat, "finding", t["id"], text=f"finding: {defect}", defect=defect, why=why,
-                  pr=t["pr"], for_seat=who, model=model)
+                  pr=t["pr"], head=head, for_seat=who, model=model)
         ]  # fmt: skip
 
     change(run, build)
@@ -2290,7 +2459,7 @@ def cmd_handoff(run: Path, args: argparse.Namespace) -> int:
     if args.of:
         args.seat = args.of
     seat = seat_of(args, run)
-    text = one_line(args.text, "handoff")
+    text, whole = long_line(run, sys.stdin.read() if args.text == "-" else args.text, "handoff")
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         ticket(tickets, args.id)
@@ -2298,6 +2467,7 @@ def cmd_handoff(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{args.id}: handed off ({text})")
+    keep_whole(run, seat, args.id, whole)
     return 0
 
 
@@ -2468,7 +2638,7 @@ def cmd_left(run: Path, args: argparse.Namespace) -> int:
 def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
     """`ruling ID redesign TEXT`: the orchestrator's redesign ruling, which ends the stop."""
     seat = seat_of(args, run)
-    text = one_line(args.text, "ruling")
+    text, whole = long_line(run, args.text, "ruling")
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         chief(seat, "records rulings")
@@ -2477,6 +2647,7 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{args.id}: {args.kind} ruling recorded; the findings count starts again")
+    keep_whole(run, seat, args.id, whole)
     return 0
 
 
@@ -2890,7 +3061,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     clears the reason of each bot it names (and "no review bot has reported on it" when it names
     a bot that only commented), the output names it with its newest comment's first line, and
     its open threads still count. Exit 1 when
-    any of them says it is not ready, or the PR's ticket is held by the defect-class stop or by an
+    any of them says it is not ready, when the ticket's real run was on another head or with
+    uncommitted changes, or the PR's ticket is held by the defect-class stop or by an
     unfinished regression audit."""
     repo = repo_of(args)
     t = ticket_of_pr(tickets_now(run), args.pr, repo or os.environ.get("GH_REPO"))
@@ -2958,6 +3130,10 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         nots.append(f"checks {checks.lower()}")
     if main_state not in ("SUCCESS", "none"):
         nots.append(f"{base.get('name') or 'the default branch'} is {main_state.lower()}")
+    ran = t["ran"] if t else None
+    if ran and ran.get("head") and (ran["head"] != p["headRefOid"] or ran.get("dirty")):
+        dirty = " with uncommitted changes" if ran.get("dirty") else ""
+        nots.append(f"real run on {ran['head']}{dirty}, PR head {p['headRefOid']}: run it again on the PR head")
     here = str(r.get("nameWithOwner") or "").lower()  # the repo gh read: PR numbers repeat across repos
     passed = was_ready(read_events(run)[0], str(args.pr), p["headRefOid"], here)
     if nots:
@@ -4004,9 +4180,31 @@ document.querySelectorAll('[data-last]').forEach(e=>{{if(mins(e.dataset.last)>={
 """
 
 
+def show_ticket(run: Path, events: list[dict[str, Any]], t: dict[str, Any]) -> None:
+    """One ticket: its state, seat, PR, last handoff line, rulings, findings and comments."""
+    print(f"{t['id']}: {t['title']}")
+    print(f"  state: {t['state']}; seat: {t['seat'] or t['owner'] or 'none'}; PR: {t['pr'] or 'none'}")
+    if t["handoff"]:
+        print(f"  last handoff: {handoff_line(t)}")
+    for e in events:
+        if e["id"] == t["id"] and e["op"] in ("ruling", "finding"):
+            at = f" at {e['head']}" if e.get("head") else ""
+            print(f"  {e['op']}: {local(e['ts'])} {e['by']}: {e.get('text') or OP_TEXT[e['op']]}{at}")
+    st = store.store_for(run)
+    for c in st.comments(t["id"]) if st.pg else []:
+        print(f"  comment: {comment_text(c, '    ')}")
+
+
 def cmd_show(run: Path, args: argparse.Namespace) -> int:
     events, bad = read_events(run)
     tickets = fold(events)
+    if args.id is not None:
+        t = ticket(tickets, args.id)
+        if args.json:
+            print(json.dumps(t, indent=2, default=str))
+        else:
+            show_ticket(run, events, t)
+        return 0
     if args.json:
         print(
             json.dumps(
@@ -4033,24 +4231,47 @@ def cmd_cards(run: Path, args: argparse.Namespace) -> int:
     text = render_md(v)
     first = f"\n## {next(iter(headings().values()))} ("  # the ticket columns follow the cards
     print(text[text.index("## Report cards") : text.index(first)])
-    print("\n".join(round_gaps([p for p in v["prs"] if p["this_run"]], tickets)))
+    mine = store.store_for(run).run_id
+    since: dict[str, str] = {}  # ticket -> its first take in this run
+    for e in events:
+        if e["op"] == "take" and ours(e, mine):
+            since.setdefault(str(e["id"]), str(e.get("ts") or ""))
+    print("\n".join(round_gaps([p for p in v["prs"] if p["this_run"]], tickets, since)))
     return 0
 
 
-def round_gaps(prs: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]) -> list[str]:
+def after(ts: Any, start: datetime | None) -> bool:
+    """Whether time `ts` is at or after `start`; an unknown time counts as after."""
+    at = parse_ts(str(ts)) if ts else None
+    return at is None or start is None or at >= start
+
+
+def round_gaps(
+    prs: list[dict[str, Any]], tickets: dict[str, dict[str, Any]], since: dict[str, str] | None = None
+) -> list[str]:
     """The PRs with more review rounds on GitHub than the record has, one line each: a merged PR by
-    its stored outcome, an open one read from GitHub now."""
+    its stored outcome, an open one read from GitHub now. For a ticket first taken in this run at
+    `since[id]`, only the reviews of commits made since then count, against the rounds recorded since
+    then: an earlier run's rounds are not this run's to record. An outcome stored before its review
+    commits were dated counts them all."""
     missing, unread = [], []
     for p in prs:
-        t, github = tickets[p["id"]], 0
+        t, github, dates = tickets[p["id"]], 0, None
         if p["state"] == "merged":
             github = reviewed(t, p["pr"])
+            dates = t["merged_prs"].get(str(p["pr"]), {}).get("reviewed")
         elif p["state"] == "open":
             try:
-                github = pr_facts(int(p["pr"]), workdir(t), None)["rounds"]
+                facts = pr_facts(int(p["pr"]), workdir(t), None)
+                github, dates = facts["rounds"], facts.get("reviewed")
             except BoardError as e:
                 unread.append(f"Not compared with GitHub: PR {p['pr']} ({e})")
-        n = unrecorded(t, p["pr"], github)
+        start = parse_ts((since or {}).get(p["id"]) or "")
+        rec = len(recorded(t, p["pr"]))
+        if start and isinstance(dates, dict):
+            github = sum(after(d, start) for d in dates.values())
+            rec = sum(after(r.get("ts"), start) for r in recorded(t, p["pr"]))
+        n = max(0, github - 1 - rec)
         if n:
             missing.append(f"PR {p['pr']} ({p['id']}): {plural(n, 'round')} missing from the record")
     return (missing or [] if unread else missing or ["No rounds missing."]) + unread
@@ -4422,9 +4643,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     def command(name: str, help: str, seat: bool = True) -> argparse.ArgumentParser:
         c = sub.add_parser(name, help=help)
-        if (
-            seat
-        ):  # before or after the subcommand; SUPPRESS keeps a value given before it
+        # --run and --seat go before or after the subcommand; SUPPRESS keeps a value given before it
+        c.add_argument("--run", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        if seat:
             c.add_argument("--seat", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         return c
 
@@ -4488,6 +4709,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("why")
     c.add_argument("--defect", action="store_true", help="its work was wrong: costs the grade")
     c = command("ran", "run something for real in the ticket's worktree, and record it")
+    c.add_argument(
+        "--bg", action="store_true",
+        help="run it through `team.py bg`, which messages you when it ends (also right after ID)",
+    )  # fmt: skip
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
     c = command("norun", "nothing in this ticket can be run (orchestrator or the person)")
@@ -4512,7 +4737,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("text", help="one line: what the round was about")
     c = command("handoff", "a ticket's handoff; alone, the project issue's text", seat=False)
     c.add_argument("id", nargs="?")
-    c.add_argument("text", nargs="?", help="its state; what's left; the next step")
+    c.add_argument("text", nargs="?", help="its state; what's left; the next step; - reads it from stdin")
     c.add_argument("--seat", dest="of", help="with no ticket, the seat whose history to print")
     c = command("left", "what stops the team from ending; exit 1 while anything does")
     mode = c.add_mutually_exclusive_group()
@@ -4562,6 +4787,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("defect", nargs="?", help="a number from the list, or the class in a few words")
     c.add_argument("--new", metavar="WHY", help="a class not on the list: why it is different")
+    c.add_argument(
+        "--head", metavar="SHA",
+        help="the commit the review found it at (default: the worktree's HEAD, else the PR's head)",
+    )  # fmt: skip
     c = command("ruling", "the orchestrator's ruling on a ticket")
     c.add_argument("id")
     c.add_argument("kind", choices=["redesign"])
@@ -4589,12 +4818,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="BOT",
         help="do not wait for this review bot (repeatable): you judge it cannot review",
     )
-    for name, help in (
-        ("show", "print the board"),
-        ("cards", "print the report cards"),
-    ):
-        c = command(name, help, seat=False)
-        c.add_argument("--json", action="store_true")
+    c = command("show", "print the board, or one ticket", seat=False)
+    c.add_argument("id", nargs="?", help="print only this ticket")
+    c.add_argument("--json", action="store_true")
+    c = command("cards", "print the report cards", seat=False)
+    c.add_argument("--json", action="store_true")
     command("render", "rebuild board.md and board.html", seat=False)
     c = command(
         "recover", "worktrees with unfinished work, and the session that was in each"
