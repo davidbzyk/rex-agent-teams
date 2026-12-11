@@ -485,3 +485,15 @@ def test_a_lane_without_roster_b_starts_roster_a(tmp_path):
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == str(roster)
     assert 'roster=$(lane-roster "$(jq -r .roster /opt/lane/lane.json)")' in (HERE / "bin" / "lane-start").read_text()
+
+
+def test_every_seat_compacts_at_about_400k_tokens():
+    """Claude Code and Pi from the image's settings, Antigravity from a variable lane-start hands on."""
+    assert json.loads((HERE / "home/.claude/settings.json").read_text())["autoCompactWindow"] == 400_000
+    pi = json.loads((HERE / "home/.pi/agent/settings.json").read_text())["compaction"]["modelOverrides"]
+    seats = json.loads((HERE.parent / "lineups/mac-roster.json").read_text())["seats"]
+    for seat in (s for s in seats if s["cli"] == "pi"):
+        assert "--model deepseek/{model}" in seat["command"]
+        assert pi[f"deepseek/{seat['model']}"] == {"reserveTokens": 600_000}  # a 1M window, 600k kept free
+    assert "ENV AGY_CLI_AUTO_COMPACT_OVERRIDE=400000\n" in (HERE / "lane.dockerfile").read_text()
+    assert "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
