@@ -114,14 +114,15 @@ while IFS= read -r -d '' setup; do
     dir=$here/${setup%setup.sh}
     [[ -f $dir/package.json && -f $dir/pnpm-lock.yaml ]] || continue
     [[ -n $check ]] || (cd -- "$dir" && run_setup) >&2 || bad "failed: ${setup}"
-    # A node_modules folder proves nothing: a setup that failed halfway leaves one. Every pnpm writes .modules.yaml
-    # into its modules folder (node_modules unless modules-dir moves it) once an install completes, and a pnpm that
-    # has verify-deps-before-run also says, offline, whether what is installed still matches package.json and the
-    # lockfile (an older one ignores the setting).
-    modules=$(cd -- "$dir" && pnpm config get modules-dir 2>/dev/null) || modules=
-    [[ -n $modules && $modules != undefined ]] || modules=node_modules
-    [[ $modules == /* ]] || modules=$dir/$modules
-    [[ -f $modules/.modules.yaml ]] && (cd -- "$dir" && pnpm --config.verify-deps-before-run=error exec true) >/dev/null 2>&1 ||
+    # A node_modules folder proves nothing: a setup that failed halfway leaves one. pnpm itself says, offline, whether
+    # what is installed (in a workspace, at its root) matches package.json and the lockfile, through verify-deps-before-run,
+    # which pnpm 10 added; an older pnpm ignores the setting and would pass anything, so it is named instead.
+    version=$(cd -- "$dir" && pnpm --version 2>/dev/null) || version=
+    if [[ ${version%%.*} =~ ^[0-9]+$ ]] && ((${version%%.*} < 10)); then
+        bad "${setup%setup.sh} pins pnpm ${version}, older than 10, which cannot say whether it is installed"
+        continue
+    fi
+    (cd -- "$dir" && pnpm --config.verify-deps-before-run=error exec true) >/dev/null 2>&1 ||
         bad "${setup%setup.sh} is not installed as its pnpm-lock.yaml says; its setup.sh installs it"
 done < <(git ls-files -z -- '*setup.sh')
 

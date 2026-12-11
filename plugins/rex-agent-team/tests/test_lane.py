@@ -747,22 +747,12 @@ def test_a_failed_n_leaves_no_record_for_check(tmp_path):
     assert lane_ready(repo, env, "--check").returncode == 1
 
 
-def test_a_pnpm_that_ignores_verify_still_needs_a_finished_install(tmp_path):
+def test_a_pnpm_older_than_10_is_named_not_trusted(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
     assert lane_ready(repo, env).returncode == 0
-    (tmp_path / "bin/pnpm").write_text("#!/bin/bash\n[[ $1 != --version ]] || echo 10.32.1\n")  # ignores the setting
-    (repo / "tool/node_modules/.modules.yaml").unlink()  # an install that stopped halfway
+    (tmp_path / "bin/pnpm").write_text("#!/bin/bash\n[[ $1 != --version ]] || echo 9.15.0\n")  # ignores the setting
     run = lane_ready(repo, env, "--check")
-    assert "tool/ is not installed as its pnpm-lock.yaml says" in run.stderr
-
-
-def test_a_moved_modules_dir_is_where_the_finished_install_is_looked_for(tmp_path):
-    repo, env = repo_for_the_hook(tmp_path)
-    assert lane_ready(repo, env).returncode == 0
-    (repo / "tool/node_modules").rename(repo / "tool/deps")
-    pnpm = tmp_path / "bin/pnpm"
-    pnpm.write_text("#!/bin/bash\n[[ $1 != --version ]] || echo 10.32.1\n[[ $* != 'config get modules-dir' ]] || echo deps\n")
-    assert "tool/ is not installed" not in lane_ready(repo, env, "--check").stderr
+    assert run.returncode != 0 and "tool/ pins pnpm 9.15.0, older than 10" in run.stderr
 
 
 def test_check_does_not_read_the_makefile(tmp_path):
