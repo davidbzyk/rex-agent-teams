@@ -496,7 +496,8 @@ def test_the_browser_sign_ins_in_local_go_in_before_the_team_starts(tmp_path, sa
 
 def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
     (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
-    env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql') | {"TEAM_SEAT": "orchestrator"}
+    env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql', board="exit 0")
+    env |= {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path)}  # its bin/board: nothing left
     run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert "-v team=billing-board" in (tmp_path / "args").read_text()
@@ -902,3 +903,33 @@ def test_lane_repo_prepares_the_repo_when_it_is_run_by_a_relative_path(tmp_path)
     run = subprocess.run(["./lane-repo", f"file://{repo}"], cwd=HERE / "bin", check=False, env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert "lane-ready: ready for the pre-push hook" in run.stderr
+
+
+def test_lane_done_refuses_while_the_board_has_work_left(tmp_path):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    (tmp_path / "plugin" / "bin").mkdir(parents=True)
+    board = tmp_path / "plugin" / "bin" / "board"
+    board.write_text('#!/bin/bash\n[[ $* == "left --end" ]] && echo "- PR 7 (T2) is not merged" && exit 1\n')
+    board.chmod(0o755)
+    env = fake(tmp_path, psql=f"cat > {tmp_path}/sql") | {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path / "plugin")}
+    run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
+    assert run.returncode == 1 and "PR 7 (T2) is not merged" in run.stderr
+    assert not (tmp_path / "sql").exists()
+
+
+@pytest.mark.parametrize(
+    "check, says, board_calls",
+    [
+        ("echo 0", "the end was not recorded", ["left --end", "left --resume"]),
+        ("echo 1", "board stays closed", ["left --end"]),  # the insert committed after all
+        ("exit 2", "board stays closed", ["left --end"]),  # the note could not be checked
+    ],
+)
+def test_lane_done_opens_the_board_again_only_when_its_end_is_surely_not_recorded(tmp_path, check, says, board_calls):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    psql = f'q=$(cat); [[ $q == *"count(*)"* ]] || exit 3; {check}'
+    env = fake(tmp_path, psql=psql, board=f'echo "$*" >> {tmp_path}/board')
+    env |= {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path)}
+    run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
+    assert run.returncode == 1 and says in run.stderr
+    assert (tmp_path / "board").read_text().splitlines() == board_calls

@@ -1,6 +1,6 @@
 # Ending a lane
 
-**Usually you do nothing.** The team's brief tells it that the lane is temporary. When its work is finished, or you tell the orchestrator to wind down, it pushes its branches, puts a handoff in Linear or GitHub, and runs `lane-done`. It takes no arguments: `lane-done --help`, or anything else after it, prints its usage and leaves the lane up. Your Mac does the rest, in about two minutes:
+**Usually you do nothing.** The team's brief tells it that the lane is temporary. When its work is finished, or you tell the orchestrator to wind down, it pushes its branches, puts a handoff in Linear or GitHub, and runs `lane-done`. It refuses while `board left` names anything still open (a PR not merged, a ticket still taken, a started ticket with no handoff), and lists it. It takes no arguments: `lane-done --help`, or anything else after it, prints its usage and leaves the lane up. Your Mac does the rest, in about two minutes:
 
 1. Saves each Rex pane's screen and scrollback that it can read, then stops the team, so the logs stop changing. A pane it cannot read is left out, and doesn't stop the lane being saved and deleted.
 2. Copies every seat's session logs, the panes, the run folder, and any work that was not pushed.
