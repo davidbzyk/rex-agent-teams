@@ -1033,8 +1033,10 @@ def cmd_send(
         )
         # A seat's report to an orchestrator that is not Claude waits for it, never refused for its
         # turn, while a minder is there to send it; the minder's delivery of a held one (--held)
-        # leaves it held, with its age, instead.
-        wait = args.when_idle or (agent.role == "orchestrator" and not args.held and minded(run))
+        # leaves it held, with its age, instead. Not the run's scripts' notes: they come again, so
+        # held they would stack, and the minder's count would call its own notes late.
+        report = agent.role == "orchestrator" and sender not in HELPERS and not args.held
+        wait = args.when_idle or (report and minded(run))
         state = check_pane(tmux, agent, args.force, queue_ok=queue_ok or wait)
         if wait and not (queue_ok or args.force) and state in ("busy", "blocked"):
             row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}

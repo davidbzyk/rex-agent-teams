@@ -1249,6 +1249,7 @@ def test_a_report_to_a_busy_orchestrator_that_is_not_claude_waits_for_it_and_kee
     assert not (env.run / ht.WHEN_IDLE).exists()
     (env.run / "locks").mkdir(exist_ok=True)
     (env.run / "locks" / "minder.lock").write_text(f"{os.getpid()}\n")  # as a running minder leaves it
+    assert team(env, "send", "orchestrator", "Minder counts: 1.", "--from", "minder") == 1  # it comes again: never stacked
     assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 0  # no --when-idle
     assert "held for orchestrator" in capsys.readouterr().out and keys(env) == []
     (held,) = (env.run / ht.WHEN_IDLE).glob("*/*.json")
