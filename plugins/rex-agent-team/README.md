@@ -158,6 +158,8 @@ Name a lane after its board: the name is the team's. A lane starts with the boar
 
 When a lane ends, the Mac saves it as a run in a folder named for the lane: `~/.local/share/rex-lanes/<lane>/<date>-<time>-<id>/`, where `<id>` is the first 8 characters of the orchestrator's session id (the VM id's last 8 when none ran). Each run's `run.json` gives the lane, the session (null when none ran), the VM and the save time, so a tool reading saved lanes takes the lane from there, and a lane's runs sort oldest first. Folders saved before this layout stay where they are. [Ending a lane](docker-sandbox-environments/docs/ending.md#what-is-saved) lists what a run holds. The last step of a save is a row in the `saved` table of the Mac's `lanes` database, which notifies Postgres channel `run_saved`, so a listener such as trace-to-skill learns of each run as it lands.
 
+While a lane runs, `lane-usage` writes a line every 15 seconds to `.local/state/rex-agent-team/usage.tsv`, which each run keeps: the 1-minute load, the CPUs, the memory available and in all, the swap used, the processes killed for memory and the share of time spent waiting on memory. Read it to choose the VM size (`LANE_CPUS` and `LANE_MEMORY` in `.env`, one of Docker's shapes) before the next `./build && ./lane upload`.
+
 Paste the address it prints into the Rex app (Shift-Cmd-P, Add Remote Host…), then use `/rex-agent-team:start-team` in the `orchestrator` pane. Setup, logins and fixes are in [cloud lanes](docker-sandbox-environments/README.md).
 
 ### Plan a big change first

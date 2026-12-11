@@ -634,6 +634,73 @@ def test_a_lane_without_roster_b_starts_roster_a(tmp_path):
     assert 'roster=$(lane-roster "$(jq -r .roster /opt/lane/lane.json)")' in (HERE / "bin" / "lane-start").read_text()
 
 
+def usage_root(tmp):
+    """A VM's /proc and /dev/shm: 8 GiB, 2 of them available, 512 MiB of swap used, two processes killed since boot."""
+    proc = tmp / "root" / "proc"
+    (proc / "pressure").mkdir(parents=True)
+    (tmp / "root" / "dev" / "shm").mkdir(parents=True)
+    (proc / "loadavg").write_text("3.50 2.00 1.00 2/300 4242\n")
+    (proc / "meminfo").write_text(
+        "MemTotal:        8388608 kB\nMemFree:          524288 kB\nMemAvailable:    2097152 kB\n"
+        "SwapTotal:       1048576 kB\nSwapFree:         524288 kB\n"
+    )
+    (proc / "vmstat").write_text("pgfault 99\noom_kill 2\n")
+    (proc / "pressure" / "memory").write_text("some avg10=1.25 avg60=0.50 avg300=0.10 total=9\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+    return tmp / "root"
+
+
+def test_the_usage_sampler_writes_the_vms_readings_and_the_kills_since_it_started(tmp_path):
+    root = usage_root(tmp_path)
+    # Three more processes are killed for memory after the first line, and the second line is the last.
+    sleep = f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept; echo "oom_kill 5" > {root}/proc/vmstat'
+    env = fake(tmp_path, sleep=sleep) | {"LANE_ROOT": str(root)}
+    run = subprocess.run([HERE / "bin" / "lane-usage"], env=env, capture_output=True, text=True, timeout=5)
+    head, *rows = (tmp_path / ".local/state/rex-agent-team/usage.tsv").read_text().splitlines()
+    assert head.split("\t")[1:] == ["load1", "cpus", "mem_available_mib", "mem_total_mib", "swap_used_mib", "oom_kills", "mem_wait_avg10"]
+    assert len(rows) == 2, run.stderr
+    for row, kills in zip(rows, ("0", "3")):
+        when, load, cpus, *rest = row.split("\t")
+        assert datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ") and load == "3.50" and int(cpus) > 0
+        assert rest == ["2048", "8192", "512", kills, "1.25"]
+
+
+def test_one_usage_sampler_runs_and_the_save_stops_it_and_nothing_else(tmp_path):
+    """A sampler still writing when the save takes its checksums would make the Mac's copy fail its check."""
+    root = usage_root(tmp_path)
+    env = fake(tmp_path, sleep="exec /bin/sleep 0.05") | {"LANE_ROOT": str(root)}
+    usage, pid = tmp_path / ".local/state/rex-agent-team/usage.tsv", root / "dev/shm/lane-usage.pid"
+    started = [subprocess.Popen([HERE / "bin" / "lane-usage"], env=env) for _ in range(4)]  # at once
+    # Bash running another file named lane-usage, in its own group so its sleep goes with it.
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere/lane-usage").write_text("sleep 30; :\n")
+    other = subprocess.Popen(["/bin/bash", tmp_path / "elsewhere/lane-usage"], start_new_session=True)
+    try:
+        while len(usage.read_text().splitlines() if usage.exists() else []) < 3:
+            assert any(p.poll() is None for p in started), "no sampler is running"
+        (sampler,) = [p for p in started if p.poll() is None]
+        assert all(p.wait(timeout=5) == 0 for p in started if p is not sampler)
+        assert pid.read_text().split()[0] == str(sampler.pid)
+        assert subprocess.run([HERE / "bin" / "lane-usage", "--stop"], env=env, timeout=5).returncode == 0
+        sampler.wait(timeout=5)
+        # The next start after a stop runs again.
+        again = subprocess.Popen([HERE / "bin" / "lane-usage"], env=env)
+        while not pid.exists() or pid.read_text().split()[:1] != [str(again.pid)]:
+            assert again.poll() is None
+        again.kill()
+        again.wait()
+        # An id left by a sampler that died may belong to another process by now, even one running a lane-usage.
+        pid.write_text(f"{other.pid} Thu Jan 1 00:00:00 2026\n")
+        assert subprocess.run([HERE / "bin" / "lane-usage", "--stop"], env=env, timeout=5).returncode == 0
+        assert other.poll() is None
+    finally:
+        for p in started:
+            p.kill()
+        os.killpg(other.pid, 9)
+    pack = (HERE / "sync" / "pack.sh").read_text()
+    assert -1 < pack.index("lane-usage --stop") < pack.index("sha256sum")
+    assert "nohup lane-usage " in (HERE / "bin" / "lane-start").read_text()
+
+
 def test_every_seat_compacts_at_about_400k_tokens():
     """Claude Code and Pi from the image's settings, Antigravity from a variable lane-start hands on."""
     assert json.loads((HERE / "home/.claude/settings.json").read_text())["autoCompactWindow"] == 400_000

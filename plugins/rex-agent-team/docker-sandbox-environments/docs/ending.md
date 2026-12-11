@@ -32,6 +32,7 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 |---|---|
 | `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.pi/` | each CLI's session logs |
 | `.local/state/rex-agent-team/` | the run folder: plans, handoffs, messages |
+| `.local/state/rex-agent-team/usage.tsv` | how busy the VM was, every 15 seconds: load, CPUs, memory available, swap, processes killed for memory and the share of time spent waiting on memory, to tell whether a smaller VM (`LANE_CPUS`, `LANE_MEMORY`) would do |
 | `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
 | `lane-saved/panes/` | each Rex pane that could be read, as HTML, named by its seat's window, as it looked before the team stopped |
 | `atif/` | the converted logs |
