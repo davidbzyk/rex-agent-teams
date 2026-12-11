@@ -121,13 +121,19 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     unboard "$vm"
     echo "Deleted $lane"
     # LANE_CONVERT: a command that turns a folder of session logs into ATIF, as trace-to-skill's convert does.
-    [[ -n ${LANE_CONVERT-} ]] || exit 0
-    cd /  # not in the copy, where a file the lane made could be loaded as code
-    for logs in .claude/projects .codex/sessions .pi/agent/sessions .grok/agent-host/projects; do
-        [[ ! -d $dir/$logs ]] || eval "$LANE_CONVERT \"\$dir/\$logs\" --all --out \"\$dir/atif/\${logs//[.\\/]/}\"" >>"$dir/convert.log" 2>&1 </dev/null ||
-            echo "lane: could not convert $dir/$logs (see convert.log there)" >&2
-    done
-    [[ ! -d $dir/atif ]] || echo "Converted its logs to ATIF in $dir/atif"
+    if [[ -n ${LANE_CONVERT-} ]]; then
+        cd /  # not in the copy, where a file the lane made could be loaded as code
+        for logs in .claude/projects .codex/sessions .pi/agent/sessions .grok/agent-host/projects; do
+            [[ ! -d $dir/$logs ]] || eval "$LANE_CONVERT \"\$dir/\$logs\" --all --out \"\$dir/atif/\${logs//[.\\/]/}\"" >>"$dir/convert.log" 2>&1 </dev/null ||
+                echo "lane: could not convert $dir/$logs (see convert.log there)" >&2
+        done
+        [[ ! -d $dir/atif ]] || echo "Converted its logs to ATIF in $dir/atif"
+    fi
+    # Last, once the run is all there: its row in saved, whose trigger wakes trace-to-skill (channel run_saved).
+    # The session logs are the run; a listener converts them itself, so atif/ (LANE_CONVERT) is not waited for.
+    psql -XqAt -v ON_ERROR_STOP=1 -v vm="$vm" -v lane="$lane" -v folder="$dir" -d "$db" \
+        <<<"insert into saved (vm, lane, folder) values (:'vm', :'lane', :'folder')" ||
+        echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
 poke() {  # <lane> <vm id> <text>: type a line to the lane's orchestrator, as ./watch does

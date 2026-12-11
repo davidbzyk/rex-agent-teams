@@ -38,3 +38,21 @@ create or replace view comments as
 create or replace view events as
     select l.name as lane, r.vm, (r.key)::bigint as n, r.row->'body' as body
     from record r join lane l using (vm) where r.tbl = 'events';
+-- One row per saved run, written by end() once the run's folder is in place (and its logs converted), and a
+-- notification on channel run_saved that wakes trace-to-skill to refine from it. The row is the record: a reader that
+-- was not listening catches up from it. Matches trace-to-skill's sql/run_saved.sql.
+create table if not exists saved (
+    id bigserial primary key,
+    vm text,
+    lane text not null,
+    folder text not null,
+    saved_at timestamptz not null default now()
+);
+create index if not exists saved_saved_at on saved (saved_at);
+create or replace function saved_notify() returns trigger as $$
+begin
+    perform pg_notify('run_saved', row_to_json(new)::text);
+    return new;
+end;
+$$ language plpgsql;
+create or replace trigger saved_notify after insert on saved for each row execute function saved_notify();

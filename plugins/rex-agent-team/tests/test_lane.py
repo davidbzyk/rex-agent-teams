@@ -58,17 +58,19 @@ STAMP = "2026-01-05-090653"
 DATE = f'[[ $1 != "+%F-%H%M%S %FT%T%z" ]] || {{ echo "{STAMP} 2026-01-05T09:06:53+0000"; exit; }}; exec /bin/date "$@"'
 
 
-def end(tmp, tgz, ssh_exit=0, **more):
-    """Run ./lane rm, saying no to "Delete anyway?", and return what it asked Docker to delete."""
+def end(tmp, tgz, ssh_exit=0, lane_env=None, **more):
+    """Run ./lane rm, saying no to "Delete anyway?", and return what it asked Docker to delete.
+    Each saved row it writes is a line in tmp/events; a tmp/rows-fail file makes that write fail."""
     lane_in(tmp)
     (tmp / "tgz").write_bytes(tgz)
     env = fake(
         tmp,
         sbx=f'echo "$*" >> {tmp}/sbx; [[ $* != *"ls --json"* ]] || echo \'[{{"name": "x", "id": "sbx_1"}}]\'',
         ssh=f'[[ $* != *"bash -s" ]] || cat {tmp}/tgz; cat >/dev/null; exit {ssh_exit}',
-        psql='q=$(cat); [[ $q != *"count(*)"* ]] || echo 5',
+        psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *"insert into saved"* ]] || '
+             f'{{ [[ ! -e {tmp}/rows-fail ]] || exit 1; echo "saved $*" >> {tmp}/events; }}',
         createdb="", rex="", pkill="", date=DATE, **more,
-    )  # fmt: skip
+    ) | (lane_env or {})  # fmt: skip
     run = subprocess.run([tmp / "lane", "rm", "x"], check=False, input="y\nn\n", env=env, capture_output=True, text=True)
     return [c for c in (tmp / "sbx").read_text().splitlines() if " rm " in c], run
 
@@ -116,6 +118,26 @@ def test_a_save_whose_run_name_is_taken_leaves_the_lane_up(tmp_path):
     assert not deleted
     assert "is already there" in run.stderr
     assert list(taken.iterdir()) == []
+    assert not (tmp_path / "events").exists()  # nothing is announced for a run that was not saved
+
+
+def test_a_saved_run_is_announced_in_its_row_once_its_logs_are_converted(tmp_path):
+    """trace-to-skill wakes on the row, so the run's folder must be complete when it lands."""
+    convert = f'echo "convert $1" >> {tmp_path}/events'
+    deleted, run = end(tmp_path, copy_of(GOOD), lane_env={"LANE_CONVERT": "convert"}, convert=convert)
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    kept = tmp_path / "saved" / "x" / f"{STAMP}-sbx_1"
+    convert, row = (tmp_path / "events").read_text().splitlines()
+    assert convert == f"convert {kept}/.claude/projects"
+    assert row.startswith("saved ") and f"folder={kept} " in row and "lane=x " in row and "vm=sbx_1 " in row
+
+
+def test_a_run_whose_row_cannot_be_written_is_still_saved_and_says_so(tmp_path):
+    (tmp_path / "rows-fail").touch()
+    deleted, run = end(tmp_path, copy_of(GOOD))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    assert "nothing listening on run_saved was told" in run.stderr
+    assert (tmp_path / "saved" / "x" / f"{STAMP}-sbx_1" / LOG).read_bytes() == b"log"
 
 
 def test_a_save_waits_while_another_save_holds_the_lock(tmp_path):
