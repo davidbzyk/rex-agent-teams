@@ -2350,8 +2350,11 @@ def pick_up_here(run: Path) -> str:
 
 def pr_state(run: Path, t: dict[str, Any]) -> str | None:
     """GitHub's state of ticket `t`'s PR (OPEN, CLOSED or MERGED), or None when it cannot be read.
-    The repo is found as pr_checked finds it; with none known, gh would read whatever repo the
-    caller stands in, so that is unreadable too."""
+    The repo is the ticket's worktree's, else the run's home for a ticket that never named one; a
+    named worktree that is gone leaves the repo unknown (the PR may be in another repo), and with
+    none known gh would read whatever repo the caller stands in, so both are unreadable."""
+    if t["worktree"] and not workdir(t):
+        return None
     home = str(roster_file(run).get("dir") or "")
     cwd = workdir(t) or (home if home and Path(home).is_dir() else None)
     if cwd is None and not os.environ.get("GH_REPO"):
@@ -2370,7 +2373,8 @@ PICK_UPS = ("add", "take", "reassign", "reopen")
 def run_attempts(events: list[dict[str, Any]], run_id: str | None) -> tuple[set[str], set[str]]:
     """The ids of this run's tickets (their newest pick-up was in this run: an earlier run's are
     not this team's), and of those whose handoff covers the latest attempt (written after the
-    ticket was last taken, by event order, as times are kept only to the second)."""
+    ticket was last taken or reopened, by event order, as times are kept only to the second, and
+    in this run: an earlier run's handoff describes that run's work)."""
     picked: dict[str, dict[str, Any]] = {}
     taken: dict[str, int] = {}
     handed: dict[str, int] = {}
@@ -2378,9 +2382,9 @@ def run_attempts(events: list[dict[str, Any]], run_id: str | None) -> tuple[set[
         tid = str(e["id"])
         if e["op"] in PICK_UPS:
             picked[tid] = e
-        if e["op"] in ("take", "reassign"):
+        if e["op"] in ("take", "reassign", "reopen"):
             taken[tid] = i
-        elif e["op"] == "handoff":
+        elif e["op"] == "handoff" and ours(e, run_id):
             handed[tid] = i
     mine = {tid for tid, e in picked.items() if ours(e, run_id)}
     return mine, {tid for tid, i in handed.items() if i > taken.get(tid, -1)}
@@ -2429,11 +2433,16 @@ def cmd_left(run: Path, args: argparse.Namespace) -> int:
     read may hold a ticket in flight, so any unreadable record refuses too. With --end, the check
     holds the board lock and, when nothing is left, closes the board to changes in the same hold,
     so no seat can start work between the check and the lane's end. --resume opens it again, for
-    when the lane could not be ended after all."""
+    when the lane could not be ended after all. Both are the orchestrator's or the person's, and
+    --end refuses a board already closed, so a second `lane-done` stops before it closes anything
+    and its reopen can only undo its own close."""
     if not run.is_dir() or not (run / "agents.json").exists() and not (run / "store.json").exists():
         raise BoardError(f"run folder {run} is missing or holds no run, so what is left is unknown")
+    if args.end or args.resume:
+        chief(seat_of(args, run), "end the board or open it again")
     if args.resume:
-        ended_marker(run).unlink(missing_ok=True)
+        with locked(run):
+            ended_marker(run).unlink(missing_ok=True)
         print("the board takes changes again")
         return 0
 
@@ -2448,6 +2457,8 @@ def cmd_left(run: Path, args: argparse.Namespace) -> int:
     if not args.end:
         return check()
     with locked(run):
+        if ended_marker(run).exists():
+            raise BoardError("the board is already closed (another `lane-done`?); `board left --resume` opens it")
         code = check()
         if code == 0:
             ended_marker(run).write_text(now() + "\n")
@@ -4503,7 +4514,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id", nargs="?")
     c.add_argument("text", nargs="?", help="its state; what's left; the next step")
     c.add_argument("--seat", dest="of", help="with no ticket, the seat whose history to print")
-    c = command("left", "what stops the team from ending; exit 1 while anything does", seat=False)
+    c = command("left", "what stops the team from ending; exit 1 while anything does")
     c.add_argument("--end", action="store_true", help="when nothing is left, close the board to changes")
     c.add_argument("--resume", action="store_true", help="open a board that --end closed")
     c = command("comment", "comment on a ticket (Postgres runs)")

@@ -19,8 +19,11 @@ insert into notes (team, key, value, by) values (:'team', 'lane-done', 'true', '
     on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();
 SQL
 then  # the lane stays up, so its board must take work again
-    "${LANE_PLUGIN:-/opt/lane/plugin}/bin/board" left --resume >&2 || true
-    echo "lane-done: the end was not recorded, so the lane stays up and its board is open again" >&2
+    if "${LANE_PLUGIN:-/opt/lane/plugin}/bin/board" left --resume >&2; then
+        echo "lane-done: the end was not recorded, so the lane stays up and its board is open again" >&2
+    else
+        echo "lane-done: the end was not recorded and the board could not be opened again: run \`board left --resume\`" >&2
+    fi
     exit 1
 fi
 echo "Signalled. The Mac will save everything and delete this lane in a couple of minutes. Stop here."

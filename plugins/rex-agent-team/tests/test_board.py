@@ -1821,12 +1821,12 @@ def test_left_holds_a_done_ticket_whose_pr_is_not_closed(run, monkeypatch, capsy
 def test_left_end_closes_the_board_to_changes_only_when_nothing_is_left(run, capsys):
     b(run, "add", "in hand", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
-    assert b(run, "left", "--end") == 1
+    assert b(run, "left", "--end", "--seat", "user") == 1
     assert not board.ended_marker(run).exists()
     b(run, "drop", "T1", "out of time", "--seat", "agent1")
     b(run, "handoff", "T1", "red test; the fix; next seat", "--seat", "agent1")
     capsys.readouterr()
-    assert b(run, "left", "--end") == 0
+    assert b(run, "left", "--end", "--seat", "user") == 0
     assert b(run, "take", "T1", "--seat", "agent4") == 1
     assert "the team has ended" in capsys.readouterr().err
 
@@ -1838,7 +1838,7 @@ def test_a_pr_with_no_known_repo_is_unreadable_not_read_from_the_callers_checkou
 
 
 def test_left_refuses_a_run_folder_that_is_missing(tmp_path, capsys):
-    assert b(tmp_path / "gone", "left", "--end") != 0
+    assert b(tmp_path / "gone", "left", "--end", "--seat", "user") != 0
     assert "holds no run" in capsys.readouterr().err
     assert not (tmp_path / "gone").exists()
 
@@ -1854,11 +1854,11 @@ def test_a_comment_is_refused_once_the_team_has_ended(run, monkeypatch):
     saved = []
     monkeypatch.setattr(board, "pg_store", lambda run: type("S", (), {"append_comment": lambda *a: saved.append(a)})())
     b(run, "add", "anything", "--seat", "user")
-    b(run, "left", "--end")
+    b(run, "left", "--end", "--seat", "user")
     with pytest.raises(board.BoardError, match="the team has ended"):
         board.add_comment(run, "user", "T1", "one more thing")
     assert not saved
-    assert b(run, "left", "--resume") == 0
+    assert b(run, "left", "--resume", "--seat", "user") == 0
     board.add_comment(run, "user", "T1", "one more thing")
     assert len(saved) == 1
 
@@ -1886,7 +1886,38 @@ def test_left_end_closes_only_its_own_run(tmp_path, monkeypatch, capsys):
             return lock
 
     monkeypatch.setattr(board.store, "store_for", SharedLock)
-    assert b(runs[0], "left", "--end") == 0
+    assert b(runs[0], "left", "--end", "--seat", "user") == 0
     assert (runs[0] / "ended").exists()
     assert b(runs[1], "add", "next run's work", "--seat", "user") == 0
     assert not (tmp_path / "team" / "ended").exists()
+
+
+def test_only_the_orchestrator_or_the_person_ends_the_board_and_only_once(run, capsys):
+    b(run, "add", "anything", "--seat", "user")
+    assert b(run, "left", "--end", "--seat", "agent1") != 0
+    assert not board.ended_marker(run).exists()
+    assert b(run, "left", "--end", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "left", "--end", "--seat", "orchestrator") != 0
+    assert "already closed" in capsys.readouterr().err
+    assert b(run, "left", "--resume", "--seat", "agent1") != 0
+    assert board.ended_marker(run).exists()
+
+
+def test_a_pr_whose_named_worktree_is_gone_is_unreadable(run, monkeypatch, tmp_path):
+    monkeypatch.setattr(board, "gh_graphql", lambda *a: pytest.fail("asked GitHub about another repo's PR"))
+    assert board.pr_state(run, {"pr": 12, "worktree": str(tmp_path / "removed")}) is None
+
+
+def test_a_handoff_counts_only_after_the_last_reopen_and_only_from_this_run():
+    events = [
+        {"op": "add", "id": "T1", "run_id": "r1"},
+        {"op": "take", "id": "T1", "run_id": "r1"},
+        {"op": "handoff", "id": "T1", "run_id": "r1"},
+        {"op": "reopen", "id": "T1", "run_id": "r2"},
+    ]
+    mine, handed = board.run_attempts(events, "r2")
+    assert mine == {"T1"} and handed == set()
+    late = {"op": "handoff", "id": "T1", "run_id": "r1"}  # an earlier run's, written after
+    assert board.run_attempts([*events, late], "r2")[1] == set()
+    assert board.run_attempts([*events, {**late, "run_id": "r2"}], "r2")[1] == {"T1"}
