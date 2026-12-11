@@ -245,7 +245,7 @@ def test_a_lane_joins_the_network_of_your_own_proxy(tmp_path):
     (start,) = [c for c in did.split("\n> ") if "lane-start" in c]
     assert join.endswith(" x box.example.ts.net\ntskey-auth-x")
     assert "export LANE_PROXY=https://box.example.ts.net:8317\nexport LANE_PROXY_KEY=client\n" in start
-    assert "tskey" not in start
+    assert "tskey" not in start and "stand-in" not in start  # the proxy answers every agent: no logins go in
     assert did.index("lane-join") < did.index("lane-start")
 
 
@@ -443,11 +443,31 @@ def test_roster_b_goes_in_with_the_settings_and_a_missing_one_starts_nothing(tmp
     assert "create" not in did  # no lane, no credits
 
 
-def test_roster_b_goes_over_roster_a_for_the_orchestrator_and_keeps_its_seats(tmp_path):
-    a = json.loads((HERE.parent / "lineups" / "mac-roster.json").read_text())
-    b = (HERE / "rosters" / "b.json").read_text()
-    out = subprocess.run(["jq", "--argjson", "b", b, ". * $b", HERE.parent / "lineups" / "mac-roster.json"],
-                         check=True, capture_output=True, text=True).stdout  # fmt: skip
-    merged = json.loads(out)
-    assert merged["orchestrator"]["cli"] == "agy" and merged["seats"] == a["seats"]
-    assert "jq --argjson b \"$LANE_ROSTER_JSON\" '. * $b'" in (HERE / "bin" / "lane-start").read_text()
+@pytest.mark.parametrize("proxy", [False, True], ids=["roster B", "roster B through your proxy"])
+def test_roster_b_goes_over_roster_a_for_the_orchestrator_and_keeps_its_seats(tmp_path, proxy):
+    roster = HERE.parent / "lineups" / "mac-roster.json"
+    a = json.loads(roster.read_text())
+    env = fake(tmp_path, sudo=f"cat > {tmp_path}/etc-codex")
+    env |= {"PATH": f"{env['PATH']}:{HERE / 'bin'}", "LANE_ROSTER_JSON": (HERE / "rosters" / "b.json").read_text()}
+    if proxy:
+        env |= {"LANE_PROXY": "https://box.example.ts.net:8317", "LANE_PROXY_KEY": "client"}
+        (tmp_path / ".gemini/antigravity-cli").mkdir(parents=True)
+        (tmp_path / ".gemini/antigravity-cli/settings.json").write_text("{}")
+        (tmp_path / ".grok").mkdir()
+        (tmp_path / ".grok/config.toml").write_text("")
+    run = subprocess.run([HERE / "bin" / "lane-roster", roster], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+
+    used = json.loads(Path(run.stdout.strip()).read_text())
+    model = "gemini-api://{model}" if proxy else "{model}"
+    assert used["orchestrator"]["command"] == f"agy --dangerously-skip-permissions --model {model}"
+    assert [s["model_window"] for s in used["seats"]] == [s["model_window"] for s in a["seats"]]
+    assert run.stdout.strip().endswith(".lane-roster.json" if proxy else ".lane-roster-b.json")
+
+
+def test_a_lane_without_roster_b_starts_roster_a(tmp_path):
+    roster = HERE.parent / "lineups" / "mac-roster.json"
+    run = subprocess.run([HERE / "bin" / "lane-roster", roster], env=fake(tmp_path), capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == str(roster)
+    assert 'roster=$(lane-roster "$(jq -r .roster /opt/lane/lane.json)")' in (HERE / "bin" / "lane-start").read_text()

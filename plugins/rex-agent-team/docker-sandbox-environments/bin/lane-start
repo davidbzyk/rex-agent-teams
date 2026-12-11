@@ -48,16 +48,7 @@ if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
     done
     rm -r -- "$certs"
 fi
-roster=$(jq -r .roster /opt/lane/lane.json)
-# LANE_ROSTER_JSON, from ./lane's LANE_ROSTER: roster B, over roster A, field by field (a list it names is whole).
-if [[ -n ${LANE_ROSTER_JSON-} ]]; then
-    jq --argjson b "$LANE_ROSTER_JSON" '. * $b' "$roster" > ~/.lane-roster-b.json
-    roster=~/.lane-roster-b.json
-fi
-if [[ -n ${LANE_PROXY-} ]]; then
-    lane-proxy "$roster"
-    roster=~/.lane-roster.json
-fi
+roster=$(lane-roster "$(jq -r .roster /opt/lane/lane.json)")
 grep -qxF '. ~/.lane-env' /etc/sandbox-persistent.sh || echo '. ~/.lane-env' >> /etc/sandbox-persistent.sh
 # Linear and whatever else the lane was created with, through Docker's gateway, which holds their logins.
 if [[ -n ${MCP_GATEWAY_URL-} ]]; then
