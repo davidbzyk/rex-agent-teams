@@ -1804,7 +1804,9 @@ def test_left_needs_a_new_handoff_once_handed_off_work_is_taken_again(run, monke
     assert "T1 has no handoff" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("state, says", [("OPEN", "is still open"), (None, "could not be read")])
+@pytest.mark.parametrize(
+    "state, says", [("OPEN", "is still open"), ("MERGED", "merged with no outcome recorded"), (None, "could not be read")]
+)
 def test_left_holds_a_done_ticket_whose_pr_is_not_closed(run, monkeypatch, capsys, state, says):
     monkeypatch.setattr(board, "pr_state", lambda run, t: state)
     b(run, "add", "gave up", "--seat", "user")
@@ -1859,3 +1861,32 @@ def test_a_comment_is_refused_once_the_team_has_ended(run, monkeypatch):
     assert b(run, "left", "--resume") == 0
     board.add_comment(run, "user", "T1", "one more thing")
     assert len(saved) == 1
+
+
+def test_left_end_closes_only_its_own_run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    runs = []
+    for name in ("first", "second"):
+        r = tmp_path / name
+        r.mkdir()
+        (r / "agents.json").write_text(json.dumps(ROSTER))
+        runs.append(r)
+    lock = tmp_path / "team" / "board.lock"  # a Postgres team's runs share one lock
+    lock.parent.mkdir()
+    real = board.store.store_for
+
+    class SharedLock:
+        def __init__(self, run):
+            self.real = real(run)
+
+        def __getattr__(self, name):
+            return getattr(self.real, name)
+
+        def lock_path(self):
+            return lock
+
+    monkeypatch.setattr(board.store, "store_for", SharedLock)
+    assert b(runs[0], "left", "--end") == 0
+    assert (runs[0] / "ended").exists()
+    assert b(runs[1], "add", "next run's work", "--seat", "user") == 0
+    assert not (tmp_path / "team" / "ended").exists()

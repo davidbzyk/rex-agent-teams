@@ -2397,9 +2397,13 @@ def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
     out = []
     for t in sorted((tickets[tid] for tid in mine if tid in tickets), key=lambda t: t["order"]):
         if t["state"] == "done":
-            if t["pr"] and not merged_pr(t) and (state := pr_state(run, t)) not in ("CLOSED", "MERGED"):
-                why = "is still open" if state == "OPEN" else "could not be read from GitHub"
-                out.append(f"PR {t['pr']} ({t['id']}) {why} though the ticket is done: close it or merge it")
+            # only a PR closed unmerged needs no outcome; a merged one is graded by `board outcome`
+            if t["pr"] and not merged_pr(t) and (state := pr_state(run, t)) != "CLOSED":
+                why = {
+                    "OPEN": "is still open though the ticket is done: close it or merge it",
+                    "MERGED": f"merged with no outcome recorded: `board outcome {t['id']}`",
+                }.get(str(state), "could not be read from GitHub though the ticket is done")
+                out.append(f"PR {t['pr']} ({t['id']}) {why}")
             continue
         if t["pr"] and not merged_pr(t):
             out.append(
@@ -2415,8 +2419,9 @@ def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
 
 
 def ended_marker(run: Path) -> Path:
-    """Written by `left --end` once nothing is left; while it exists, the board takes no change."""
-    return store.store_for(run).lock_path().parent / "ended"
+    """Written by `left --end` once nothing is left; while it exists, this run's board takes no
+    change. It lives in the run folder: a team's runs share the board lock, not their end."""
+    return run / "ended"
 
 
 def cmd_left(run: Path, args: argparse.Namespace) -> int:
