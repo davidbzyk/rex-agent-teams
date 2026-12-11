@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import fcntl
 import itertools
 import json
 import os
 import shutil
 import stat
-import subprocess
 import sys
 from pathlib import Path
 
@@ -1249,11 +1249,11 @@ def test_a_report_to_a_busy_orchestrator_that_is_not_claude_waits_for_it_and_kee
     assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 1  # no minder to send it later
     assert not (env.run / ht.WHEN_IDLE).exists()
     (env.run / "locks").mkdir(exist_ok=True)
-    (env.run / "locks" / "minder.lock").write_text(f"{os.getpid()}\n")  # a pid the minder left, now another's
+    (env.run / "locks" / "minder.lock").touch()  # a minder ran here, and is gone
     assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 1
-    up = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "minder.py", "--run", str(env.run)])
-    (env.run / "locks" / "minder.lock").write_text(f"{up.pid}\n")  # as a running minder leaves it
-    request.addfinalizer(up.kill)
+    up = (env.run / "locks" / "minder.lock").open("a")
+    request.addfinalizer(up.close)
+    fcntl.flock(up, fcntl.LOCK_EX | fcntl.LOCK_NB)  # as a running minder holds it
     assert team(env, "send", "orchestrator", "Minder counts: 1.", "--from", "minder") == 1  # it comes again: never stacked
     assert team(env, "send", "orchestrator", "plan ready T1", "--from", "agent1") == 0  # no --when-idle
     assert "held for orchestrator" in capsys.readouterr().out and keys(env) == []

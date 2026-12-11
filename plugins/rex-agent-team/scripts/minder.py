@@ -257,14 +257,15 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.pop("GH_REPO", None)  # gh would read that repo's PRs, whichever folder it is asked in
     (run / "locks").mkdir(exist_ok=True)
     with (run / "locks" / "minder.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        for _ in range(10):  # team.py's minded() holds it for a moment: wait that out
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(0.02)
+        else:
             print(f"{run.name}: already minded")
             return 0
-        lock.truncate(0)  # its pid, for team.py's minded()
-        lock.write(f"{os.getpid()}\n")
-        lock.flush()
         nagged = time.monotonic()
         while run.is_dir():
             try:
