@@ -11,6 +11,7 @@
 | `invalid key` from Tailscale, as `./lane up` runs | The auth key expired, or was made for one use | `./lane rm <lane>`, as it is billing. Put a new key in `LANE_TAILSCALE_KEY` and start again |
 | `lane-join: this lane cannot see ...` | Tailscale does not let lanes reach the proxy | `./lane rm <lane>`, as it is billing. Check `LANE_PROXY` and the `tag:lanes` rule in your [access controls](../README.md#your-own-cli-api-proxy), and start again |
 | `pre-push: ...` asks for a review | Your repo wants its own review before a first push | Set `LANE_REVIEW` in `.env` and start a new lane |
+| A push stops in the pre-push hook on `ERR_PNPM_BAD_PM_VERSION`, a missing tool, or a package that is not installed | The hook needs what the repo pins, and a fresh clone or worktree has not got it all | In the clone or the worktree, `lane-ready --check` names what it finds missing (Node, mise tools, uv packages, pnpm, the hook, and a tool package with its own `setup.sh`), and `lane-ready` fixes those; for any other package, follow the repo's own install steps |
 | The orchestrator cannot read Linear | The lane was made before Linear was connected, or with another `LANE_MCP` | Connect it on Docker's MCP page and start a new lane |
 | `no tunnel to the board` | Another program has that port, or the lane is stopped | `./lane ls`, then `./lane board <lane>` |
 | `could not copy ...` from `./lane` | Postgres is not running on the Mac, or the lane is stopping | `pg_isready`, then `./lane sync <lane>` |
