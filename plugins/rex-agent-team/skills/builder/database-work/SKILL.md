@@ -34,6 +34,15 @@ A migration nobody has run says so in the PR, and goes first on the QA list.
 Open only the one you need. When a question goes past a reference, say so in your plan rather than
 answering from memory.
 
+## Scratch Postgres in a lane
+
+- Data in `<home>/.cache/<ticket id>/pg`.
+- `initdb -E UTF8 --locale=C.UTF-8` (`--no-locale` alone gave SQL_ASCII and broke the migration driver).
+- Its own port, 8000 + 100×N + 32, with its socket in the scratch folder.
+- Stop it with `pg_ctl -D <dir> -m fast stop` before `board put` and confirm it is down (`pg_isready`
+  exit 2 means stopped).
+- Delete the folder at merge.
+
 ## The fuller books
 
 `indexing.md` and `query-plans.md` are short digests in our own words. The full skills are

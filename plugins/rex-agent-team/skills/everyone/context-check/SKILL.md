@@ -19,7 +19,14 @@ approval, and planning blind is a deduction (`no-context`).
    `board block <ticket> "<question; options; your recommendation>" --human`.
 6. **What this waits on:** research or a PR that isn't finished means don't plan yet.
 
+A fix written in the spec is a suggestion to verify against the code, not the design: name what proves
+the spec's premise (a failing test, a log line) before any code. A plan that bypasses a mechanism (a
+cache, a subscription, a guard) lists what that mechanism guarantees and how each guarantee stays met.
+
 **While reading:** search first, then read the part you need. Write what you learn in the plan file.
 After a compaction, read the plan and the rulings before any code.
 
-**At Stop 2:** planned size and actual size, and the repo rules checked against the whole diff.
+**At Stop 2:** planned size and actual size; the repo rules checked against the whole diff, one line per
+rule: the rule, then the file:line it touches or "not touched", read from `git diff origin/main...HEAD`
+in full (`--stat` or a truncated read does not count); the head every check ran on, which is the head
+you will push; and a verdict for every local-review finding (builder/review-findings, Local review).

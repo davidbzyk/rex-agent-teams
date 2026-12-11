@@ -7,7 +7,9 @@ description: "Use as the orchestrator of any team (Mac, server, issue lanes) whe
 
 The rubric and its deduction codes are the run's `report-cards.md`. You record; the board scores.
 
-1. **A round ends:** `board round <ticket> <cause> "<one line>"`. Only `fix` lowers the grade.
+1. **A round ends:** `board round <ticket> <cause> "<one line>"`. Only `fix` lowers the grade. The PR
+   queue's copy line ("Sent to <seat>. Record the round") ends a round: record it then, with its cause.
+   Rounds from before this run's take are not owed.
 
    | Cause | The push was for |
    | --- | --- |
@@ -19,10 +21,14 @@ The rubric and its deduction codes are the run's `report-cards.md`. You record; 
 
 2. **A PR merges:** its outcome (`board outcome <ticket>`), then each deduction with the event that shows
    it (`board grade <ticket> "<event>" --deduct <code>`), then "Pick up here". All in the same step.
+   `board outcome` refuses a second outcome for one PR.
 3. **A PR changes hands:** each round stays with the seat that held it.
 4. **You get a card too.** Charge yourself with `--for orchestrator`.
 5. **Before you assign,** read the seat's card for that kind of work, and the defects it keeps repeating.
 6. **Before you stop,** `board cards` lists no PR with rounds missing.
+
+When the seat's answer was already in its files or on the board before the checker posted, strike the
+mistake as wrong, as for any wrong call.
 
 ## How a grade comes out
 
