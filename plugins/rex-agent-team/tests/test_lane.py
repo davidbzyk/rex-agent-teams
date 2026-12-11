@@ -53,7 +53,12 @@ def fake(tmp, **commands):
     return {"PATH": f"{tmp}/bin:{os.environ['PATH']}", "HOME": str(tmp), "LANE_SAVED": str(tmp / "saved")}
 
 
-def end(tmp, tgz, ssh_exit=0):
+STAMP = "2026-01-05-090653"
+# The one clock reading lane makes when it saves; any other date call is the real one.
+DATE = f'[[ $1 != "+%F-%H%M%S %FT%T%z" ]] || {{ echo "{STAMP} 2026-01-05T09:06:53+0000"; exit; }}; exec /bin/date "$@"'
+
+
+def end(tmp, tgz, ssh_exit=0, **more):
     """Run ./lane rm, saying no to "Delete anyway?", and return what it asked Docker to delete."""
     lane_in(tmp)
     (tmp / "tgz").write_bytes(tgz)
@@ -62,17 +67,64 @@ def end(tmp, tgz, ssh_exit=0):
         sbx=f'echo "$*" >> {tmp}/sbx; [[ $* != *"ls --json"* ]] || echo \'[{{"name": "x", "id": "sbx_1"}}]\'',
         ssh=f'[[ $* != *"bash -s" ]] || cat {tmp}/tgz; cat >/dev/null; exit {ssh_exit}',
         psql='q=$(cat); [[ $q != *"count(*)"* ]] || echo 5',
-        createdb="", rex="", pkill="",
+        createdb="", rex="", pkill="", date=DATE, **more,
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "rm", "x"], check=False, input="y\nn\n", env=env, capture_output=True, text=True)
     return [c for c in (tmp / "sbx").read_text().splitlines() if " rm " in c], run
 
 
-def test_a_good_copy_is_kept_and_the_lane_deleted(tmp_path):
+SESSION = "6a79b069-3f65-48d5-bca8-62b402ab8aee"
+
+
+@pytest.mark.parametrize(
+    "files, session, suffix",
+    [
+        pytest.param(GOOD, None, "sbx_1", id="no orchestrator"),
+        pytest.param(
+            GOOD | {"lane-saved/session": SESSION.encode(), f".claude/projects/p/{SESSION}.jsonl": b"x"},
+            SESSION,
+            "6a79b069",
+            id="an orchestrator",
+        ),
+    ],
+)
+def test_a_good_copy_is_kept_under_its_lane_and_the_lane_deleted(tmp_path, files, session, suffix):
+    deleted, run = end(tmp_path, copy_of(files))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    (lane,) = (tmp_path / "saved").iterdir()
+    (kept,) = lane.iterdir()
+    assert lane.name == "x"
+    assert kept.name == f"{STAMP}-{suffix}"
+    assert (kept / LOG).read_bytes() == b"log"
+    saved = json.loads((kept / "run.json").read_text())
+    assert {k: saved[k] for k in ("lane", "session", "vm")} == {"lane": "x", "session": session, "vm": "sbx_1"}
+    assert saved["saved_at"] == "2026-01-05T09:06:53+0000"
+
+
+def test_a_second_save_of_a_lane_is_a_second_run_beside_the_first(tmp_path):
+    lane = tmp_path / "saved" / "x"
+    (lane / "2026-01-04-090653-sbx_1").mkdir(parents=True)
     deleted, run = end(tmp_path, copy_of(GOOD))
     assert deleted == ["--cloud rm x --force"], run.stderr
-    (kept,) = (tmp_path / "saved").iterdir()
-    assert (kept / LOG).read_bytes() == b"log"
+    assert len(list(lane.iterdir())) == 2
+
+
+def test_a_save_whose_run_name_is_taken_leaves_the_lane_up(tmp_path):
+    taken = tmp_path / "saved" / "x" / f"{STAMP}-sbx_1"
+    taken.mkdir(parents=True)
+    deleted, run = end(tmp_path, copy_of(GOOD))
+    assert not deleted
+    assert "is already there" in run.stderr
+    assert list(taken.iterdir()) == []
+
+
+def test_a_save_waits_while_another_save_holds_the_lock(tmp_path):
+    (tmp_path / "saved" / ".saving").mkdir(parents=True)
+    # The other save ends while this one waits.
+    deleted, run = end(tmp_path, copy_of(GOOD), sleep=f"rmdir {tmp_path}/saved/.saving; echo waited >> {tmp_path}/slept")
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    assert (tmp_path / "slept").read_text() == "waited\n"
+    assert not (tmp_path / "saved" / ".saving").exists()
 
 
 @pytest.mark.parametrize(
