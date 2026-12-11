@@ -176,10 +176,11 @@ def test_send_to_an_idle_codex_types_the_line_into_its_block_then_enter(env, cap
     ]
 
 
-def test_send_to_a_busy_codex_is_refused_without_force(env, capsys):
+def test_send_to_a_busy_codex_types_the_line_for_its_own_queue(env, capsys):
     (env.state / "screens" / f"{B['codex1']}.txt").write_text(CODEX_BUSY)
-    assert team(env, "send", "codex1", "take T5") == 1
-    assert typed(env) == []
+    assert team(env, "send", "codex1", "take T5") == 0
+    assert "queued, not delivered" in capsys.readouterr().out
+    assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T5", "enter"]
 
 
 def test_nothing_is_sent_into_the_callers_own_block(env, monkeypatch):
@@ -252,22 +253,17 @@ def test_a_long_message_over_a_cmux_relay_is_refused(env, monkeypatch, capsys):
     assert "it runs on devbox" in capsys.readouterr().err and not (env.run / "msgs").exists()
 
 
-@pytest.mark.parametrize("ssh, queues", [(None, True), ("devbox", False)])
-def test_a_busy_codex_takes_a_cmux_message_only_without_a_relay(env, monkeypatch, ssh, queues):
-    data = {**ROSTER, "transport": "cmux", **({"ssh": ssh} if ssh else {})}
-    data["agents"] = {k: {**v, "surface": f"surface:{k}"} for k, v in ROSTER["agents"].items()}
-    (env.run / "agents.json").write_text(json.dumps(data))
-    monkeypatch.delenv("CMUX_TUI_SOCKET", raising=False)
-    asked = []
-
-    def check_pane(term, agent, force, queue_ok):
-        asked.append(queue_ok)
-        raise ht.Refused("stop here")
-
-    monkeypatch.setattr(ht, "check_pane", check_pane)
-    monkeypatch.setattr(ht.Cmux, "guard", lambda self, agent: None)
-    team(env, "send", "codex1", "take T5")
-    assert asked == [queues]
+@pytest.mark.parametrize("relay, message", [(False, True), (True, False)])
+def test_a_busy_codex_takes_a_cmux_message_only_without_a_relay(monkeypatch, relay, message):
+    cmux, calls = ht.Cmux(relay=relay), []
+    monkeypatch.setattr(cmux, "post", lambda agent, line, sender: calls.append("message") or "id1")
+    monkeypatch.setattr(cmux, "inbox", lambda target: [{"id": "id1", "state": "delivered"}])
+    monkeypatch.setattr(cmux, "empty_agy", lambda agent: False)
+    ok = type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})
+    monkeypatch.setattr(cmux, "type_line", lambda *a, **k: calls.append("typed") or ok)
+    codex = ht.Agent({"tab_title": "codex1", "surface": "surface:1", "command": "codex"}, transport="cmux")
+    note, problem = cmux.deliver(codex, "[from orchestrator] take T5", "busy", "orchestrator", lambda s: None)
+    assert calls == ["message" if message else "typed"] and not problem
 
 
 def test_discover_builds_a_rex_roster_from_seat_labelled_windows(env, tmp_path):
@@ -291,12 +287,13 @@ def test_discover_builds_a_rex_roster_from_seat_labelled_windows(env, tmp_path):
 AGY_PROMPT = "─" * 40 + "\n>\n" + "─" * 40 + "\nesc to cancel                    auto · model\n"
 
 
-def test_an_agy_seat_reading_a_file_is_busy(env, capsys):
+def test_an_agy_seat_reading_a_file_is_busy_and_gets_the_line_queued(env, capsys):
     agents = {**ROSTER["agents"], "agy1": {"tab_title": "agy1", "block": "block:0000-agy1", "command": "agy"}}
     (env.run / "agents.json").write_text(json.dumps({**ROSTER, "agents": agents}))
     (env.state / "screens" / "block:0000-agy1.txt").write_text("⣾  Reading file...\n" + AGY_PROMPT)
-    assert team(env, "send", "agy1", "hello") == 1
-    assert "busy" in capsys.readouterr().err and typed(env) == []
+    assert team(env, "send", "agy1", "hello") == 0
+    assert "queued, not delivered" in capsys.readouterr().out
+    assert [c[-1] for c in typed(env)][-2:] == ["[from orchestrator] hello", "enter"]
 
 
 # ---------------------------------------------------------------------------------- send --log

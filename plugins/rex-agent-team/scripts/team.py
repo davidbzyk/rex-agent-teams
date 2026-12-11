@@ -3,7 +3,7 @@
 
   team.py [--run RUN_DIR] roster [--json]
   team.py [--run RUN_DIR] status
-  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force|--when-idle|--held] [--log EVENT [--pr N]]
+  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--when-idle|--held|--force] [--log EVENT [--pr N]]
   team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME]
   team.py [--run RUN_DIR] clear TAB [--force]
   team.py [--run RUN_DIR] peek TAB [-n N]
@@ -71,6 +71,7 @@ their screen (`rex capture`). Other harnesses get the line typed (`rex send`, th
 enter`). Nothing is sent or cleared into the caller's own block ($REX_BLOCK). A message with a newline,
 or over 600 characters, is written to RUN_DIR/msgs/<utc>-<tab>.md and one pointer line is sent
 instead, because a newline would submit early. Every send is appended to RUN_DIR/messages.jsonl.
+A busy seat that is not Claude is typed to, as above: Rex has no dialog check to force past.
 
 assign gives a seat a ticket: it makes `board.py take`'s checks, prints the ticket's class and rung
 beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
@@ -89,18 +90,28 @@ text, or the line `esc to cancel`; grok a braille spinner line; cursor-agent a s
 text such as "Working tree clean" is not busy. A message holding a control character (C0 except tab
 and newline, DEL, C1, U+2028/9) is refused with exit 2, sender included. clear refuses a busy pane
 unless --force (cmux can take Antigravity's empty prompt for an open dialog, so a line goes there
-with cmux's own --force); send does too, except to a claude pane (tmux: Claude Code queues the typed line for
-after the current turn, and the output says "queued"; cmux: the message waits for its next step)
-and, over cmux, a codex pane. Both always refuse a missing pane, and hold RUN_DIR/locks/<tab>.lock across text, pause
-and Enter so two senders never interleave; they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1.
-A message that went but could not be logged exits 4.
-send --when-idle to a busy or blocked pane that would refuse it holds the message instead, in
-RUN_DIR/when-idle/<tab>/, and exits 0 saying so; minder.py sends it once the pane is idle, and tells
-the orchestrator about one held over ten minutes. Only a Claude seat's hooks read inbox.py's files,
-so this is the way to reach a busy Codex, Antigravity or Pi seat. A send to the orchestrator is held
-so without asking while the run's minder runs, as an orchestrator that is not Claude is busy for
-most of a run; --held, the
-minder's delivery of a held message, is refused (exit 1) at a busy pane and stays held.
+with cmux's own --force). send does not refuse a busy pane, since agy, Grok, Cursor and Codex queue
+what comes in during a turn (seen live over tmux in agent-team): a claude pane gets its message
+(tmux: the typed line; cmux: a cmux message; rex: an inbox file), a codex pane over cmux without a
+relay gets a cmux message, and any of the others gets the line typed, which its CLI queues for after
+its current step. The output then says "queued", and a queued message is not a problem (exit 0).
+cmux takes a busy Antigravity prompt for an open dialog, so the line goes there with cmux's own
+--force. pi is the exception: its mid-turn queueing has not been shown, so a busy pi pane is
+treated as before, refused unless --force, until it is shown to queue. Both always refuse a missing
+pane, and hold RUN_DIR/locks/<tab>.lock across text, pause and Enter so two senders never
+interleave; they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1. A message that went but could not
+be logged exits 4.
+A blocked pane (rex: a permission, question or sign-in prompt is open) is refused unless --force,
+except a claude pane over rex or a cmux without a relay, whose message is not typed: a line typed
+into an open prompt would answer it. Any other claude pane is refused, or held.
+send --when-idle to a blocked pane, or a busy pi pane, holds the message instead, in
+RUN_DIR/when-idle/<tab>/, and exits 0 saying so; minder.py sends it once the prompt is gone or the
+pi pane is idle, and tells the orchestrator about one held over ten minutes. --when-idle to any
+other pane sends at once, so older callers still work. A report to the orchestrator is held the
+same way, without asking, while the run's minder runs. --held, the minder's delivery of a held
+message, is refused (exit 1) at a blocked or busy pi pane and stays held; at any other busy pane it
+is sent, so a message an earlier version held for a busy pane still goes. --force on a busy pane
+that is not pi is no longer needed.
 
 tally reads RUN_DIR/ledger.jsonl, one row per assignment: round, dataset, step, tab, model, started,
 ended, outcome (pass|fail|escalated|abandoned; empty means still open), rework_rounds,
@@ -233,7 +244,8 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 UNLOGGED = 4  # send's exit code for a message that went and could not be logged
-WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a busy seat
+WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a blocked seat
+QUEUED = " (queued, not delivered: it reads it after its current step)"  # a line typed into a busy pane
 
 
 class TeamError(Exception):
@@ -447,10 +459,11 @@ class Tmux:
         sender: str,
         sleep: Callable[[float], None],
     ) -> tuple[str, bool]:
-        """Type the line; a busy claude pane queues it. Returns the note and False (no problem)."""
+        """Type the line; a busy pane's CLI queues it for after its current step. Returns the note
+        and False (no problem)."""
         empty_input(self, agent)
         self.type_line(agent.target, line, sleep)
-        return (" (queued, pane was busy)" if state == "busy" else ""), False
+        return (QUEUED if state == "busy" else ""), False
 
 
 def cmux_base(var: str) -> list[str]:
@@ -605,10 +618,13 @@ class Cmux:
             )
             return note, True
         empty_input(self, agent)
-        r = self.type_line(agent.target, line, sleep, force=self.empty_agy(agent))
+        busy_agy = agent.harness == "agy" and state == "busy"  # cmux reads its turn as an open dialog
+        r = self.type_line(agent.target, line, sleep, force=busy_agy or self.empty_agy(agent))
         if r.returncode != 0:  # cmux refuses to type over a draft or into a dialog
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: cmux would not type into its prompt: {tail}")
+        if state == "busy":
+            return QUEUED, False
         sleep(wait)
         if pane_state(self, agent) != "busy":
             return " (typed, but it still looks idle: peek to check it started)", True
@@ -806,6 +822,8 @@ class Rex:
         if r.returncode != 0:
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: rex would not type into its block: {tail}")
+        if state == "busy":
+            return QUEUED, False
         sleep(wait)
         if pane_state(self, agent) not in ("busy", "blocked"):
             return " (typed, but it still looks idle: peek to check it started)", True
@@ -914,12 +932,16 @@ def check_line(text: str, what: str) -> None:
         raise TeamError(f"{what} holds control character U+{ord(m.group()):04X}")
 
 
-def check_pane(tmux: Tmux, agent: Agent, force: bool, queue_ok: bool = False) -> str:
-    """The pane's state. Missing is refused; busy too, unless forced or queue_ok."""
+def check_pane(
+    tmux: Tmux, agent: Agent, force: bool, queue_ok: bool = False, busy_ok: bool = False
+) -> str:
+    """The pane's state. Missing is refused. Busy too, unless forced, queue_ok or busy_ok (send:
+    every harness queues a line that comes during a turn). Blocked, unless forced or queue_ok,
+    which is for a message that is not typed: a typed line would answer the open prompt."""
     state = pane_state(tmux, agent)
     if state == "missing":
         raise Refused(f"{agent.tab}: pane {agent.target} is missing")
-    if state == "busy" and not (force or queue_ok):
+    if state == "busy" and not (force or queue_ok or busy_ok):
         raise Refused(f"{agent.tab}: busy; wait for its reply or pass --force")
     if state == "blocked" and not (force or queue_ok):
         raise Refused(f"{agent.tab}: a prompt is open in it; peek, answer it, or pass --force")
@@ -1025,22 +1047,30 @@ def cmd_send(
                 "send from that host, with the run folder it was started with"
             )
     with pane_lock(run, agent.tab):
-        # Claude Code takes a line during a turn (tmux queues it, a cmux message waits for its
-        # next step, as a Rex inbox message does); over cmux a busy codex takes a message when its
-        # turn stops, though not through a relay, which types it. Others do not.
-        queue_ok = agent.harness == "claude" or (
-            isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex"
+        # agy, Grok, Cursor and Codex queue what comes in during a turn, so a busy pane is not
+        # refused: Claude takes a message (a cmux message or Rex inbox file waits for its next step,
+        # tmux queues the typed line), over cmux a busy codex takes a message when its turn stops
+        # (not through a relay, which types it), and the others queue the typed line. Pi is not
+        # shown to queue, so a busy pi is held or refused as before. A missing pane, and a blocked
+        # one (an open prompt a typed line would answer), are refused. A blocked pane gets a
+        # message only where nothing is typed: a Rex inbox file, or a cmux message.
+        queues = agent.harness != "pi"
+        untyped = agent.harness == "claude" and (
+            isinstance(tmux, Rex) or (isinstance(tmux, Cmux) and not tmux.relay)
         )
-        # A seat's report to an orchestrator that is not Claude waits for it, never refused for its
-        # turn, while a minder is there to send it; the minder's delivery of a held one (--held)
-        # leaves it held, with its age, instead. Not the run's scripts' notes: they come again, so
-        # held they would stack, and the minder's count would call its own notes late.
+        # A blocked pane (an open prompt) is not typed into: a line would answer the prompt. With
+        # --when-idle, or for a seat's report to the orchestrator while a minder is there to send
+        # it, the message is held instead and the minder sends it once the prompt is gone; the
+        # minder's delivery of a held one (--held) leaves it held, with its age, instead. Not the
+        # run's scripts' notes: they come again, so held they would stack, and the minder's count
+        # would call its own notes late.
         report = agent.role == "orchestrator" and sender not in HELPERS and not args.held
         wait = args.when_idle or (report and minded(run))
-        state = check_pane(tmux, agent, args.force, queue_ok=queue_ok or wait)
-        if wait and not (queue_ok or args.force) and state in ("busy", "blocked"):
+        state = check_pane(tmux, agent, args.force, queue_ok=untyped or wait, busy_ok=queues)
+        if wait and not (untyped or args.force) and (state == "blocked" or (state == "busy" and not queues)):
             row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}
-            print(f"held for {agent.tab}, {state}: sent once its pane is idle ({hold(run, row)})")
+            until = "its open prompt is gone" if state == "blocked" else "its pane is idle"
+            print(f"held for {agent.tab}, {state}: sent once {until} ({hold(run, row)})")
             return 0
         try:
             if to_file:
@@ -1779,13 +1809,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     how = s.add_mutually_exclusive_group()
     how.add_argument(
-        "--force", action="store_true", help="send even when the pane looks busy"
+        "--force",
+        action="store_true",
+        help="send into a pane with an open prompt (tmux, rex; cmux types past its own dialog check only for agy); a busy pane needs none, except a busy pi seat, which is refused until idle",
     )
     how.add_argument(
-        "--when-idle", action="store_true", help="hold it for a busy seat, sent once the seat is idle"
+        "--when-idle",
+        action="store_true",
+        help="hold it for a seat with an open prompt, or a busy pi seat, sent once that is gone; else send now",
     )
     how.add_argument(
-        "--held", action="store_true", help="a held message, sent by the minder: refused, not held again, at a busy pane"
+        "--held",
+        action="store_true",
+        help="a held message, sent by the minder: refused, not held again, at a typed pane with an open prompt or a busy pi seat (a claude seat over rex or relay-less cmux still gets it)",
     )
     s.add_argument("--log", metavar="EVENT", help="also write it to the logbook, as this event")
     s.add_argument("--pr", help="with --log, the row's PR or spec number")

@@ -321,7 +321,7 @@ def main(argv: list[str]) -> int:
         if seat and team.harness_of(seat) != "claude":  # only a Claude seat's hooks read this inbox
             print(
                 f"inbox: {tab} runs {team.harness_of(seat) or 'no known CLI'}, which never reads this inbox;"
-                f" send it with `team.py send --when-idle {tab} \"<text>\"`",
+                f" send it with `team.py send {tab} \"<text>\"`: a busy seat queues the typed line (a busy pi: add --when-idle)",
                 file=sys.stderr,
             )
             return 2
