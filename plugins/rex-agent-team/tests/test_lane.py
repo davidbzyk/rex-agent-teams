@@ -579,7 +579,7 @@ def repo_for_the_hook(tmp, node=False, **commands):
         tmp,
         # pnpm is the pinned version once corepack has been told to make it the default, as a fresh lane's is not.
         corepack=f'echo "$*" >> {tmp}/corepack; touch {tmp}/pnpm-ok',
-        pnpm=f'printf "%s|" "$@" >> {tmp}/pnpm-calls; echo >> {tmp}/pnpm-calls; [[ -f {tmp}/pnpm-ok ]] || {{ echo ERR_PNPM_BAD_PM_VERSION >&2; exit 1; }}; [[ $1 != --version ]] || echo 10.32.1',
+        pnpm=f'printf "%s|" "$@" >> {tmp}/pnpm-calls; echo >> {tmp}/pnpm-calls; [[ -f {tmp}/pnpm-ok ]] || {{ echo ERR_PNPM_BAD_PM_VERSION >&2; exit 1; }}; [[ $1 != --version ]] || echo 10.32.1; [[ $1 != --config.verify-deps-before-run=error ]] || [[ -f node_modules/.installed ]]',
         node=f"[[ -f {tmp}/node-ok ]] && echo v24.22.1 || echo v22.0.0",
         n=f"touch {tmp}/node-ok",
         **commands,
@@ -593,7 +593,7 @@ def repo_for_the_hook(tmp, node=False, **commands):
         "landing/package.json": '{"packageManager": "pnpm@10.32.1"}',
         "tool/package.json": '{"packageManager": "pnpm@10.32.1"}',
         "tool/pnpm-lock.yaml": "",
-        "tool/setup.sh": "mkdir -p node_modules\n",
+        "tool/setup.sh": "mkdir -p node_modules && touch node_modules/.installed\n",
         "other/setup.sh": "exit 1\n",  # no package.json beside it: not a tool package
     }
     for name, body in files.items():
@@ -619,7 +619,7 @@ def test_a_check_names_what_the_pre_push_hook_lacks_and_changes_nothing(tmp_path
     run = lane_ready(repo, env, "--check")
     assert run.returncode == 1
     for said in ("node is v22.0.0; .nvmrc names 24.22.1", "pnpm in web/ is not 10.32.1", "pnpm --dir web/ fails from the repo root",
-                 "has no pre-push", "tool/ has no node_modules"):  # fmt: skip
+                 "has no pre-push", "tool/ is not installed as its pnpm-lock.yaml says"):  # fmt: skip
         assert said in run.stderr
     assert "other/" not in run.stderr
     assert not (tmp_path / "corepack").exists() and not (repo / "tool/node_modules").exists() and not hooks_path(repo, env)
@@ -642,6 +642,8 @@ def test_pnpm_versions_that_differ_are_each_fetched_and_none_is_made_the_default
     (repo / "landing/package.json").write_text('{"packageManager": "pnpm@9.0.0"}')
     lane_ready(repo, env)
     assert sorted((tmp_path / "corepack").read_text().splitlines()) == ["prepare pnpm@10.32.1", "prepare pnpm@9.0.0"]
+    # From the root corepack picks one version for every --dir, so no folder is asked about from there.
+    assert "--dir|" not in (tmp_path / "pnpm-calls").read_text()
 
 
 def test_a_worktree_is_made_ready_in_itself_and_the_hook_is_set_in_the_clone_it_belongs_to(tmp_path):
@@ -808,9 +810,9 @@ def test_a_hooks_path_that_holds_the_hook_is_left_alone(tmp_path):
 )  # fmt: skip
 def test_setup_sh_runs_under_its_own_interpreter(tmp_path, shebang):
     # Under sh, a bash in posix mode or a dash with no [[ at all, the second line fails and no node_modules appears.
-    repo, env = repo_for_the_hook(tmp_path, interp="mkdir -p node_modules")
+    repo, env = repo_for_the_hook(tmp_path, interp="mkdir -p node_modules && touch node_modules/.installed")
     setup = repo / "tool/setup.sh"
-    setup.write_text(shebang.format(tmp=tmp_path) + "[[ $SHELLOPTS != *posix* ]] && mkdir -p node_modules\n")
+    setup.write_text(shebang.format(tmp=tmp_path) + "[[ $SHELLOPTS != *posix* ]] && mkdir -p node_modules && touch node_modules/.installed\n")
     setup.chmod(0o755 if "interp" in shebang else 0o644)
     run = lane_ready(repo, env)
     assert run.returncode == 0, run.stderr
@@ -819,7 +821,7 @@ def test_setup_sh_runs_under_its_own_interpreter(tmp_path, shebang):
 
 def test_the_repos_setup_gets_none_of_the_lanes_logins(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
-    (repo / "tool/setup.sh").write_text(f"env > {tmp_path}/seen; mkdir -p node_modules\n")
+    (repo / "tool/setup.sh").write_text(f"env > {tmp_path}/seen; mkdir -p node_modules && touch node_modules/.installed\n")
     logins = ["GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY",
               "CLAUDE_CODE_OAUTH_TOKEN", "LANE_CODEX_TOKEN", "LANE_AGY_TOKEN", "CURSOR_AUTH_TOKEN", "LANE_PROXY_KEY", "LANE_TAILSCALE_KEY"]  # fmt: skip
     run = lane_ready(repo, env | {v: "s3cret" for v in logins} | {"NODE_EXTRA_CA_CERTS": "/etc/ca.pem"})
@@ -831,5 +833,64 @@ def test_the_repos_setup_gets_none_of_the_lanes_logins(tmp_path):
 
 
 def test_a_lane_prepares_its_repo_and_the_run_checks_it(tmp_path):
-    assert '"$(dirname "$0")/lane-ready"' in (HERE / "bin" / "lane-repo").read_text()
+    assert '"$ready" ||' in (HERE / "bin" / "lane-repo").read_text()  # the absolute path, resolved before lane-repo changes folder
     assert 'setup_check = \\"lane-ready --check\\"' in (HERE / "bin" / "lane-start").read_text()
+
+
+def test_a_tool_whose_setup_failed_halfway_is_not_ready_because_node_modules_exists(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    (repo / "tool/setup.sh").write_text("mkdir -p node_modules\nexit 1\n")
+    assert lane_ready(repo, env).returncode == 1
+    run = lane_ready(repo, env, "--check")
+    assert run.returncode == 1
+    assert "tool/ is not installed as its pnpm-lock.yaml says" in run.stderr
+
+
+def test_a_package_json_that_splits_packagemanager_across_lines_still_pins_pnpm(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    (repo / "landing/package.json").write_text('{\n  "packageManager":\n    "pnpm@9.0.0"\n}\n')
+    (repo / "tool/package.json").write_text("not json at all")  # pins nothing, and does not stop the rest
+    lane_ready(repo, env)
+    assert sorted((tmp_path / "corepack").read_text().splitlines()) == ["prepare pnpm@10.32.1", "prepare pnpm@9.0.0"]
+
+
+def test_a_copy_of_the_hook_in_the_shared_hooks_folder_is_not_the_checkouts_own(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    shutil.copy(repo / ".githooks/pre-push", repo / ".git/hooks/pre-push")  # what a `make install-hooks` that copies leaves
+    (repo / ".git/hooks/pre-push").chmod(0o755)
+    run = lane_ready(repo, env, "--check")
+    assert run.returncode == 1
+    assert "a copy of the repo's hook" in run.stderr
+    assert lane_ready(repo, env).returncode == 0
+    assert hooks_path(repo, env) == ".githooks"
+
+
+def test_a_setup_script_that_moves_the_hooks_path_does_not_leave_the_hook_unrun(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    (repo / "tool/setup.sh").write_text("mkdir -p node_modules && touch node_modules/.installed\ngit config core.hooksPath /nonexistent\n")
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    assert hooks_path(repo, env) == ".githooks"
+    assert lane_ready(repo, env, "--check").returncode == 0
+
+
+def test_worktrees_with_different_node_aliases_each_keep_their_own_record(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path, node="lts/*")
+    tree = tmp_path / "tree"
+    subprocess.run(["git", "-C", repo, "worktree", "add", "-q", tree], check=True, env=env)
+    (tree / ".nvmrc").write_text("node\n")
+    assert lane_ready(repo, env).returncode == 0
+    assert lane_ready(tree, env).returncode == 0
+    assert lane_ready(repo, env, "--check").returncode == 0  # the tree's record did not replace the clone's
+    assert lane_ready(tree, env, "--check").returncode == 0
+
+
+def test_lane_repo_prepares_the_repo_when_it_is_run_by_a_relative_path(tmp_path):
+    env = fake(tmp_path)
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n")
+    repo = tmp_path / "one/project"
+    subprocess.run(["git", "init", "-q", repo], check=True, env=env)
+    subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=env)
+    run = subprocess.run(["./lane-repo", f"file://{repo}"], cwd=HERE / "bin", check=False, env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "lane-ready: ready for the pre-push hook" in run.stderr

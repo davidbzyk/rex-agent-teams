@@ -38,9 +38,10 @@ if [[ -f .nvmrc ]]; then
     before=$problems
     node_matches || { fix env N_PREFIX="$HOME/.local" n --cleanup auto; hash -r; }
     node_matches installed || bad "node is $(node --version 2>/dev/null || echo missing); .nvmrc names ${pin}"
-    # What n resolved an alias to is kept in the checkout's git folder, so a later --check can compare without the network.
+    # What n resolved an alias to is kept in this checkout's own git folder (a worktree has its own, so worktrees whose
+    # .nvmrc names different aliases do not overwrite each other), so a later --check can compare without the network.
     if [[ $pin != [0-9v]* ]]; then
-        resolved=$(git rev-parse --path-format=absolute --git-path lane-ready-node)
+        resolved=$(git rev-parse --absolute-git-dir)/lane-ready-node
         # Only a run in which n succeeded records anything; a failed one leaves no record to pass a check on.
         if [[ -z $check ]]; then rm -f -- "$resolved"; ((problems > before)) || echo "$pin $(node --version 2>/dev/null)" > "$resolved"
         elif [[ $(cat -- "$resolved" 2>/dev/null) != "$pin $(node --version 2>/dev/null || echo missing)" ]]; then
@@ -74,7 +75,13 @@ fi
 pins=
 while IFS= read -r -d '' file; do
     [[ ${file##*/} == package.json ]] || continue
-    version=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"+]*\).*/\1/p' "$file")
+    # The top-level field, read as JSON: its value may sit on another line than its key, and a file that is not JSON pins nothing.
+    version=$(python3 -I -c 'import json, sys
+try:
+    name, _, rest = json.load(open(sys.argv[1])).get("packageManager", "").partition("@")
+except (OSError, ValueError, AttributeError):
+    name, rest = "", ""
+print(rest.split("+")[0] if name == "pnpm" else "")' "$file")
     dir=${file%package.json}
     [[ -z $version ]] || pins+="${dir:-./}"$'\t'"$version"$'\n'
 done < <(git ls-files -z -- '*package.json')
@@ -87,31 +94,9 @@ if [[ -n $versions ]]; then
     while IFS=$'\t' read -r dir version; do
         [[ -n $version ]] || continue  # the here-string ends in an empty record
         [[ $(cd -- "$dir" && pnpm --version 2>/dev/null) == "$version" ]] || bad "pnpm in ${dir} is not $version, which its package.json pins"
-        pnpm --dir "$dir" root >/dev/null 2>&1 || bad "pnpm --dir ${dir} fails from the repo root (ERR_PNPM_BAD_PM_VERSION when corepack's default is not the pin)"
+        # From the root, corepack picks one version for every --dir, so a repo that pins several cannot pass this.
+        ((count > 1)) || pnpm --dir "$dir" root >/dev/null 2>&1 || bad "pnpm --dir ${dir} fails from the repo root (ERR_PNPM_BAD_PM_VERSION when corepack's default is not the pin)"
     done <<<"$pins"
-fi
-
-# The hook runs only when git is told where it is. Git runs it from the hooks folder it resolves in this checkout, so
-# that folder has to hold this checkout's own pre-push, executable: a hooksPath set to somewhere else is no better
-# than none, and git skips a hook without its execute bit. The relative path .githooks resolves in each worktree
-# to that worktree's own hooks, so a branch that changes its hook runs its own.
-hook_runs() {
-    hooks=$(git -C "$here" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) &&
-        [[ -x $hooks/pre-push ]] && cmp -s "$hooks/pre-push" "$here/.githooks/pre-push"
-}
-if [[ -f $here/.githooks/pre-push ]]; then
-    if ! hook_runs && [[ -z $check ]]; then
-        # make -n still runs a Makefile's $(shell ...) as it reads it, so a check does not ask make at all. Neither
-        # step counts as a problem by itself: whether the hook runs afterwards is what is reported.
-        if make -C "$here" -n install-hooks >/dev/null 2>&1; then make -C "$here" install-hooks >&2; fi
-        hook_runs || git -C "$here" config core.hooksPath .githooks >&2
-    fi
-    if ! hook_runs; then
-        if [[ -f $hooks/pre-push ]] && ! cmp -s "$hooks/pre-push" "$here/.githooks/pre-push"; then
-            bad "git runs $hooks/pre-push, which is not the repo's .githooks/pre-push"
-        elif [[ -f $hooks/pre-push ]]; then bad "git skips $hooks/pre-push: it is not executable"
-        else bad "git runs no pre-push hook: its hooks folder, $hooks, has no pre-push"; fi
-    fi
 fi
 
 # A folder with a package.json, a pnpm-lock.yaml and its own setup.sh is a tool the repo's checks call and the
@@ -129,8 +114,37 @@ while IFS= read -r -d '' setup; do
     dir=$here/${setup%setup.sh}
     [[ -f $dir/package.json && -f $dir/pnpm-lock.yaml ]] || continue
     [[ -n $check ]] || (cd -- "$dir" && run_setup) >&2 || bad "failed: ${setup}"
-    [[ -d $dir/node_modules ]] || bad "${setup%setup.sh} has no node_modules; its setup.sh installs them"
+    # A node_modules folder proves nothing: a setup that failed halfway leaves one. pnpm itself says, offline, whether
+    # what is installed matches package.json and the lockfile (a pnpm without the setting ignores it and passes).
+    (cd -- "$dir" && pnpm --config.verify-deps-before-run=error exec true) >/dev/null 2>&1 ||
+        bad "${setup%setup.sh} is not installed as its pnpm-lock.yaml says; its setup.sh installs it"
 done < <(git ls-files -z -- '*setup.sh')
+
+# The hook runs only when git is told where it is. It comes last: a setup script can move core.hooksPath, so what
+# counts is the state the checkout is left in. Git runs the hook from the hooks folder it resolves in this checkout,
+# and that folder has to be this checkout's own .githooks, executable. A copy of the hook elsewhere (in .git/hooks, which
+# every worktree shares) does not count, even with the same bytes: it would not follow a branch that changes the hook.
+# The relative path .githooks resolves in each worktree to that worktree's own hooks. A hooksPath set to somewhere
+# else is no better than none, and git skips a hook without its execute bit.
+hook_runs() {
+    hooks=$(git -C "$here" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) &&
+        [[ $hooks -ef $here/.githooks && -x $hooks/pre-push ]]
+}
+if [[ -f $here/.githooks/pre-push ]]; then
+    if ! hook_runs && [[ -z $check ]]; then
+        # make -n still runs a Makefile's $(shell ...) as it reads it, so a check does not ask make at all. Neither
+        # step counts as a problem by itself: whether the hook runs afterwards is what is reported.
+        if make -C "$here" -n install-hooks >/dev/null 2>&1; then make -C "$here" install-hooks >&2; fi
+        hook_runs || git -C "$here" config core.hooksPath .githooks >&2
+    fi
+    if ! hook_runs; then
+        if [[ $hooks -ef $here/.githooks ]]; then bad "git skips $hooks/pre-push: it is not executable"
+        elif [[ ! -f $hooks/pre-push ]]; then bad "git runs no pre-push hook: its hooks folder, $hooks, has no pre-push"
+        elif cmp -s "$hooks/pre-push" "$here/.githooks/pre-push"; then
+            bad "git runs $hooks/pre-push, a copy of the repo's hook, not this checkout's own .githooks/pre-push"
+        else bad "git runs $hooks/pre-push, which is not the repo's .githooks/pre-push"; fi
+    fi
+fi
 
 if ((problems)); then
     echo "lane-ready: $problems thing(s) not ready for the pre-push hook" >&2

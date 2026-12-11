@@ -7,6 +7,7 @@ set -euo pipefail
 repo=${1:?usage: lane-repo <owner/name | git URL>}
 [[ $repo == *:* ]] || repo=https://github.com/$repo.git
 dir=$HOME/workspace/$(basename "$repo" .git)
+ready=$(cd -- "$(dirname -- "$0")" && pwd)/lane-ready  # absolute, as lane-ready is run after the cd below
 name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the address is written
 {
     # Commits carry the GitHub account's own no-reply address.
@@ -28,7 +29,7 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
     cd "$dir"
     # Node, mise's tools, Python packages, pnpm and the repo's pre-push hook, as the repo pins them. A step that
     # fails is named and does not stop the lane: the run's setup_check says it again before any seat pushes.
-    "$(dirname "$0")/lane-ready" || echo "lane-repo: the repo is not ready for its pre-push hook, as said above" >&2
+    "$ready" || echo "lane-repo: the repo is not ready for its pre-push hook, as said above" >&2
     # Your own setup steps: LANE_SETUP's command, or local/bin's lane-setup.
     if [[ -n ${LANE_SETUP-} ]]; then bash -c "$LANE_SETUP"; elif command -v lane-setup >/dev/null; then lane-setup; fi
 } >&2
