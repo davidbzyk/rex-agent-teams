@@ -756,6 +756,15 @@ def test_a_pnpm_that_ignores_verify_still_needs_a_finished_install(tmp_path):
     assert "tool/ is not installed as its pnpm-lock.yaml says" in run.stderr
 
 
+def test_a_moved_modules_dir_is_where_the_finished_install_is_looked_for(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    assert lane_ready(repo, env).returncode == 0
+    (repo / "tool/node_modules").rename(repo / "tool/deps")
+    pnpm = tmp_path / "bin/pnpm"
+    pnpm.write_text("#!/bin/bash\n[[ $1 != --version ]] || echo 10.32.1\n[[ $* != 'config get modules-dir' ]] || echo deps\n")
+    assert "tool/ is not installed" not in lane_ready(repo, env, "--check").stderr
+
+
 def test_check_does_not_read_the_makefile(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
     (repo / "Makefile").write_text(f"X := $(shell touch {tmp_path}/made)\ninstall-hooks:\n\ttrue\n")
