@@ -909,7 +909,7 @@ def test_lane_done_refuses_while_the_board_has_work_left(tmp_path):
     (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
     (tmp_path / "plugin" / "bin").mkdir(parents=True)
     board = tmp_path / "plugin" / "bin" / "board"
-    board.write_text('#!/bin/bash\n[[ $* == left ]] && echo "- PR 7 (T2) is not merged" && exit 1\n')
+    board.write_text('#!/bin/bash\n[[ $* == "left --end" ]] && echo "- PR 7 (T2) is not merged" && exit 1\n')
     board.chmod(0o755)
     env = fake(tmp_path, psql=f"cat > {tmp_path}/sql") | {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path / "plugin")}
     run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)

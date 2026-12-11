@@ -1737,6 +1737,7 @@ def test_a_clear_row_of_a_pr_on_no_ticket_says_it_is_on_the_page_only(run, tmp_p
 
 def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypatch, capsys):
     github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 1)])})
+    monkeypatch.setattr(board, "pr_state", lambda run, t: "CLOSED")  # PR 11, once T2 is done
     b(run, "add", "merged", "--seat", "user")
     b(run, "add", "pr open", "--seat", "user")
     b(run, "add", "in hand", "--seat", "user")
@@ -1785,3 +1786,50 @@ def test_left_refuses_when_a_board_record_cannot_be_read(run, capsys):
     capsys.readouterr()
     assert b(run, "left") != 0
     assert "1 board record could not be read" in capsys.readouterr().err
+
+
+def ticking(monkeypatch):
+    """Each event a minute after the last, so the order of a handoff and a take shows in their times."""
+    minutes = iter(range(10, 60))
+    monkeypatch.setattr(board, "now", lambda: f"2026-01-01T10:{next(minutes):02d}:00+00:00")
+
+
+def test_left_needs_a_new_handoff_once_handed_off_work_is_taken_again(run, monkeypatch, capsys):
+    ticking(monkeypatch)
+    b(run, "add", "slow page", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "handoff", "T1", "blocked on a ruling; the ruling; rerun", "--seat", "agent1")
+    b(run, "block", "T1", "waits on a ruling", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 0
+    b(run, "reopen", "T1", "ruled", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "block", "T1", "a different blocker", "--seat", "agent4")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    assert "T1 has no handoff" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("state, says", [("OPEN", "is still open"), (None, "could not be read")])
+def test_left_holds_a_done_ticket_whose_pr_is_not_closed(run, monkeypatch, capsys, state, says):
+    monkeypatch.setattr(board, "pr_state", lambda run, t: state)
+    b(run, "add", "gave up", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "12", "--seat", "agent1")
+    b(run, "done", "T1", "abandoned", "--seat", "user")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    assert f"PR 12 (T1) {says}" in capsys.readouterr().out
+
+
+def test_left_end_closes_the_board_to_changes_only_when_nothing_is_left(run, capsys):
+    b(run, "add", "in hand", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "left", "--end") == 1
+    assert not board.ended_marker(run).exists()
+    b(run, "drop", "T1", "out of time", "--seat", "agent1")
+    b(run, "handoff", "T1", "red test; the fix; next seat", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left", "--end") == 0
+    assert b(run, "take", "T1", "--seat", "agent4") == 1
+    assert "the team has ended" in capsys.readouterr().err

@@ -69,7 +69,10 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           tickets with no line; with --seat, that seat's history in this run.
   left    what stops the team from ending: a PR not merged (or its merge not recorded with
           `outcome`), a ticket still taken, a started ticket with no handoff line. It exits 1 while
-          any is left, so a cloud lane's `lane-done` refuses to end the lane.
+          any is left, so a cloud lane's `lane-done` refuses to end the lane. A handoff written before
+          the ticket was last taken does not count, nor a done ticket whose PR GitHub still shows open.
+          --end, run by `lane-done`, checks under the board lock and, when nothing is left, closes the
+          board to every change.
   outcome records a merged PR, read from GitHub with `gh`: its review rounds (the distinct commits
           its reviews landed on) and its changed lines outside tests and lockfiles. The PR is --pr
           or the ticket's; the repo is --repo or the ticket's worktree. --followup-of names the
@@ -1015,6 +1018,8 @@ def change(
         raise BoardError(f"run folder {run} is missing; start the run first")
     st = store.store_for(run)
     with locked(run):
+        if ended_marker(run).exists():
+            raise Refused("the team has ended (`board left --end` ran): the board takes no more changes")
         events, _ = read_events(run)
         new = build(fold(events))
         md, page = views(run, events + new)
@@ -2339,13 +2344,37 @@ def pick_up_here(run: Path) -> str:
     return "\n".join(out)
 
 
-def left_open(tickets: dict[str, dict[str, Any]]) -> list[str]:
-    """What stops the team from ending, one line each: an unmerged PR on a ticket not done, a ticket
-    still taken, and a started ticket that is neither done nor merged and has no handoff line. A
-    ticket reopened after its merge is not merged work: only one in review with its PR merged is."""
+def pr_state(run: Path, t: dict[str, Any]) -> str | None:
+    """GitHub's state of ticket `t`'s PR (OPEN, CLOSED or MERGED), or None when it cannot be read.
+    The repo is found as pr_checked finds it."""
+    home = str(roster_file(run).get("dir") or "")
+    cwd = workdir(t) or (home if home and Path(home).is_dir() else None)
+    try:
+        got = gh_graphql({"number": int(t["pr"])}, cwd, None, PR_NOW)
+    except (BoardError, ValueError):
+        return None
+    p = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
+    return p.get("state") if p else None
+
+
+def current_handoff(t: dict[str, Any]) -> bool:
+    """Whether `t`'s handoff covers its latest attempt: one written before the ticket was last taken
+    describes the earlier attempt."""
+    h = t["handoff"]
+    return bool(h) and not (t["taken_at"] and str(h["ts"]) < str(t["taken_at"]))
+
+
+def left_open(run: Path, tickets: dict[str, dict[str, Any]]) -> list[str]:
+    """What stops the team from ending, one line each: an unmerged PR on a ticket not done, a done
+    ticket whose PR GitHub still shows open (or cannot show), a ticket still taken, and a started
+    ticket that is neither done nor merged and has no handoff for its latest attempt. A ticket
+    reopened after its merge is not merged work: only one in review with its PR merged is."""
     out = []
     for t in sorted(tickets.values(), key=lambda t: t["order"]):
         if t["state"] == "done":
+            if t["pr"] and not merged_pr(t) and (state := pr_state(run, t)) not in ("CLOSED", "MERGED"):
+                why = "is still open" if state == "OPEN" else "could not be read from GitHub"
+                out.append(f"PR {t['pr']} ({t['id']}) {why} though the ticket is done: close it or merge it")
             continue
         if t["pr"] and not merged_pr(t):
             out.append(
@@ -2355,20 +2384,37 @@ def left_open(tickets: dict[str, dict[str, Any]]) -> list[str]:
         elif t["state"] == "taken":
             out.append(f"{t['id']} is taken by {t['seat']}: put it back, drop it or block it")
         merged = t["state"] == "review" and merged_pr(t)
-        if (t["owner"] or t["state"] != "open") and not t["handoff"] and not merged:
+        if (t["owner"] or t["state"] != "open") and not current_handoff(t) and not merged:
             out.append(f"{t['id']} has no handoff: `board handoff {t['id']} '<state; what is left; next step>'`")
     return out
 
 
+def ended_marker(run: Path) -> Path:
+    """Written by `left --end` once nothing is left; while it exists, the board takes no change."""
+    return store.store_for(run).lock_path().parent / "ended"
+
+
 def cmd_left(run: Path, args: argparse.Namespace) -> int:
     """`left`: what stops the team from ending, and exit 1 while anything does. A record it cannot
-    read may hold a ticket in flight, so any unreadable record refuses too."""
-    events, bad = read_events(run)
-    if bad:
-        raise BoardError(f"{plural(bad, 'board record')} could not be read, so what is left is unknown")
-    left = left_open(fold(events))
-    print("\n".join(f"- {x}" for x in left) if left else "nothing left: the team can end")
-    return 1 if left else 0
+    read may hold a ticket in flight, so any unreadable record refuses too. With --end, the check
+    holds the board lock and, when nothing is left, closes the board to changes in the same hold,
+    so no seat can start work between the check and the lane's end."""
+
+    def check() -> int:
+        events, bad = read_events(run)
+        if bad:
+            raise BoardError(f"{plural(bad, 'board record')} could not be read, so what is left is unknown")
+        left = left_open(run, fold(events))
+        print("\n".join(f"- {x}" for x in left) if left else "nothing left: the team can end")
+        return 1 if left else 0
+
+    if not args.end:
+        return check()
+    with locked(run):
+        code = check()
+        if code == 0:
+            ended_marker(run).write_text(now() + "\n")
+        return code
 
 
 def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
@@ -4420,7 +4466,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id", nargs="?")
     c.add_argument("text", nargs="?", help="its state; what's left; the next step")
     c.add_argument("--seat", dest="of", help="with no ticket, the seat whose history to print")
-    command("left", "what stops the team from ending; exit 1 while anything does", seat=False)
+    c = command("left", "what stops the team from ending; exit 1 while anything does", seat=False)
+    c.add_argument("--end", action="store_true", help="when nothing is left, close the board to changes")
     c = command("comment", "comment on a ticket (Postgres runs)")
     c.add_argument("id")
     c.add_argument("text", help="the comment, or - to read it from stdin")
