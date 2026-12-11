@@ -67,6 +67,9 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   handoff one line on a ticket (its state, what's left, the next step), shown under it. With no
           ticket it prints the text for the project's "Pick up here" issue and names the started
           tickets with no line; with --seat, that seat's history in this run.
+  left    what stops the team from ending: a PR not merged (or its merge not recorded with
+          `outcome`), a ticket still taken, a started ticket with no handoff line. It exits 1 while
+          any is left, so a cloud lane's `lane-done` refuses to end the lane.
   outcome records a merged PR, read from GitHub with `gh`: its review rounds (the distinct commits
           its reviews landed on) and its changed lines outside tests and lockfiles. The PR is --pr
           or the ticket's; the repo is --repo or the ticket's worktree. --followup-of names the
@@ -2336,6 +2339,32 @@ def pick_up_here(run: Path) -> str:
     return "\n".join(out)
 
 
+def left_open(tickets: dict[str, dict[str, Any]]) -> list[str]:
+    """What stops the team from ending, one line each: an unmerged PR on a ticket not done, a ticket
+    still taken, and a started ticket that is neither done nor merged and has no handoff line."""
+    out = []
+    for t in sorted(tickets.values(), key=lambda t: t["order"]):
+        if t["state"] == "done":
+            continue
+        if t["pr"] and not merged_pr(t):
+            out.append(
+                f"PR {t['pr']} ({t['id']}) is not merged: merge it and record `board outcome {t['id']}`, "
+                f"or close the PR and `board done {t['id']}`"
+            )
+        elif t["state"] == "taken":
+            out.append(f"{t['id']} is taken by {t['seat']}: put it back, drop it or block it")
+        if (t["owner"] or t["state"] != "open") and not t["handoff"] and not merged_pr(t):
+            out.append(f"{t['id']} has no handoff: `board handoff {t['id']} '<state; what is left; next step>'`")
+    return out
+
+
+def cmd_left(run: Path, args: argparse.Namespace) -> int:
+    """`left`: what stops the team from ending, and exit 1 while anything does."""
+    left = left_open(tickets_now(run))
+    print("\n".join(f"- {x}" for x in left) if left else "nothing left: the team can end")
+    return 1 if left else 0
+
+
 def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
     """`ruling ID redesign TEXT`: the orchestrator's redesign ruling, which ends the stop."""
     seat = seat_of(args, run)
@@ -4385,6 +4414,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id", nargs="?")
     c.add_argument("text", nargs="?", help="its state; what's left; the next step")
     c.add_argument("--seat", dest="of", help="with no ticket, the seat whose history to print")
+    command("left", "what stops the team from ending; exit 1 while anything does", seat=False)
     c = command("comment", "comment on a ticket (Postgres runs)")
     c.add_argument("id")
     c.add_argument("text", help="the comment, or - to read it from stdin")
@@ -4497,6 +4527,7 @@ HANDLERS = {
     "wrong": cmd_wrong,
     "round": cmd_round,
     "handoff": cmd_handoff,
+    "left": cmd_left,
     "outcome": cmd_outcome,
     "regression": cmd_regression,
     "backfill": cmd_backfill,

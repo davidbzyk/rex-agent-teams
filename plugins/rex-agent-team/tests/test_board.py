@@ -1733,3 +1733,31 @@ def test_a_clear_row_of_a_pr_on_no_ticket_says_it_is_on_the_page_only(run, tmp_p
     told = {e["key"]: board.clear_line(e, v).rsplit(" · ", 1)[1] for e in v["clear"]}
     # PR 7 of o/b is on no ticket: the ticket on a PR 7 is in o/a
     assert told == {"k1": "not told yet", "k2": "on no ticket: not told", "k3": "not told yet"}
+
+
+def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 1)])})
+    b(run, "add", "merged", "--seat", "user")
+    b(run, "add", "pr open", "--seat", "user")
+    b(run, "add", "in hand", "--seat", "user")
+    b(run, "add", "never started", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "take", "T2", "--seat", "agent4")
+    b(run, "put", "T2", "--pr", "11", "--seat", "agent4")
+    b(run, "block", "T2", "waits on a ruling", "--seat", "agent4")
+    b(run, "take", "T3", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    out = capsys.readouterr().out
+    assert "PR 11 (T2) is not merged" in out and "T3 is taken by agent1" in out
+    assert "T2 has no handoff" in out and "T3 has no handoff" in out
+    assert "T1" not in out and "T4" not in out  # merged and recorded; never started
+    b(run, "drop", "T3", "out of time", "--seat", "agent1")
+    b(run, "handoff", "T2", "blocked; ruling; rerun review", "--seat", "agent4")
+    b(run, "handoff", "T3", "red test; the fix; next seat", "--seat", "agent1")
+    b(run, "done", "T2", "PR closed", "--seat", "user")  # the person may close it unrun
+    capsys.readouterr()
+    assert b(run, "left") == 0
+    assert "nothing left" in capsys.readouterr().out
