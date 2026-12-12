@@ -342,7 +342,7 @@ def never(text: str, cwd: str, run: str | None = None) -> str | None:
             path = place(word, at)
             if not word or "$" in str(path):
                 return f"deleting a folder only a variable names is refused in a team run: type its literal path. {DELETABLE}"
-            if scratch(path, run):
+            if scratch(path, run) and name != "find":  # find -exec rm names a target of its own
                 continue
             if not in_worktree(path):
                 return f"deleting {path} is refused in a team run. {DELETABLE} Leave it"

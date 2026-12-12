@@ -46,7 +46,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 1. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
    question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
-   is no longer a question, and record that first with `board reassign <id> orchestrator "<why>"`.
+   is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
 2. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
    on it before the rest.
 3. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.

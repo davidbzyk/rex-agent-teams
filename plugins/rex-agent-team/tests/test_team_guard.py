@@ -589,6 +589,7 @@ def test_a_seat_deletes_its_own_scratch_by_its_typed_path(run, checkout, command
 @pytest.mark.parametrize("command", [
     "rm -rf $HOME/.cache", f"rm -rf {Path.home()}/.cache/x/../..", "rm -rf $HOME/.cache/a/b", "rm -rf $HOME/.config/x",
     "rm -rf $HOME/.cache/uv", "rm -rf $HOME/.cache/T2", "rm -rf $HOME/.cache/t1",
+    "find $HOME/.cache/T1 -exec rm -rf /tmp/x ;",
 ])  # fmt: skip
 def test_nothing_else_under_home_is_scratch(run, checkout, command):
     """On a Mac the rest of ~/.cache is the user's own caches: only a ticket of this run names a scratch folder."""

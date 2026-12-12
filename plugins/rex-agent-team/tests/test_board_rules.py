@@ -1154,6 +1154,9 @@ def test_outcome_says_a_ticket_no_seat_took_has_no_grade(run, monkeypatch, capsy
     capsys.readouterr()
     assert b(run, "outcome", "T1", "--seat", "orchestrator") == 1
     assert "no seat put it back" in capsys.readouterr().err
+    monkeypatch.setattr(board, "pr_state", lambda run, t: "MERGED")
+    b(run, "handoff", "T1", "merged by the orchestrator; no seat, no grade", "--seat", "orchestrator")
+    assert b(run, "left", "--seat", "orchestrator") == 0  # nothing left to record, so the team can end
     b(run, "add", "build", "--pr", "8", "--seat", "orchestrator")
     b(run, "take", "T2", "--seat", "agent1")
     assert b(run, "outcome", "T2", "--seat", "orchestrator") == 1  # taken, not yet put back

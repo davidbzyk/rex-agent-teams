@@ -1642,7 +1642,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str]) -> int:
     ran = [sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv]
     send = [sys.executable, str(here / "team.py"), "--run", str(run), "send", seat, "--when-idle", "--from", "board"]
     said = shlex.quote(f"{tid}: the real run ") + '"$how"' + shlex.quote(f" — log {log}")
-    how = "how=passed; [[ $code == 0 ]] || how='did not pass (its exit is on the last line of the log)'"
+    how = "how=passed; [[ $code == 0 ]] || how='did not pass, or was not recorded: the log says which'"
     line = f"{shlex.join(ran)} >{shlex.quote(str(log))} 2>&1; code=$?; {how}; {shlex.join(send)} {said}"
     try:
         subprocess.Popen(
@@ -2433,8 +2433,9 @@ def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
     out = []
     for t in sorted((tickets[tid] for tid in mine if tid in tickets), key=lambda t: t["order"]):
         if t["state"] == "done":
-            # only a PR closed unmerged needs no outcome; a merged one is graded by `board outcome`
-            if t["pr"] and not merged_pr(t) and (state := pr_state(run, t)) != "CLOSED":
+            # only a PR closed unmerged needs no outcome; a merged one is graded by `board outcome`, when a seat
+            # put the ticket back (one no seat took has no grade, and its handoff says so)
+            if t["pr"] and not merged_pr(t) and (state := pr_state(run, t)) != "CLOSED" and (t["owner"] or state != "MERGED"):
                 why = {
                     "OPEN": "is still open though the ticket is done: close it or merge it",
                     "MERGED": f"merged with no outcome recorded: `board outcome {t['id']}`",
@@ -2442,7 +2443,7 @@ def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
                 out.append(f"PR {t['pr']} ({t['id']}) {why}")
             continue
         # A PR still open does not stop the end: its ticket's handoff (asked for below) carries it on.
-        if t["pr"] and not merged_pr(t) and pr_state(run, t) == "MERGED":
+        if t["pr"] and t["owner"] and not merged_pr(t) and pr_state(run, t) == "MERGED":
             out.append(f"PR {t['pr']} ({t['id']}) merged with no outcome recorded: `board outcome {t['id']}`")
         if t["state"] == "taken":
             out.append(f"{t['id']} is taken by {t['seat']}: put it back, drop it or block it")
