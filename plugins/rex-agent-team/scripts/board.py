@@ -1222,7 +1222,7 @@ def may_take(
 
 PR_NOW = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!) {"
-    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { state mergeable"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { state mergeable mergeStateStatus"
     " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } }"
 )
 THREADS = (
@@ -1333,7 +1333,7 @@ def pr_needs(t: dict[str, Any], cwd: str | None) -> str | None:
     tips = p["commits"]["nodes"]
     needs = [f"{plural(threads, 'open review thread')}"] if threads else []
     needs += ["a conflict with its base"] if p["mergeable"] == "CONFLICTING" else []
-    needs += ["failing checks"] if tips and rollup(tips[0]["commit"]) in ("FAILURE", "ERROR") else []
+    needs += ["failing checks"] if tips and blocking(p, tips[0]["commit"]) in ("FAILURE", "ERROR") else []
     return ", ".join(needs) or None
 
 
@@ -2579,8 +2579,11 @@ READY_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!, $threads: String, $reviews: String,"
     " $comments: String, $suites: String) {"
     " repository(owner: $owner, name: $name) { nameWithOwner"
-    " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
-    " pullRequest(number: $number) { number state headRefOid baseRefName mergeable"
+    " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state"
+    " contexts(first: 100) { pageInfo { hasNextPage } nodes {"
+    " ... on CheckRun { status conclusion isRequired(pullRequestNumber: $number) }"
+    " ... on StatusContext { state isRequired(pullRequestNumber: $number) } } } } } } }"
+    " pullRequest(number: $number) { number state headRefOid baseRefName mergeable mergeStateStatus"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
     + suites_part(RUNS)
     + " } } }"
@@ -2816,6 +2819,41 @@ def rollup(commit: dict[str, Any] | None) -> str:
     return str(((commit or {}).get("statusCheckRollup") or {}).get("state") or "none")
 
 
+def blocking(pr: dict[str, Any], commit: dict[str, Any] | None) -> str:
+    """The state of PR `pr`'s head checks as they hold up its merge: `rollup`, except that a check its
+    base branch does not require (a review, a security scan) never holds it up. GitHub's
+    mergeStateStatus is UNSTABLE when only such checks fail or still run."""
+    state = rollup(commit)
+    return "SUCCESS" if state not in ("SUCCESS", "none") and pr.get("mergeStateStatus") == "UNSTABLE" else state
+
+
+FAILED = ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")
+
+
+def required(commit: dict[str, Any] | None) -> str:
+    """The combined state of the checks a branch requires, of a commit whose rollup was read with each
+    check's isRequired: `rollup` when they were not all read."""
+    got = ((commit or {}).get("statusCheckRollup") or {}).get("contexts")
+    if not got or got["pageInfo"]["hasNextPage"]:
+        return rollup(commit)
+    states = [
+        n.get("conclusion") or ("PENDING" if "status" in n else n.get("state"))
+        for n in got["nodes"]
+        if n.get("isRequired")
+    ]
+    if any(s in FAILED for s in states):
+        return "FAILURE"
+    if any(s in ("PENDING", "EXPECTED", None) for s in states):
+        return "PENDING"
+    return "SUCCESS" if states else "none"
+
+
+def not_required(every: str, held: str) -> str:
+    """What `board ready` adds after a check state `held` that leaves out checks not required, when
+    every check together says `every`."""
+    return f" (checks not required are {every.lower()}: not waited on)" if every != held else ""
+
+
 def ticket_of_pr(
     tickets: dict[str, dict[str, Any]], pr: Any, repo: str | None
 ) -> dict[str, Any] | None:
@@ -2906,9 +2944,9 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         raise BoardError(f"PR {args.pr}: pass --repo OWNER/NAME or set GH_REPO")
     r, p, tip = whole_pr(args.pr, cwd, repo)
     unresolved = sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
-    checks = rollup(tip)
+    checks = blocking(p, tip)
     base = r.get("defaultBranchRef") or {}
-    main_state = rollup(base.get("target"))
+    main_state = required(base.get("target"))
     bots = {
         a["login"]
         for k in ("reviews", "comments")
@@ -2936,8 +2974,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     for bot in args.without:  # its open threads still count above
         print(f"  not waited on: {bot}, {newest_line(p, bot)}")
     print(f"  merges into {base_ref}: {merges.lower()}")
-    print(f"  checks at the head: {checks.lower()}")
-    print(f"  {base.get('name') or 'default branch'}: {main_state.lower()}")
+    print(f"  checks at the head: {checks.lower()}{not_required(rollup(tip), checks)}")
+    print(f"  {base.get('name') or 'default branch'}: {main_state.lower()}{not_required(rollup(base.get('target')), main_state)}")
     if t:
         print(f"  ticket {t['id']}: {plural(len(t['findings']), 'finding')} since the last redesign")
         if t["ran"]:

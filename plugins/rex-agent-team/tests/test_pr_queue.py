@@ -165,3 +165,13 @@ def test_only_a_pr_on_one_of_the_runs_tickets_is_pinged(monkeypatch, tmp_path):
     assert [e["pr"] for e in log if e["op"] == "clear"] == [7, 8]  # both on the board page
     assert len(sent) == 1 and "PR 7" in sent[0] and "T1, agent1's" in sent[0]
     assert [e["pr"] for e in log if e["op"] == "pinged"] == [7]
+
+
+def test_a_failing_check_the_base_does_not_require_leaves_the_pr_clean():
+    def pr(merge_state: str) -> dict:
+        tip = {"committedDate": "2020-01-01T00:00:00+00:00", "statusCheckRollup": {"state": "FAILURE"}}
+        return {"number": 7, "mergeable": "MERGEABLE", "mergeStateStatus": merge_state, "open": [],
+                "commits": {"nodes": [{"commit": tip}]}}  # fmt: skip
+
+    assert pr_queue.clear(pr("UNSTABLE"))[0] == "clean"  # only a security scan or a review failed
+    assert pr_queue.clear(pr("BLOCKED"))[0] == "failed"

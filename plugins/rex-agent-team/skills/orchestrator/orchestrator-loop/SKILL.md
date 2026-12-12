@@ -101,7 +101,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 1. Read the whole diff yourself.
 2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
    now.
-3. `board ready <pr>`: the head, every review thread, every check, and `main` green.
+3. `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
+   the branch does not require (Aikido, a review bot's check) never holds a merge.
 4. `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. A PR pushed with `--no-verify` is tested at its head first.

@@ -433,12 +433,15 @@ def ready_github(
     then_head: str | None = None,
     mergeable: str = "MERGEABLE",
     merges_into: str = "main",
+    merge_state: str = "CLEAN",
+    main_checks: list | None = None,
 ) -> list:
     """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments, check
     suites) a page, each paged by its own cursor, and the suites of an older commit from `past`
     ({oid: suites}; a commit not in it reads as null). By default one bot has reviewed the head.
     With `then_head`, a push lands after the first read and every later one sees that head. The
-    PR merges into `merges_into`, and GitHub says `mergeable` about it."""
+    PR merges into `merges_into`, and GitHub says `mergeable` and `merge_state` about it. The
+    default branch's checks are `main_checks` (each with isRequired) when given."""
     calls = []
     if reviews is None:
         reviews = [{"author": BOT, "commit": {"oid": "abc123"}}]
@@ -466,15 +469,16 @@ def ready_github(
             "headRefOid": head,
             "baseRefName": merges_into,
             "mergeable": mergeable,
+            "mergeStateStatus": merge_state,
             "commits": {"nodes": [{"commit": commit}]},
             "reviews": page(reviews, "reviews"),
             "comments": page(comments or [], "comments"),
             "reviewThreads": page([{"isResolved": r} for r in threads], "threads"),
         }
-        base = {
-            "name": "main",
-            "target": {"oid": "def", "statusCheckRollup": {"state": main}},
-        }
+        rolled = {"state": main}
+        if main_checks is not None:
+            rolled["contexts"] = {"nodes": main_checks, "pageInfo": {"hasNextPage": False}}
+        base = {"name": "main", "target": {"oid": "def", "statusCheckRollup": rolled}}
         return {"data": {"repository": {"defaultBranchRef": base, "pullRequest": pr}}}  # fmt: skip
 
     monkeypatch.setattr(board, "ready_page", fake)
@@ -495,6 +499,36 @@ def test_ready_reads_every_thread_page_and_says_what_is_not_ready(
     ready_github(monkeypatch, [True] * 5, "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7") == 0
     assert "PR 7 is ready at abc123" in capsys.readouterr().out
+
+
+def test_ready_waits_on_no_check_the_base_does_not_require(run, monkeypatch, capsys):
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", merge_state="UNSTABLE")  # a security scan failed
+    assert b(run, "ready", "7") == 0
+    assert "checks not required are failure: not waited on" in capsys.readouterr().out
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", merge_state="BLOCKED")  # a required one failed
+    assert b(run, "ready", "7") == 1
+    assert "checks failure" in capsys.readouterr().err
+
+
+def scan(required: bool, conclusion: str | None = "FAILURE", status: str = "COMPLETED") -> dict:
+    """A check run on the default branch as READY_QUERY reads it there."""
+    return {"status": status, "conclusion": conclusion, "isRequired": required}
+
+
+@pytest.mark.parametrize(
+    ("checks", "code", "says"),
+    [
+        ([scan(False), scan(True, "SUCCESS")], 0, "main: success (checks not required are failure"),
+        ([scan(True), scan(True, "SUCCESS")], 1, "main is failure"),
+        ([scan(True, None, "IN_PROGRESS")], 1, "main is pending"),
+        ([{"state": "ERROR", "isRequired": True}], 1, "main is failure"),  # a commit status
+        ([scan(False)], 0, "main: none"),  # nothing required: nothing waited on
+    ],
+)
+def test_ready_reads_only_the_checks_main_requires(run, monkeypatch, capsys, checks, code, says):
+    ready_github(monkeypatch, [], "SUCCESS", "FAILURE", main_checks=checks)
+    assert b(run, "ready", "7") == code
+    assert says in "".join(capsys.readouterr())
 
 
 LINK = {"author": {"login": "tracker", "__typename": "Bot"}, "body": "Linked to ENG-1"}
