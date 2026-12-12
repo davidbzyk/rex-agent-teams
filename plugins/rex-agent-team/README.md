@@ -302,7 +302,7 @@ A seat that breaks one of these rules is held until it fixes it. A hold is recor
 | Read your skills | edits, commits, pushes, opening or merging a PR, `team assign` | the hook sees the seat open each skill its ticket names, in this session |
 | Stopped by the orchestrator or the person (`board hold <seat> "<why>"`) | the same | `board release <seat> "<why>"`; only the person releases the orchestrator |
 | Finish your own PR | a new ticket, while a PR of the seat's in review has open threads, a conflict or failing required checks | the PR is clean, or its ticket is blocked |
-| Done means run | `done`, `put --done` and `ready` on a ticket with a PR and no real run | `board ran <id> <command>`, run in the ticket's worktree, works, or the orchestrator records `board norun <id> "<why>"` |
+| Done means run | `done`, `put --done` and `ready` on a ticket with a PR and no real run | `board ran <id> <command>`, run in the ticket's worktree, works (`ran --bg` runs it detached and messages the seat when it ends), or the orchestrator records `board norun <id> "<why>"` |
 | No servers left up | `put`, `note --pr`, `drop`, `block` and `done`, while a server the seat started listens in the ticket's worktree | it is stopped |
 
 A PR that needs work and has no seat on it also comes before any new ticket.
@@ -340,7 +340,7 @@ Seats read their skills by path, whatever their CLI. The skills are sorted by wh
 
 Issue lanes or alert triage with `store` taken out of their lineup keep their board in the run folder, with no comments. With Tailscale it is at `/board.html` on the tailnet address, served with the whole run folder ([SECURITY.md](../../SECURITY.md)); without Tailscale nothing is served, and the `board` window shows it with `board.py show`.
 
-The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.
+The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` (`show <id>` for one ticket, its notes and handoff) and `board.py --run <run folder> cards`.
 
 On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first, then sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.
 

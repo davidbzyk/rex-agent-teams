@@ -84,6 +84,20 @@ def test_a_seat_edits_only_once_it_has_opened_its_tickets_skills(run, hook, tool
     assert hook("agent2", tool, "a new session", file_path="x.py")  # it remembers nothing
 
 
+def test_a_trace_ticket_needs_only_everyones_skills(run, hook):
+    assert roles.skills("trace") == roles.table()["workers"]["everyone"]
+    with (run / "team.toml").open("a") as f:
+        f.write('[steps.trace]\nrung = "LOW"\n')
+    b(run, "add", "trace the release", "--class", "trace", *ORCH)
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    why = hook("agent2", "Edit", file_path="x.py")
+    assert "everyone/seat-basics/SKILL.md" in why and "by its own path" in why
+    for s in roles.table()["workers"]["everyone"]:
+        assert hook("agent2", "Read", file_path=str(roles.SKILLS / s / "SKILL.md")) is None
+    assert hook("agent2", "Edit", file_path="x.py") is None
+    assert held(run) == {}
+
+
 def test_a_shell_command_that_opens_a_skill_counts_once(run, hook):
     started(run)
     files = " ".join(str(roles.SKILLS / s / "SKILL.md") for s in roles.skills("build"))
@@ -540,7 +554,8 @@ def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, m
     started(run, pr=7)
     assert heard(team_stop.main, {"session_id": "s1"}) == {}  # it only waits on its reviewers
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
-    assert "PR 7 (T1) has 2 open review threads" in heard(team_stop.main, {"session_id": "s1"})["reason"]
+    said = heard(team_stop.main, {"session_id": "s1"})["reason"]
+    assert "PR 7 has 2 open review threads. Answer them when the orchestrator sends the round" in said
     assert heard(team_stop.main, {"conversationId": "s1"})["decision"] == "continue"
     assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}) == {}
     b(run, "hold", "agent2", "wait", *ORCH)

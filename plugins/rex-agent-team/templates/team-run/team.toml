@@ -39,6 +39,11 @@ does = "simple lookups, renames, one-file fixes, boilerplate, data work, board a
 rung = "LOW"
 tabs = []
 
+[steps.trace]
+does = "lookup and upkeep work that opens no PR: release traces, tracker reads and writes, board upkeep"
+rung = "LOW"
+tabs = []
+
 [steps.build]
 does = "build to a settled spec, fix review findings"
 rung = "MEDIUM"  # HIGH for a larger spec

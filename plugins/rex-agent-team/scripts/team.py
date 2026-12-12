@@ -241,7 +241,7 @@ LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
-HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
+HELPERS = ("minder", "checker", "pr-queue", "board")  # the run's scripts: they record events and are no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 UNLOGGED = 4  # send's exit code for a message that went and could not be logged
 WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a blocked seat
@@ -933,7 +933,12 @@ def check_line(text: str, what: str) -> None:
 
 
 def check_pane(
-    tmux: Tmux, agent: Agent, force: bool, queue_ok: bool = False, busy_ok: bool = False
+    tmux: Tmux,
+    agent: Agent,
+    force: bool,
+    queue_ok: bool = False,
+    busy_ok: bool = False,
+    hint: str = "wait for its reply or pass --force",
 ) -> str:
     """The pane's state. Missing is refused. Busy too, unless forced, queue_ok or busy_ok (send:
     every harness queues a line that comes during a turn). Blocked, unless forced or queue_ok,
@@ -942,7 +947,7 @@ def check_pane(
     if state == "missing":
         raise Refused(f"{agent.tab}: pane {agent.target} is missing")
     if state == "busy" and not (force or queue_ok or busy_ok):
-        raise Refused(f"{agent.tab}: busy; wait for its reply or pass --force")
+        raise Refused(f"{agent.tab}: busy; {hint}")
     if state == "blocked" and not (force or queue_ok):
         raise Refused(f"{agent.tab}: a prompt is open in it; peek, answer it, or pass --force")
     return state
@@ -1166,7 +1171,7 @@ def cmd_assign(
         f" {agent.tab} is on {has or 'no listed rung'}",
         flush=True,
     )
-    args.force = False
+    args.force, args.busy_hint = False, "wait for its reply, or assign another seat"  # assign has no --force
     cmd_clear(roster, args, sleep)
     sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
     sender = args.sender or os.environ.get("TEAM_SEAT") or "orchestrator"
@@ -1241,7 +1246,7 @@ def cmd_clear(
         )
     tmux.guard(agent)
     with pane_lock(Path(args.run), agent.tab):
-        check_pane(tmux, agent, args.force)
+        check_pane(tmux, agent, args.force, **({"hint": args.busy_hint} if getattr(args, "busy_hint", None) else {}))
         empty_input(tmux, agent)
         refused = None
         try:

@@ -60,15 +60,16 @@ The user comments on tickets from the live board. `board take` shows a ticket's 
 Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a model listed on XHIGH and HIGH sits on XHIGH when it was started at xhigh or max effort, else on HIGH. The rung each kind of ticket needs is in `{{run_dir}}/team.toml`. If your ticket turns out to be work of a class above your rung, or needs judgment your rung does not cover, ask the orchestrator to hand it up before Stop 1.
 
 - **XHIGH and HIGH:** you get the hardest tickets, so guesses cost most. At a second finding with the same cause, send a redesign plan, even if the wording differs. **Opus:** read in parts and keep findings in the plan file. **Neon:** check a command's help before using a flag, and say at Stop 2 if it's bigger than planned. **Sol:** when you're free, say so and ask for the next ticket.
-- **MEDIUM:** hand up anything with a migration, a lock or a race before planning it. Wait for every bot before you push a fix. Fix a local-review finding or disprove it from the code. State a production fact only if you checked it.
+- **MEDIUM:** hand up anything with a migration, a lock or a race before planning it. Wait for every bot before you push a fix. State a production fact only if you checked it.
+- **Every rung:** fix a local-review finding or disprove it from the code (builder/review-findings, Local review).
 - **LOW:** simple lookups and upkeep; no research that needs judgment. Message when something changed, never "got it". When you plant mutants on a PR, send the orchestrator the ones its tests did not catch.
 
 ## Your CLI
 
 - **Claude:** skip general skills that babysit PRs or resolve feedback. End your turn to wait; don't sleep.
-- **Codex:** never call `spawn_agent`; your seat starts with agents off. Plain `python3` may be too old here, so use `board` and `team` as above.
-- **Antigravity:** no Claude settings reach you, so `seat-basics` is the whole rulebook. Read a command's help; don't guess.
-- **pi, Grok (`cursor-agent`) and any seat with no tracker access:** `board handoff` is how your state reaches the project. A missing tool or credential means ask the orchestrator; never search for one.
+- **Codex:** never call `spawn_agent`; your seat starts with agents off. Plain `python3` may be too old here, so use `board` and `team` as above. End your turn to wait: for a push, a test run, a bot or an approval. A message reaches you only at an idle prompt. A long real run goes through `board ran --bg <id> <command>` (it records the ticket's real run: never a push or unit tests) and you end your turn.
+- **Antigravity:** no Claude settings reach you, so `seat-basics` is the whole rulebook. Read a command's help; don't guess. End your turn to wait: for a push, a test run, a bot or an approval. A message reaches you only at an idle prompt. A long real run goes through `board ran --bg <id> <command>` (it records the ticket's real run: never a push or unit tests) and you end your turn. When a result says the output was truncated and saved to a file, read that file in `sed -n` slices before any claim about it.
+- **pi, Grok (`cursor-agent`) and any seat with no tracker access:** `board handoff` is how your state reaches the project. A missing tool or credential means ask the orchestrator; never search for one. End your turn to wait: for a push, a test run, a bot or an approval. A message reaches you only at an idle prompt. A long real run goes through `board ran --bg <id> <command>` (it records the ticket's real run: never a push or unit tests) and you end your turn. **Grok:** do a ruling's numbered steps in order. Change no production file the ruling does not name; if the work needs another, say which and end your turn.
 
 ## The two stops
 

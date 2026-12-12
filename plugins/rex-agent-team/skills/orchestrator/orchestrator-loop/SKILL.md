@@ -29,6 +29,14 @@ Before the first assignment:
 - Standing rules go into the run's `brief.md` and are sent only to seats holding a ticket, never as a
   broadcast: a broadcast wakes idle seats into a full onboarding.
 
+## Continuing a run on a new lane
+
+- Read the carried board with `board show` and `board left`.
+- Run `ssh <host> 'command -v <tool> || mise which <tool>'` on each host in `$HOME/.lane-hosts` for the tools
+  the brief's checks need. Put every missing tool on the board with `board note`; never search a host's whole disk.
+- Pass `--repo OWNER/NAME` to `board ready` and `board outcome` when `GH_REPO` is unset or the worktree is not
+  on this machine.
+
 ## Each time you wake, in this order
 
 The board's "Needs attention" lists most of it. A seat held by a rule fixes its own hold; you step in
@@ -36,7 +44,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 `board release <seat> "<why>"`.
 
 1. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
-   question from the user is not a yes.
+   question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
+   yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
+   is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
 2. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
    on it before the rest.
 3. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
@@ -49,6 +59,23 @@ Then the seats that went quiet: one idle past 30 minutes with an open ticket, or
 arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"`, never
 a second assignment of a ticket someone still holds.
 
+## Claims
+
+- Say a PR is open, merged or released, a seat assigned, or 'only N PRs remain' only from a `gh pr view`/`gh pr
+  list`/`gh release view` or `team` result read in this turn.
+- 'Read the whole diff' means every line range was read; otherwise name the ranges.
+- A figure from a runbook or doc that this run did not observe is written 'per <doc>, not checked'.
+- A command the hook refused is rewritten with a typed path and run again, not dropped.
+
+**Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
+board? Call a test a flake only after measured repeat runs on main.
+
+## Board usage
+
+- `board show` prints the board, `board show <id>` one ticket.
+- Board text stops at 300 characters: put the detail in a file and name it.
+- A 'seat is held' notice needs no reply.
+
 ## Assigning
 
 By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F in while a better one is
@@ -56,6 +83,12 @@ free. Nothing is planned before the research it needs is back. A seat's own PR c
 nobody is on: `board reassign` it, or block it. `team assign` checks what `board take` would, shows the class and the rung, clears the seat and sends it everything it needs in one message.
 
 A seat that asks to hand a ticket up is answered before any other message to it.
+
+- A LOW or weak seat's ruling is numbered steps, each naming the file it changes.
+- Give spec paths as absolute paths.
+- A release trace, tracker read or other lookup that opens no PR gets `--class trace`.
+- Tickets that share code get `board add --needs` and merge in that order.
+- If `team assign` refuses, do not send the assignment text.
 
 ## The two stops
 
@@ -66,6 +99,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   sign-in, account or test data QA will need.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
   diff. Approve, and the seat opens the PR.
+
+A Stop 1 approval never says push. Approve Stop 2 only after reading the code diff in the seat's worktree and
+checking every 'invalid' local verdict against every site it names, never from the seat's summary. One ruling per
+stop; a changed ruling says it replaces the last one.
 
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it.
@@ -102,14 +139,20 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 1. Read the whole diff yourself.
 2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
    now.
-3. `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
+3. Before `board ready`, a ticket with no real run at the PR head gets one from you: `board note <id> "<line>" --worktree <path>`
+   for a worktree at the PR head, then `board ran <id> <command>` running what the PR changed (`board norun <id> "<why>"`
+   for docs only). Read `board ready`'s whole output; never pipe it through grep or tail.
+   `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
    the branch does not require (Aikido, a review bot's check) never holds a merge.
-4. `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
+4. `gh pr merge` goes in its own Bash call, after `board ready` printed ready: the guard judges the whole line
+   before any of it runs, so `board ready ... && gh pr merge ...` is refused.
+   `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. A PR pushed with `--no-verify` is tested at its head first.
-5. In the same step: `team log`, `board done <ticket>`, the outcome and deductions (the `report-cards`
-   skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). QA
-   waits for the release that carries the PR (the `live-qa` skill).
+5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:
+   write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). QA
+   waits for the release that carries the PR (the `live-qa` skill). Nothing wakes you for a deploy: end your
+   turn and check it the next time you wake.
 
 **Releases.** The app ships when a release is published, not when a PR merges. Merged PRs are batched,
 about 5 to 10 at a time, by your judgment.

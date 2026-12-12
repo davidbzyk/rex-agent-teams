@@ -9,6 +9,7 @@ a ticket in review still runs, or it has not answered a mistake. A held seat may
 from __future__ import annotations
 
 import os
+import re
 import signal
 import sys
 from pathlib import Path
@@ -71,7 +72,22 @@ def main() -> int:
         signal.setitimer(signal.ITIMER_REAL, 0)
     if not todo:
         return 0
-    return calls.keep_going(call, f"Not finished: {todo}. Do it now. If you are waiting for an answer, say whose, and stop.")
+    return calls.keep_going(call, keep_going_text(todo))
+
+
+THREADS = re.compile(r"PR (\d+) \(\S+\) has (\d+ open review threads?)")
+
+
+def keep_going_text(todo: str) -> str:
+    """What the seat is told: open threads alone wait for the orchestrator's round; anything else is now."""
+    threads = [THREADS.fullmatch(item) for item in todo.split("; ")]
+    if all(threads):
+        said = " ".join(f"PR {m[1]} has {m[2]}." for m in threads if m)
+        return (
+            f"{said} Answer them when the orchestrator sends the round (builder/review-findings step 1); "
+            "if it has sent it, do it now."
+        )
+    return f"Not finished: {todo}. Do it now. If you are waiting for an answer, say whose, and stop."
 
 
 if __name__ == "__main__":

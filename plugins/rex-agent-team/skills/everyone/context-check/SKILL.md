@@ -31,4 +31,7 @@ approval, and planning blind is a deduction (`no-context`).
 **While reading:** search first, then read the part you need. Write what you learn in the plan file.
 After a compaction, read the plan and the rulings before any code.
 
-**At Stop 2:** planned size and actual size, and the repo rules checked against the whole diff.
+**At Stop 2:** planned size and actual size, and the repo rules checked against the whole diff, one line
+per rule: the rule, then the file:line it touches or 'not touched'. Read it from `git diff origin/main...HEAD`
+in full; `--stat` or a truncated read does not count. Then the head every check ran on, which must be the
+head you will push, and a verdict for every local-review finding (builder/review-findings, Local review).
