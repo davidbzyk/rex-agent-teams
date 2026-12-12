@@ -339,6 +339,7 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent=""):
         sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
             *"template ls"*) echo '{templates}' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
         psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
+        date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "up", "x", *args], check=False, env=env | (given or {}), capture_output=True, text=True)
     return (log.read_text() if log.exists() else ""), run

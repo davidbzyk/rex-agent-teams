@@ -35,7 +35,7 @@ grant() {  # <lane> <vm id>
     [[ -n ${LANE_SSH_HOSTS-} ]] || return 0
     [[ -n $2 ]] || return 1  # with no id, the key could never be told apart to take it off
     # The host stops taking it an hour past Docker's 24 hours, should nothing be left to take it off.
-    until=$(date -u -v+25H +%Y%m%d%H%M%SZ)
+    until=$(jq -nr 'now + 25 * 3600 | strftime("%Y%m%d%H%M%SZ")')
     dir=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C "rex-lane-$2" -f "$dir/key" && : >"$dir/known_hosts" && : >"$dir/hosts" || return
     for h in $LANE_SSH_HOSTS; do
         if ! { printf 'expiry-time="%s" ' "$until"; cat "$dir/key.pub"; } |
