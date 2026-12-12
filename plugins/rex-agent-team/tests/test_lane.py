@@ -63,10 +63,11 @@ def end(tmp, tgz, ssh_exit=0, lane_env=None, **more):
     Each saved row it writes is a line in tmp/events; a tmp/rows-fail file makes that write fail."""
     lane_in(tmp)
     (tmp / "tgz").write_bytes(tgz)
+    ssh = more.pop("ssh", f'[[ $* != *"bash -s" ]] || cat {tmp}/tgz; cat >/dev/null; exit {ssh_exit}')
     env = fake(
         tmp,
         sbx=f'echo "$*" >> {tmp}/sbx; [[ $* != *"ls --json"* ]] || echo \'[{{"name": "x", "id": "sbx_1"}}]\'',
-        ssh=f'[[ $* != *"bash -s" ]] || cat {tmp}/tgz; cat >/dev/null; exit {ssh_exit}',
+        ssh=ssh,
         psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *"insert into saved"* ]] || '
              f'{{ [[ ! -e {tmp}/rows-fail ]] || exit 1; echo "saved $*" >> {tmp}/events; }}',
         createdb="", rex="", pkill="", date=DATE, **more,
@@ -323,19 +324,21 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "is deleted: no longer copying" in out
 
 
-def up(tmp, dotenv, *args, given=None):
-    """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in."""
+def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent=""):
+    """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in.
+    A lane command holding `sent` has its input kept in tmp/sent instead."""
     lane_in(tmp)
     (tmp / ".env").write_text(dotenv)
     (tmp / "secrets").write_text("#!/bin/bash\necho export KEY=stand-in\n")
     (tmp / "secrets").chmod(0o755)
     log = tmp / "log"
     templates = '[{"name": "lane-20260101-000000"}, {"name": "img-20260101-000000"}]'
+    keep = f'[[ -n "{sent}" && $* == *"{sent}"* ]] && cat > {tmp}/sent || cat >> {log}'
     env = fake(
         tmp,
         sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
-            *"template ls"*) echo '{templates}' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) cat >> {log} ;; esac""",
-        psql="cat >/dev/null", ssh="cat >/dev/null", createdb="", rex="", pgrep="",
+            *"template ls"*) echo '{templates}' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
+        psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "up", "x", *args], check=False, env=env | (given or {}), capture_output=True, text=True)
     return (log.read_text() if log.exists() else ""), run
@@ -364,6 +367,39 @@ def test_up_without_a_setting_asks_for_the_longest_time_limit_docker_allows(tmp_
 
 
 PROXY = "LANE_REPO=o/r\nLANE_PROXY=https://Box.example.ts.net:8317/\nLANE_PROXY_KEY=client\n"
+
+
+# A host the lane may reach, played by this folder: what ./lane runs there runs here, with HOME the test's folder.
+HOST = 'if [[ $1 == -G ]]; then printf "hostname build.example.ts.net\\nuser dev\\nport 2222\\n"; else bash -c "${@: -1}"; fi'
+
+
+def test_a_lane_gets_a_key_of_its_own_on_each_host_it_may_reach(tmp_path):
+    (tmp_path / ".ssh").mkdir()
+    keys = tmp_path / ".ssh" / "authorized_keys"
+    keys.write_text("ssh-ed25519 AAAA mine\n")
+    did, run = up(tmp_path, "LANE_REPO=o/r\nLANE_SSH_HOSTS=build\n", ssh=HOST, sent="lane-key")
+    assert run.returncode == 0, run.stderr
+    mine, lane = keys.read_text().splitlines()
+    assert mine == "ssh-ed25519 AAAA mine" and lane.endswith(" rex-lane-sbx_1")
+    with tarfile.open(tmp_path / "sent") as tar:
+        got = {m.name: tar.extractfile(m).read().decode() for m in tar if m.isfile()}
+    assert got["hosts"] == "build\n"
+    assert "Host build\n  HostName build.example.ts.net\n  User dev\n  Port 2222\n  IdentityFile ~/.ssh/lane-key\n" in got["config"]
+    (tmp_path / "held").write_text(got["key"])
+    (tmp_path / "held").chmod(0o600)
+    held = subprocess.run(["ssh-keygen", "-y", "-f", tmp_path / "held"], capture_output=True, text=True, check=True).stdout
+    assert held.split()[:2] == lane.split()[:2]  # the lane holds the key the host lets in
+    assert did.index("lane-key") < did.index("lane-start")
+
+
+def test_deleting_a_lane_takes_its_key_off_each_host_and_no_other(tmp_path):
+    (tmp_path / ".ssh").mkdir()
+    keys = tmp_path / ".ssh" / "authorized_keys"
+    keys.write_text("ssh-ed25519 AAAA mine\nssh-ed25519 BBBB rex-lane-sbx_1\nssh-ed25519 CCCC rex-lane-sbx_12\n")
+    ssh = f'case "$*" in *"bash -s") cat {tmp_path}/tgz ;; *authorized_keys*) bash -c "${{@: -1}}"; exit ;; esac; cat >/dev/null'
+    deleted, run = end(tmp_path, copy_of(GOOD), lane_env={"LANE_SSH_HOSTS": "build"}, ssh=ssh)
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    assert keys.read_text() == "ssh-ed25519 AAAA mine\nssh-ed25519 CCCC rex-lane-sbx_12\n"
 
 
 def test_a_lane_joins_the_network_of_your_own_proxy(tmp_path):

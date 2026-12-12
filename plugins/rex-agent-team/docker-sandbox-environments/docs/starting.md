@@ -69,6 +69,7 @@ A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex
 | Whatever your own `local/secrets` hands over | `./lane up` pipes it in, into `~/.lane-env` | Yes, until the lane is deleted |
 | `LANE_PROXY_KEY` | The same | Yes, until the lane is deleted |
 | `LANE_TAILSCALE_KEY` | `./lane up` pipes it in, to join the network | It is not kept, but a seat can use the network |
+| An ssh key for each host in `LANE_SSH_HOSTS` | `./lane up` makes a new one, adds it to the host's `authorized_keys` (marked `rex-lane-<vm id>`) through your own ssh, and pipes it in. The lane's brief tells the team that steps run on those hosts, such as image builds and infrastructure applies, are theirs | Yes, and a seat can do on the host whatever its user can. Saving and deleting the lane, `./lane rm`, or Docker deleting it at 24 hours takes the key off the host |
 
 Seats run with permission prompts off, so assume they use whatever they can read. Keep your app's own `.env` out of a lane: writing code and opening PRs needs only GitHub. Never save a lane as an image.
 
