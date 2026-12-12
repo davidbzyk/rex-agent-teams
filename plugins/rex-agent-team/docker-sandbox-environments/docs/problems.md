@@ -15,7 +15,7 @@
 | The orchestrator cannot read Linear | The lane was made before Linear was connected, or with another `LANE_MCP` | Connect it on Docker's MCP page and start a new lane |
 | `no tunnel to the board` | Another program has that port, or the lane is stopped | `./lane ls`, then `./lane board <lane>` |
 | `could not copy ...` from `./lane` | Postgres is not running on the Mac, or the lane is stopping | `pg_isready`, then `./lane sync <lane>` |
-| `lane-done` says "not ending the lane" | The board still has an unmerged PR, a taken ticket or a started ticket with no handoff | Tell the orchestrator to settle what it lists. To end the lane anyway, `./lane rm <lane>` |
+| `lane-done` says "not ending the lane" | The board still has a taken ticket or a started ticket with no handoff (an open PR needs only its ticket's handoff) | Tell the orchestrator to settle what it lists. To end the lane anyway, `./lane rm <lane>` |
 | The team ran `lane-done` and the lane is still up | The Mac is not copying it, or a check failed | Read `sync/<lane>.log`. If a check failed, `./lane rm <lane>` tries again. Otherwise, `./lane sync <lane>` |
 | `No space left on device` in the lane | Its 30 GB disk is full | Remove the worktrees of merged branches, and caches |
 | A seat answers in its own pane and the orchestrator hears nothing | The seat has not read the brief, which gives the reply command | Tell it to read the run's `brief.md` |

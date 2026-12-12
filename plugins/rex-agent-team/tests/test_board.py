@@ -1735,6 +1735,24 @@ def test_a_clear_row_of_a_pr_on_no_ticket_says_it_is_on_the_page_only(run, tmp_p
     assert told == {"k1": "not told yet", "k2": "on no ticket: not told", "k3": "not told yet"}
 
 
+def test_an_open_pr_needs_its_tickets_handoff_and_a_merged_one_its_outcome(run, monkeypatch, capsys):
+    states = {"12": "OPEN", "13": "MERGED"}
+    monkeypatch.setattr(board, "pr_state", lambda run, t: states[str(t["pr"])])
+    b(run, "add", "an open PR nobody took", "--pr", "12", "--seat", "user")
+    b(run, "add", "merged in review", "--seat", "user")
+    b(run, "take", "T2", "--seat", "agent1")
+    b(run, "put", "T2", "--pr", "13", "--seat", "agent1")
+    b(run, "handoff", "T2", "merged; record it; nothing", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    out = capsys.readouterr().out
+    assert "T1 has no handoff" in out and "PR 13 (T2) merged with no outcome recorded" in out
+    b(run, "handoff", "T1", "open; waits on a build; run it", "--seat", "orchestrator")
+    states["13"] = "OPEN"  # as if the merge had not happened: then T2's handoff is enough
+    capsys.readouterr()
+    assert b(run, "left") == 0
+
+
 def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypatch, capsys):
     github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 1)])})
     monkeypatch.setattr(board, "pr_state", lambda run, t: "CLOSED")  # PR 11, once T2 is done
@@ -1752,12 +1770,14 @@ def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypat
     capsys.readouterr()
     assert b(run, "left") == 1
     out = capsys.readouterr().out
-    assert "PR 11 (T2) has no merge recorded" in out and "T3 is taken by agent1" in out
+    assert "T3 is taken by agent1" in out and "PR 11" not in out  # an open PR needs only its handoff
     assert "T2 has no handoff" in out and "T3 has no handoff" in out
     assert "T1" not in out and "T4" not in out  # merged and recorded; never started
     b(run, "drop", "T3", "out of time", "--seat", "agent1")
     b(run, "handoff", "T2", "blocked; ruling; rerun review", "--seat", "agent4")
     b(run, "handoff", "T3", "red test; the fix; next seat", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 0  # PR 11 still open, carried on by T2's handoff
     b(run, "done", "T2", "PR closed", "--seat", "user")  # the person may close it unrun
     capsys.readouterr()
     assert b(run, "left") == 0
