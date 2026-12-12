@@ -701,7 +701,7 @@ def test_one_usage_sampler_runs_and_the_save_stops_it_and_nothing_else(tmp_path)
     assert "nohup lane-usage " in (HERE / "bin" / "lane-start").read_text()
 
 
-def test_every_seat_compacts_at_about_400k_tokens():
+def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
     """Claude Code and Pi from the image's settings, Antigravity from a variable lane-start hands on."""
     assert json.loads((HERE / "home/.claude/settings.json").read_text())["autoCompactWindow"] == 400_000
     pi = json.loads((HERE / "home/.pi/agent/settings.json").read_text())["compaction"]["modelOverrides"]
@@ -709,7 +709,7 @@ def test_every_seat_compacts_at_about_400k_tokens():
     for seat in (s for s in seats if s["cli"] == "pi"):
         assert "--model deepseek/{model}" in seat["command"]
         assert pi[f"deepseek/{seat['model']}"] == {"reserveTokens": 600_000}  # a 1M window, 600k kept free
-    assert "ENV AGY_CLI_AUTO_COMPACT_OVERRIDE=400000\n" in (HERE / "lane.dockerfile").read_text()
+    assert "ENV AGY_CLI_AUTO_COMPACT_OVERRIDE=800000\n" in (HERE / "lane.dockerfile").read_text()
     assert "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
 
 

@@ -70,7 +70,7 @@ PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 state-save local/auth
 
 The same with `user` and `local/auth-user.json`. `local/` stays out of git. Every `./lane up` puts both in the lane's home folder, readable by its user alone, before any seat starts; they never go in the image. Each file is a live session that any seat can use, and some sites tie a session to the machine or address that made it. A lane's save never takes them.
 
-**Context:** every seat compacts its conversation at about 400k tokens, not near the end of a 1M window. Claude Code reads `autoCompactWindow` in `home/.claude/settings.json`, Pi reads `compaction.modelOverrides` in `home/.pi/agent/settings.json`, and Antigravity reads `AGY_CLI_AUTO_COMPACT_OVERRIDE` from the image. Codex and Grok compact on their own, earlier. A change reaches lanes after `./build` and `./lane upload`.
+**Context:** Claude Code and Pi seats compact their conversation at about 400k tokens and Antigravity seats at 800k, not near the end of a 1M window. Claude Code reads `autoCompactWindow` in `home/.claude/settings.json`, Pi reads `compaction.modelOverrides` in `home/.pi/agent/settings.json`, and Antigravity reads `AGY_CLI_AUTO_COMPACT_OVERRIDE` from the image. Codex and Grok compact on their own, earlier. A change reaches lanes after `./build` and `./lane upload`.
 
 **Second AI:** it runs inside the lane, on the lane's own Claude login (your proxy, when the lane uses one), and what it calls out is part of the record your Mac copies. See [A second AI checks every seat](../../../README.md#a-second-ai-checks-every-seat).
 
