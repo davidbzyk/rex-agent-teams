@@ -580,17 +580,21 @@ def test_a_search_of_the_project_folder_passes(run, command, tmp_path, monkeypat
     assert guard(bash(command, str(tmp_path / "work")), run) is None
 
 
-@pytest.mark.parametrize("command", ["rm -rf $HOME/.cache/t-1", f"rm -rf {Path.home()}/.cache/t-1"])
+@pytest.mark.parametrize("command", ["rm -rf $HOME/.cache/T1", f"rm -rf {Path.home()}/.cache/T1"])
 def test_a_seat_deletes_its_own_scratch_by_its_typed_path(run, checkout, command):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
     assert guard(bash(command, str(checkout / ".worktrees" / "wt")), run) is None
 
 
 @pytest.mark.parametrize("command", [
     "rm -rf $HOME/.cache", f"rm -rf {Path.home()}/.cache/x/../..", "rm -rf $HOME/.cache/a/b", "rm -rf $HOME/.config/x",
+    "rm -rf $HOME/.cache/uv", "rm -rf $HOME/.cache/T2",
 ])  # fmt: skip
 def test_nothing_else_under_home_is_scratch(run, checkout, command):
+    """On a Mac the rest of ~/.cache is the user's own caches: only a ticket of this run names a scratch folder."""
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
     got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
-    assert got and "directly under $HOME/.cache" in got["permissionDecisionReason"]
+    assert got and "$HOME/.cache/<ticket id>" in got["permissionDecisionReason"]
 
 
 def test_a_delete_through_a_variable_asks_for_the_literal_path(run, checkout):

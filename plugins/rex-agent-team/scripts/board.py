@@ -1612,11 +1612,11 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
     if args.bg:
         return ran_in_background(run, seat, t["id"], argv)
+    head = ask(["git", "-C", where_, "rev-parse", "HEAD"])  # the commit it ran on: a commit made meanwhile is not run
     try:  # pipefail: `tests | tail` failed when the tests did
         code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
-    head = ask(["git", "-C", where_, "rev-parse", "HEAD"])
     text = f"ran `{' '.join(line.split())}`: exit {code}"
     e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip())
 

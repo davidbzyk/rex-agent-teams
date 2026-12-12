@@ -324,7 +324,7 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "is deleted: no longer copying" in out
 
 
-def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", psql="cat >/dev/null"):
+def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent=""):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in.
     A lane command holding `sent` has its input kept in tmp/sent instead."""
     lane_in(tmp)
@@ -338,7 +338,7 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", psql="cat 
         tmp,
         sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
             *"template ls"*) echo '{templates}' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
-        psql=psql, ssh=ssh, createdb="", rex="", pgrep="",
+        psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
         date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "up", "x", *args], check=False, env=env | (given or {}), capture_output=True, text=True)
@@ -588,28 +588,6 @@ def test_the_boards_history_goes_in_before_the_team_starts(tmp_path):
     (carry,) = [c for c in did.split("\n> ") if ".lane-carry" in c]
     assert carry.startswith("--cloud exec -i x bash -lc umask 077; cat > ~/.lane-carry")
     assert did.index(".lane-carry") < did.index("lane-start")
-
-
-@pytest.mark.parametrize("saved", [True, False], ids=["a saved run", "no saved row"])
-def test_the_last_runs_plans_go_in_before_the_team_starts(tmp_path, saved):
-    folder = tmp_path / "saved" / "x" / "2026-01-05-090653-abc"
-    plans = folder / ".local/state/rex-agent-team/mac/runs/R/plans"
-    plans.mkdir(parents=True)
-    (plans / "T1.md").write_text("the spec\n")
-    (plans.parent / "usage.tsv").write_text("left out\n")
-    psql = f'q=$(cat); [[ $q != *"from saved"* ]] || echo {folder}' if saved else "cat >/dev/null"
-    did, run = up(tmp_path, "LANE_REPO=o/r\n", psql=psql, sent="--skip-old-files")
-    assert run.returncode == 0, run.stderr
-    went = [c for c in did.split("\n> ") if "tar -C $HOME/.local/state -xf -" in c]
-    if not saved:
-        assert went == [] and "lane-start" in did
-        return
-    assert len(went) == 1
-    with tarfile.open(tmp_path / "sent") as tar:
-        names = tar.getnames()
-    assert "rex-agent-team/mac/runs/R/plans/T1.md" in names and not any("usage.tsv" in n for n in names)
-    assert did.index("tar -C $HOME/.local/state") < did.index("lane-start")
-    assert "1 files of the last run folder" in run.stdout
 
 
 @pytest.mark.parametrize("saved", [True, False], ids=["saved in local", "none saved"])

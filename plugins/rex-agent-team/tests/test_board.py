@@ -1993,6 +1993,19 @@ def test_ready_refuses_a_real_run_at_an_older_head(run, monkeypatch, capsys):
     assert b(run, "ready", "7") == 0
 
 
+def test_a_real_run_records_the_commit_it_started_on(run, tmp_path):
+    """A commit made while the command runs was not run: `board ready` must see the run as stale."""
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    git = ["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+    before = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "--seat", "agent1", "ran", "T1", "git -c user.name=t -c user.email=t@t commit -q --allow-empty -m two") == 0
+    assert tickets(run)["T1"]["ran"]["head"] == before
+
+
 def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_the_seat(run, tmp_path, monkeypatch, capsys):
     b(run, "add", "one", "--worktree", str(tmp_path), "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")

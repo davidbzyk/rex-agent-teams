@@ -34,8 +34,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - Before you push, run the pre-push hook's own test selection locally (the run's `team.toml` names the
   command `push_check`; `board take` prints it).
 - List environment variable names only, never values (`env | cut -d= -f1`).
-- End your turn to wait on anything: a push, a test run, a bot, an approval. Run a push or long check with
-  `board ran --bg <id> <command>` and end your turn; never sleep, poll a task's status or hold a turn open.
+- End your turn to wait on anything: a push, a test run, a bot, an approval; never sleep, poll a task's status or
+  hold a turn open. A long real run goes through `board ran --bg <id> <command>` and you end your turn: it is
+  recorded as the ticket's real run, so a push or a unit test suite never goes through it.
 - Scratch goes under `$HOME/.cache/<ticket id>/`, deleted by its typed path (`rm -rf $HOME/.cache/<ticket id>`),
   never through a variable.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.

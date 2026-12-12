@@ -187,14 +187,17 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
     waiting = {"id": "T1", "seat": None, "owner": "agent1", "state": "waiting"}
     held = {"id": "T2", "seat": "agent2", "owner": "agent2", "state": "taken"}
-    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {7: waiting, 8: held}[number])
+    blocked = {"id": "T3", "seat": None, "owner": "agent3", "state": "blocked"}
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {7: waiting, 8: held, 9: blocked}[number])
     monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
     monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
     monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
     log.append({"op": "block", "id": "T1", "human": True, "text": "the plan adds a 30-day Delete rule on the bucket: apply it?"})
-    prs = [{"number": n, "headRefOid": "a", "state": "OPEN", "open": []} for n in (7, 8)]
+    log.append({"op": "block", "id": "T3", "text": "waits on T1's migration"})
+    prs = [{"number": n, "headRefOid": "a", "state": "OPEN", "open": []} for n in (7, 8, 9)]
     pr_queue.record(tmp_path, {}, prs)
     pr_queue.ping(tmp_path, prs)
-    assert len(sent) == 2
-    assert "waiting on the user: the plan adds a 30-day Delete rule" in sent[0]
+    assert len(sent) == 3
+    assert "waiting on the user: the plan adds a 30-day Delete rule on the bucket: apply it?" in sent[0]
     assert "T2, agent2's" in sent[1] and "waiting on the user" not in sent[1]
+    assert "blocked: waits on T1's migration" in sent[2] and "waiting on the user" not in sent[2]

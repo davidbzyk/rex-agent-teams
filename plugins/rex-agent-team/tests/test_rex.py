@@ -229,6 +229,14 @@ def test_clear_never_goes_into_the_callers_own_block(env, capsys, monkeypatch):
     assert typed(env) == []
 
 
+def test_a_background_run_tells_the_seat_whose_pane_started_it(env, monkeypatch):
+    """`board ran --bg` sends from the seat's own pane when the run ends: it is the board, not that seat."""
+    monkeypatch.setenv("REX_BLOCK", B["codex1"])
+    (env.state / "screens" / (B["codex1"] + ".txt")).write_text(CODEX_BUSY)
+    assert team(env, "send", "codex1", "T1: exit 0", "--from", "board") == 0
+    assert typed(env)[0] == ["send", "-s", B["codex1"], "-b", B["codex1"], "--", "[from board] T1: exit 0"]
+
+
 # ---------------------------------------------------------------------------------------- roster
 
 

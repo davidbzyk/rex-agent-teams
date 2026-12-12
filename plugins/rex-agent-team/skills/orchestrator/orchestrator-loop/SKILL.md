@@ -139,7 +139,7 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 1. Read the whole diff yourself.
 2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
    now.
-3. Before `board ready`, a ticket with no real run at the PR head gets one from you: `board note <id> --worktree <path>`
+3. Before `board ready`, a ticket with no real run at the PR head gets one from you: `board note <id> "<line>" --worktree <path>`
    for a worktree at the PR head, then `board ran <id> <command>` running what the PR changed (`board norun <id> "<why>"`
    for docs only). Read `board ready`'s whole output; never pipe it through grep or tail.
    `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
@@ -151,8 +151,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    not pass `board ready`. A PR pushed with `--no-verify` is tested at its head first.
 5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). QA
-   waits for the release that carries the PR (the `live-qa` skill). Wait for a deploy by ending your turn; the PR
-   queue wakes you.
+   waits for the release that carries the PR (the `live-qa` skill). Nothing wakes you for a deploy: end your
+   turn and check it the next time you wake.
 
 **Releases.** The app ships when a release is published, not when a PR merges. Merged PRs are batched,
 about 5 to 10 at a time, by your judgment.

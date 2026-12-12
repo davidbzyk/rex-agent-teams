@@ -13,7 +13,7 @@ There it refuses:
   - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`;
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
-  - deleting a folder that is not in a git worktree or directly under $HOME/.cache, a main checkout's
+  - deleting a folder that is not in a git worktree or a ticket's $HOME/.cache/<ticket id>, a main checkout's
     included, or one only a variable names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
   - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
     `find`, a checkout that has worktrees in it: every copy of every file is read, and the machine crawls;
@@ -319,10 +319,22 @@ def too_wide(path: Path, copies: bool) -> bool:
     return copies and any((path / d).is_dir() or path.match(d) for d in trees)
 
 
-DELETABLE = "Only a git worktree or a folder directly under $HOME/.cache may be deleted."
+DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id>, may be deleted."
 
 
-def never(text: str, cwd: str) -> str | None:
+def scratch(path: Path, run: str | None) -> bool:
+    """Whether `path` is a ticket's scratch folder, $HOME/.cache/<ticket id>: on a Mac the rest of
+    ~/.cache is the user's own caches."""
+    if not run or path.resolve().parent != (Path.home() / ".cache").resolve():
+        return False
+    try:
+        tickets = board.fold(board.read_events(Path(run))[0])
+    except UNREADABLE:  # a board it cannot read names no ticket: the delete is refused, nothing else
+        return False
+    return path.name.lower() in {str(t).lower() for t in tickets}
+
+
+def never(text: str, cwd: str, run: str | None = None) -> str | None:
     """Why no seat may run a command line; None when one may."""
     for w, at in located(text, cwd):
         name, args = Path(w[0]).name, w[1:]
@@ -330,7 +342,7 @@ def never(text: str, cwd: str) -> str | None:
             path = place(word, at)
             if not word or "$" in str(path):
                 return f"deleting a folder only a variable names is refused in a team run: type its literal path. {DELETABLE}"
-            if path.resolve().parent == (Path.home() / ".cache").resolve():  # a seat's $HOME/.cache/<ticket> scratch
+            if scratch(path, run):
                 continue
             if not in_worktree(path):
                 return f"deleting {path} is refused in a team run. {DELETABLE} Leave it"
@@ -514,7 +526,7 @@ def main() -> int:
     if tool == "AskUserQuestion" and os.environ.get("TEAM_SEAT") == "orchestrator":
         return calls.deny(call, "put it on the board: board block --human, then keep working")
     text = str(call.given.get("command") or "") if tool == "Bash" else ""
-    why = never(text, call.cwd)
+    why = never(text, call.cwd, run)
     if tool in EDIT_TOOLS or tool == "Read":
         path = place(str(call.given.get("file_path") or ""), Path(call.cwd))
         why = f"opening {path} is refused in a team run" if secret(path) else None

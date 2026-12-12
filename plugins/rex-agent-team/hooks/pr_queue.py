@@ -169,7 +169,8 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
         whose = f"{t['id']}, {who}'s" if who else f"{t['id']}, no seat on it"
         if t.get("state") in ("waiting", "blocked"):  # a merge may be the user's to answer first
             why = next((b.get("text") or "" for b in reversed(every) if b["op"] == "block" and b.get("id") == t["id"]), "")
-            whose += f", waiting on the user: {' '.join(why.split())[:120]}"
+            on = "waiting on the user" if t["state"] == "waiting" else "blocked"
+            whose += f", {on}: {' '.join(why.split())}"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
         now = next((p for p in prs if p["number"] == e["pr"]), None)
         said = [minder.words(i, None) for i in e.get("open") or [] if now and i in now["open"]]

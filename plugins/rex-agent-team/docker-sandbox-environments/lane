@@ -344,15 +344,6 @@ case "${1-}" in
         setup
         psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
             sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
-        # The last run folder saved for a lane of this name (plans, handoffs, specs), at the same paths, so a
-        # carried ticket's spec still opens. A name with no saved row carries nothing.
-        last=$(psql -XqAt -v name="$2" -d "$db" <<<"select folder from saved where lane = :'name' order by saved_at desc limit 1" 2>/dev/null || true)
-        if [[ -n $last && -d $last/.local/state/rex-agent-team ]]; then
-            n=$(find "$last/.local/state/rex-agent-team" -type f ! -name usage.tsv ! -name '*.lock' ! -path '*/msgs/*' | wc -l | tr -d ' ')
-            tar -C "$last/.local/state" --exclude=usage.tsv --exclude='*.lock' --exclude='*/msgs' -cf - rex-agent-team |
-                sbx --cloud exec -i "$2" bash -lc 'mkdir -p $HOME/.local/state && tar -C $HOME/.local/state -xf - --skip-old-files'
-            echo "$n files of the last run folder"
-        fi
         # Your browser sign-ins in local/, for every seat's lane-browser (sandbox.md): each on a pipe, readable by the
         # lane's user alone, and never in the image.
         for f in auth-admin auth-user; do
