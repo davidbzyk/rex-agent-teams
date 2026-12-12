@@ -53,7 +53,7 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 
 **The orchestrator on a phone:** `./watch <lane>` in a Rex terminal on the Mac mirrors the orchestrator's screen, for a phone that reaches only the Mac's Rex. Any key lets you write to it.
 
-**Linear:** connect it once on the MCP page of Docker's site (agentic-platform.docker.com/mcp). The lane's Claude seats then have its tools with no sign-in. They can change things in Linear as well as read them. Docker adds these servers only when a lane is created, so first put `LANE_MCP=linear` in `.env`, or `LANE_MCP=linear,notion` for more than one.
+**Linear:** connect it once on the MCP page of Docker's site (agentic-platform.docker.com/mcp). Every seat of the lane then has its tools with no sign-in, whatever its CLI (Claude, Codex, Antigravity, Grok, pi). They can change things in Linear as well as read them. Docker adds these servers only when a lane is created, so first put `LANE_MCP=linear` in `.env`, or `LANE_MCP=linear,notion` for more than one.
 
 ## How long it lasts
 

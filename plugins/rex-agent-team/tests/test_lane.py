@@ -1345,3 +1345,21 @@ def test_lane_start_keeps_the_repo_for_every_seat(origin):
     got = subprocess.run(["bash", "-c", f'origin={origin}; {line} && echo "${{BASH_REMATCH[2]%.git}}"'],
                          capture_output=True, text=True)  # fmt: skip
     assert got.stdout.strip() == "o/r"
+
+
+GATEWAY = "http://gateway.example:8811/mcp"
+SEAT_CLIS = ("codex", "agy", "grok", "pi")
+
+
+@pytest.mark.parametrize("broken", [None, "agy"], ids=["every CLI takes it", "one CLI refuses"])
+def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken):
+    said = tmp_path / "said"
+    env = fake(tmp_path, **{c: f'echo "{c} $*" >> {said}; [[ {c} != {broken} ]]' for c in SEAT_CLIS})
+    (tmp_path / ".claude.json").write_text('{"projects": {}}')
+    run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert json.loads((tmp_path / ".claude.json").read_text())["mcpServers"]["docker"] == {"type": "http", "url": GATEWAY}
+    calls = said.read_text().splitlines()
+    assert [c.split()[0] for c in calls] == list(SEAT_CLIS)
+    assert all(GATEWAY in c and " mcp add " in f" {c} " for c in calls)
+    assert ("Antigravity seats have no MCP servers" in run.stderr) == (broken == "agy")

@@ -58,11 +58,8 @@ if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
 fi
 roster=$(lane-roster "$(jq -r .roster /opt/lane/lane.json)")
 grep -qxF '. ~/.lane-env' /etc/sandbox-persistent.sh || echo '. ~/.lane-env' >> /etc/sandbox-persistent.sh
-# Linear and whatever else the lane was created with, through Docker's gateway, which holds their logins.
-if [[ -n ${MCP_GATEWAY_URL-} ]]; then
-    mcp=$(jq --arg u "$MCP_GATEWAY_URL" '.mcpServers.docker = {type: "http", url: $u}' ~/.claude.json)
-    printf '%s\n' "$mcp" > ~/.claude.json
-fi
+# Linear and whatever else the lane was created with, for every seat's CLI.
+[[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
 # same name: the page takes comments only at its own port, so the tunnel has to use it at both ends.
 /opt/lane/plugin/server/setup-db
