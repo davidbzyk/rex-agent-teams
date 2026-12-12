@@ -2735,8 +2735,8 @@ def unreviewed(
     a summary comment with a review state. A bot's summary state decides for it: it must list a
     review, and every review it lists must be completed at the head. A bot with no summary state
     needs a review on the head commit, or a clean pass of its runs there (`clean_pass`, which reads
-    the suites of the commit it last reviewed through `suites_at`). If its check runs there all ended
-    and none passed (skipped, neutral or failed: out of quota, most often) it did not review, which
+    the suites of the commit it last reviewed through `suites_at`). If its check runs there all ended,
+    with one failed or none passed (out of quota, most often), it did not finish a review, which
     waiting cannot change, and its runs' own titles say why: that never holds the PR up, whether or not
     another bot reviewed the head. A run list cut off by the read's
     page size cannot show that every run ended, so it is never taken as a decline. A check run still
@@ -2935,7 +2935,9 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     unresolved = sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
     checks = blocking(p, tip)
     base = r.get("defaultBranchRef") or {}
-    main_state = required(base.get("target"))
+    # isRequired answers for the PR's base, so it speaks for main only when the PR merges into main
+    stacked = p.get("baseRefName") != base.get("name")
+    main_state = (rollup if stacked else required)(base.get("target"))
     bots = {
         a["login"]
         for k in ("reviews", "comments")

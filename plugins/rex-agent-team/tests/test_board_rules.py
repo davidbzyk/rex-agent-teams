@@ -532,6 +532,14 @@ def test_ready_reads_only_the_checks_main_requires(run, monkeypatch, capsys, che
     assert says in "".join(capsys.readouterr())
 
 
+def test_a_stacked_pr_reads_main_whole(run, monkeypatch, capsys):
+    """isRequired answers for the PR's own base: for a PR stacked on another branch it says nothing
+    about what main requires, so main's checks are read whole."""
+    ready_github(monkeypatch, [], "SUCCESS", "FAILURE", main_checks=[scan(False)], merges_into="parent")
+    assert b(run, "ready", "7") == 1
+    assert "main is failure" in capsys.readouterr().err
+
+
 LINK = {"author": {"login": "tracker", "__typename": "Bot"}, "body": "Linked to ENG-1"}
 HUMAN = {"login": "someone", "__typename": "User"}
 
@@ -760,9 +768,11 @@ def test_ready_says_when_the_pr_conflicts_with_its_base(
         ((check_run(conclusion="SKIPPED", name="deep"), check_run(conclusion="NEUTRAL", title="Rate limited")), "review-bot: Rate limited, deep"),  # fmt: skip
         ((check_run(conclusion="FAILURE", title="Quota exceeded"),), "review-bot: Quota exceeded"),
         ((check_run(conclusion="SKIPPED", name="again"), check_run(conclusion="FAILURE", title="Quota exceeded")), "review-bot: Quota exceeded, again"),  # fmt: skip
+        # a failed run never holds a PR, beside a passing one too: its security review ran out of quota
+        ((check_run(conclusion="SUCCESS", name="code"), check_run(conclusion="FAILURE", title="Quota exceeded")), "review-bot: Quota exceeded, code"),  # fmt: skip
     ],
 )
-def test_ready_does_not_wait_for_a_bot_whose_runs_all_ended_without_a_pass(
+def test_ready_does_not_wait_for_a_bot_whose_runs_ended_failed_or_without_a_pass(
     run, monkeypatch, capsys, runs, says
 ):
     reviews = EARLIER + [{"author": SECOND, "commit": {"oid": "abc123"}}]  # another bot reviewed the head
