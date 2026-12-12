@@ -13,8 +13,8 @@ There it refuses:
   - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`;
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
-  - deleting a folder that is not in a git worktree, a main checkout's included, or one only a variable
-    names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
+  - deleting a folder that is not in a git worktree or directly under $HOME/.cache, a main checkout's
+    included, or one only a variable names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
   - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
     `find`, a checkout that has worktrees in it: every copy of every file is read, and the machine crawls;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
@@ -319,6 +319,9 @@ def too_wide(path: Path, copies: bool) -> bool:
     return copies and any((path / d).is_dir() or path.match(d) for d in trees)
 
 
+DELETABLE = "Only a git worktree or a folder directly under $HOME/.cache may be deleted."
+
+
 def never(text: str, cwd: str) -> str | None:
     """Why no seat may run a command line; None when one may."""
     for w, at in located(text, cwd):
@@ -326,9 +329,11 @@ def never(text: str, cwd: str) -> str | None:
         for word in deleted(w):
             path = place(word, at)
             if not word or "$" in str(path):
-                return "deleting a folder only a variable names is refused in a team run: type its path"
+                return f"deleting a folder only a variable names is refused in a team run: type its literal path. {DELETABLE}"
+            if path.resolve().parent == (Path.home() / ".cache").resolve():  # a seat's $HOME/.cache/<ticket> scratch
+                continue
             if not in_worktree(path):
-                return f"deleting {path} is refused in a team run: a seat deletes folders only in a git worktree. Leave it"
+                return f"deleting {path} is refused in a team run. {DELETABLE} Leave it"
         for path in searched(w, at):
             if too_wide(path, name not in SEARCHES):
                 return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name"
@@ -398,7 +403,7 @@ def held(run: Path, seat: str, session: str) -> str | None:
     files = ", ".join(f"{s}/SKILL.md" for s in left)
     broke = None
     if left:
-        broke = f"read these in full (your read tool, or cat), under {board.roles.SKILLS}, then carry on: {files}"
+        broke = f"read these in full, under {board.roles.SKILLS}, then carry on: {files}. {holds.HOW_A_READ_COUNTS}"
     try:
         board.rule(run, seat, "skills", broke, events=events)
     except board.Refused as e:
@@ -472,7 +477,8 @@ def not_ready(run: Path, text: str, cwd: str) -> str | None:
             of = f" of {repo}" if repo else ""
             return (
                 f"merge refused: PR {n}{of} has not passed `board ready` at {head or 'a commit you name'}. Run `board ready "
-                f"{n}{f' --repo {repo}' if repo else ''}`, then `gh pr merge {n} --squash --match-head-commit <the head it prints>`"
+                f"{n}{f' --repo {repo}' if repo else ''}`, then `gh pr merge {n} --squash --match-head-commit <the head it prints>`."
+                " Run them as two separate commands: the hook judges the whole line before any of it runs."
             )
     return None
 

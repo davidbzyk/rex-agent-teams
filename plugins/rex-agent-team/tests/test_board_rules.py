@@ -1143,3 +1143,18 @@ def test_take_names_the_runs_push_check(run, capsys):
     capsys.readouterr()
     b(run, "take", "T1", "--seat", "agent2")
     assert "before you push" not in capsys.readouterr().out
+
+
+def test_outcome_says_a_ticket_no_seat_took_has_no_grade(run, monkeypatch, capsys):
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})
+    b(run, "add", "apply the bucket rule", "--pr", "7", "--seat", "orchestrator")
+    assert b(run, "block", "T1", "needs the user's yes", "--human", "--seat", "orchestrator") == 0
+    b(run, "norun", "T1", "an infrastructure rule", "--seat", "orchestrator")
+    assert b(run, "done", "T1", "merged by the orchestrator", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 1
+    assert "no seat put it back" in capsys.readouterr().err
+    b(run, "add", "build", "--pr", "8", "--seat", "orchestrator")
+    b(run, "take", "T2", "--seat", "agent1")
+    assert b(run, "outcome", "T2", "--seat", "orchestrator") == 1  # taken, not yet put back
+    assert "once it is put back" in capsys.readouterr().err

@@ -1947,3 +1947,74 @@ def test_left_will_not_end_and_reopen_in_one_call(run):
     with pytest.raises(SystemExit):
         b(run, "left", "--end", "--resume", "--seat", "user")
     assert not board.ended_marker(run).exists()
+
+
+# ------------------------------------------------------------------- argument shapes seats guess
+
+
+def test_run_may_come_after_the_subcommand(run):
+    b(run, "add", "one", "--seat", "user")
+    assert board.main(["take", "T1", "--run", str(run), "--seat", "agent1"]) == 0
+    assert tickets(run)["T1"]["seat"] == "agent1"
+
+
+def test_show_with_an_id_prints_one_ticket_and_without_one_the_board(run, capsys):
+    b(run, "add", "one", "--seat", "user")
+    b(run, "add", "two", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "note", "T1", "found the cause", "--seat", "agent1")
+    b(run, "handoff", "T1", "half done; tests left", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "show", "T1") == 0
+    out = capsys.readouterr().out
+    assert "**T1** one" in out and "found the cause" in out and "half done; tests left" in out
+    assert "**T2**" not in out
+    assert b(run, "show", "T1", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["id"] == "T1"
+    assert b(run, "show") == 0
+    assert "**T2** two" in capsys.readouterr().out
+
+
+def test_size_leaves_terraform_lockfiles_out():
+    assert not board.sized(".terraform.lock.hcl") and not board.sized("infra/.terraform.lock.hcl")
+    assert board.sized("infra/main.tf")
+
+
+def test_ready_refuses_a_real_run_at_an_older_head(run, monkeypatch, capsys):
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    board.change(run, lambda _: [board.event("agent1", "ran", "T1", text="ran `true`: exit 0", code=0, head="def4567890ab")])
+    github_pr(monkeypatch, [], head="abc1234567cd")
+    capsys.readouterr()
+    assert b(run, "ready", "7") == 1
+    assert "real run on def4567890, PR head abc1234567: run it again on the PR head" in capsys.readouterr().err
+    board.change(run, lambda _: [board.event("agent1", "ran", "T1", text="ran `true`: exit 0", code=0, head="abc1234567cd")])
+    assert b(run, "ready", "7") == 0
+
+
+def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_the_seat(run, tmp_path, monkeypatch, capsys):
+    b(run, "add", "one", "--worktree", str(tmp_path), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    sent = tmp_path / "sent.json"
+    stub = tmp_path / "team_stub.py"
+    stub.write_text(f"import json, sys\nopen({str(sent)!r}, 'w').write(json.dumps(sys.argv[1:]))\n")
+    started, real = [], subprocess.Popen
+
+    class Foreground:  # runs the detached line now, with the send stubbed
+        def __init__(self, argv, **kw):
+            started.append(kw.get("start_new_session"))
+            line = argv[2].replace(str(SCRIPTS / "team.py"), str(stub))
+            real(["bash", "-c", line]).wait()
+
+    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+    capsys.readouterr()
+    assert b(run, "--seat", "agent1", "ran", "--bg", "T1", "exit 3") == 0
+    assert started == [True]
+    log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
+    assert Path(log).parent == run / "ran"
+    assert tickets(run)["T1"]["last"]["text"] == "ran `exit 3`: exit 3"
+    args = json.loads(sent.read_text())
+    assert args[args.index("send") + 1] == "agent1" and "--when-idle" in args
+    assert args[-1] == f"T1: exit 1 — log {log}"  # board ran's own exit; the log has the command's
+    assert "exit 3" in Path(log).read_text()

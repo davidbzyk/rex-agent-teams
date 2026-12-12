@@ -11,7 +11,7 @@
   board.py [--run RUN_DIR] block ID WHY [--human [--keep]]
   board.py [--run RUN_DIR] done ID [NOTE]
   board.py [--run RUN_DIR] reopen ID WHY [--defect]
-  board.py [--run RUN_DIR] ran ID COMMAND...
+  board.py [--run RUN_DIR] ran [--bg] ID COMMAND...
   board.py [--run RUN_DIR] norun ID WHY
   board.py [--run RUN_DIR] hold SEAT WHY
   board.py [--run RUN_DIR] release SEAT WHY
@@ -28,7 +28,7 @@
   board.py [--run RUN_DIR] ready PR [--repo OWNER/NAME] [--without BOT]...
   board.py [--run RUN_DIR] comment ID TEXT|-
   board.py [--run RUN_DIR] comments ID [--json]
-  board.py [--run RUN_DIR] show [--json]
+  board.py [--run RUN_DIR] show [ID] [--json]
   board.py [--run RUN_DIR] cards [--json]
   board.py [--run RUN_DIR] render
   board.py [--run RUN_DIR] watch [--every SECONDS] [--once]
@@ -308,6 +308,7 @@ LOCKFILES = frozenset(
         "Gemfile.lock",
         "go.sum",
         "composer.lock",
+        ".terraform.lock.hcl",
         "bun.lock",
         "bun.lockb",
     }
@@ -1609,6 +1610,8 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     if where_ is None:  # a run in some other folder says nothing about this ticket
         raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
     line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
+    if args.bg:
+        return ran_in_background(run, seat, t["id"], argv)
     try:  # pipefail: `tests | tail` failed when the tests did
         code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
     except OSError as e:
@@ -1626,6 +1629,32 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     change(run, build)
     print(f"{t['id']}: {text}", file=sys.stderr)
     return 0 if code == 0 else 1
+
+
+def ran_in_background(run: Path, seat: str, tid: str, argv: list[str]) -> int:
+    """`ran --bg`: the same `ran`, detached, its output in RUN/ran/ID-<UTC>.log; when it ends, the seat
+    gets a message with the exit code and the log, so it ends its turn instead of polling."""
+    logs = run / "ran"
+    logs.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    log = logs / f"{tid}-{stamp}.log"
+    here = Path(__file__).resolve().parent
+    ran = [sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv]
+    send = [sys.executable, str(here / "team.py"), "--run", str(run), "send", seat, "--when-idle", "--from", "board"]
+    said = shlex.quote(f"{tid}: exit ") + '"$code"' + shlex.quote(f" — log {log}")
+    line = f"{shlex.join(ran)} >{shlex.quote(str(log))} 2>&1; code=$?; {shlex.join(send)} {said}"
+    try:
+        subprocess.Popen(
+            ["bash", "-c", line],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as e:
+        raise BoardError(f"cannot run bash: {e.strerror}")
+    print(f"{tid}: running in the background; log {log}. End your turn: a message brings the exit code.")
+    return 0
 
 
 def cmd_norun(run: Path, args: argparse.Namespace) -> int:
@@ -1880,7 +1909,9 @@ def on_board(tid: str | None, tickets: dict[str, dict[str, Any]]) -> str | None:
 
 def put_back(t: dict[str, Any], what: str) -> dict[str, Any]:
     """`t` when a seat put it back (in review or done), else Refused."""
-    if t["state"] not in ("review", "done") or not t["owner"]:
+    if not t["owner"]:
+        raise Refused(f"{t['id']}: no seat put it back in this run, so there is no grade to record; say so in its handoff")
+    if t["state"] not in ("review", "done"):
         raise Refused(f"{t['id']} is {t['state']}; {what} once it is put back")
     return t
 
@@ -2983,6 +3014,9 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         nots.append(f"GitHub has not worked out whether it conflicts with {base_ref} yet: run it again")
     if checks not in ("SUCCESS", "none"):
         nots.append(f"checks {checks.lower()}")
+    ran_head = (t["ran"] or {}).get("head") if t else None
+    if ran_head and ran_head != p["headRefOid"]:
+        nots.append(f"real run on {ran_head[:10]}, PR head {p['headRefOid'][:10]}: run it again on the PR head")
     if main_state not in ("SUCCESS", "none"):
         nots.append(f"{base.get('name') or 'the default branch'} is {main_state.lower()}")
     here = str(r.get("nameWithOwner") or "").lower()  # the repo gh read: PR numbers repeat across repos
@@ -4032,8 +4066,21 @@ document.querySelectorAll('[data-last]').forEach(e=>{{if(mins(e.dataset.last)>={
 
 
 def cmd_show(run: Path, args: argparse.Namespace) -> int:
+    """`show` prints the board; `show ID` one ticket: its row, its notes and its handoff."""
     events, bad = read_events(run)
     tickets = fold(events)
+    if getattr(args, "id", None):
+        t = ticket(tickets, args.id)
+        if args.json:
+            print(json.dumps(t, indent=2, default=str))
+            return 0
+        print(f"{ticket_line(t, board_view(run, events))} · {t['state']}")
+        for e in events:
+            if e.get("op") == "note" and e.get("id") == t["id"]:
+                print(f"  - note {local(e['ts'])} {e['by']}: {e.get('text') or ''}")
+        if t["handoff"] and t["state"] == "done":  # ticket_line shows it for the rest
+            print(f"  - handoff {handoff_line(t)}")
+        return 0
     if args.json:
         print(
             json.dumps(
@@ -4453,6 +4500,7 @@ def build_parser() -> argparse.ArgumentParser:
             seat
         ):  # before or after the subcommand; SUPPRESS keeps a value given before it
             c.add_argument("--seat", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        c.add_argument("--run", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         return c
 
     def place(c: argparse.ArgumentParser) -> None:
@@ -4515,6 +4563,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("why")
     c.add_argument("--defect", action="store_true", help="its work was wrong: costs the grade")
     c = command("ran", "run something for real in the ticket's worktree, and record it")
+    c.add_argument(
+        "--bg",
+        action="store_true",
+        help="run it detached, log to RUN/ran/, and message the seat with the exit code when it ends",
+    )
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
     c = command("norun", "nothing in this ticket can be run (orchestrator or the person)")
@@ -4553,7 +4606,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--json", action="store_true")
     c = command(
         "outcome",
-        "record a ticket's merged PR, read from GitHub (orchestrator or the person)",
+        "record a ticket's merged PR, read from GitHub (orchestrator or the person); a ticket no seat took has no outcome",
     )
     c.add_argument("id")
     c.add_argument("--pr", type=int)
@@ -4617,10 +4670,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="do not wait for this review bot (repeatable): you judge it cannot review",
     )
     for name, help in (
-        ("show", "print the board"),
+        ("show", "print the board, or with ID one ticket: its row, notes and handoff"),
         ("cards", "print the report cards"),
     ):
         c = command(name, help, seat=False)
+        if name == "show":
+            c.add_argument("id", nargs="?")
         c.add_argument("--json", action="store_true")
     command("render", "rebuild board.md and board.html", seat=False)
     c = command(

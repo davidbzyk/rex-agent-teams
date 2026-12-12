@@ -58,6 +58,10 @@ def unread(
     return [s for s in wanted if s not in got]
 
 
+# How opened() counts a read, for the hold that names the skills a seat has not opened.
+HOW_A_READ_COUNTS = "Read each file by its own path (your read tool or `cat <path>`). A loop over names is not counted."
+
+
 def opened(tool: str, given: dict[str, Any], cwd: str = "", located: Located | None = None) -> list[str]:
     """The skills a tool call opens: by name, or by the path of a file it reads, in `cwd`. A command
     that only names the path (`ls`, `test -f`) opens nothing, nor does one of a file that is not there.

@@ -36,5 +36,17 @@ patch opened the edge the next round found. This is the way a round goes instead
 7. **A finding that cites a repo rule:** check the whole diff against that rule file once.
 8. **Ready** only with `board ready <pr>`'s output pasted in.
 
+## Local review (review.py)
+
+1. Before Stop 2, write a verdict for every local finding in your Stop 2 diff file: valid, invalid or nit;
+   the input that shows it; and every site that shares the condition, by file:line.
+2. Fix valid findings in one commit. A nit gets its one-line verdict, no commit, and never a
+   `review.py --again`.
+3. Record only valid findings with `board finding`.
+4. An important finding called invalid names every place with the same condition (every loop and
+   caller). One site is not a disproof.
+5. Only the orchestrator records rounds. A Stop hook naming open PR threads waits for the orchestrator's
+   round, as in step 1.
+
 There is no round limit and no follow-up PR for leftover findings: the redesign is what ends a
 spiral.

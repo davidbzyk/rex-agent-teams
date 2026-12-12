@@ -16,14 +16,21 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    on the list until it's down.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
-   first. Leaving it out is a deduction (`no-what-went-wrong`).
+   first. Leaving it out is a deduction (`no-what-went-wrong`). It lists your own mistakes first, each
+   with its root cause and whether the fix is in place (yes, no, or a plugin change). Include every
+   refused merge, refused outcome and hold of the session, and every decision the user may want to
+   review (a production change on a lane host), not only the board's generated list.
+
+Update `board handoff` at every stop and at PR open, not only at the end. Before saying nothing runs,
+check processes with `pgrep -u $(id -un)`, not only the background-task list.
 
 A file in the run folder (`handoffs/<seat>.md`) is optional, for what doesn't fit on a line.
 
 ## The orchestrator
 
 **"Pick up here": one issue per run, in the project being worked on** (on GitHub, the master-list
-issue). Open it at the start, and update it at every merge, hold and stop: what is open, who has it,
+issue; on Linear, an issue titled 'Pick up here: <run>' in the run's project, made at the start with the
+tracker's tools). Open it at the start, and update it at every merge, hold and stop: what is open, who has it,
 what's next, what isn't verified, what went wrong, what needs the user. `board handoff` with no ticket
 prints the text and names the open tickets with no line. When a ticket's work stops, its state also goes
 on its tracker issue as a comment. The next team may be on another machine, so write in what a plan, log
@@ -42,12 +49,16 @@ or not built. One written only when the user asks is a deduction on your own car
 3. **Agreed changes become plugin PRs.** A rule the team agreed on goes into the plugin (its skills,
    brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
    is lost. A lesson a seat should have had goes into the matching skill, with the event that taught it.
+   In a cloud lane with no plugin checkout, write each agreed change verbatim under 'Plugin change' in the
+   pick-up-here handoff, with the files it touches.
 4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in
    the handoff as merged but not released. Nothing is done until every released change passed QA or has
    a recorded reason that nothing runs to check (the `live-qa` skill).
 5. Nothing is running.
 6. Tell the user what merged, what is released and what is not, what QA passed or remains open and who
-   holds it, and what went wrong, with the "Pick up here" link.
+   holds it, and what went wrong, with the "Pick up here" link. When a seat wrote the tracker handoff,
+   open the comment and description it names and compare them with `board handoff`. Restore any blocker,
+   missing login or owner question it dropped, or say why it was dropped, before `lane-done`.
 7. **In a cloud lane** (the run's `brief.md` says it is a temporary sandbox), the handoff ends with
    `lane-done`, in the same turn as step 6, once every branch is pushed and `board left` names nothing
    (no PR unmerged, no ticket taken, every started ticket handed off). Don't wait for the user to say

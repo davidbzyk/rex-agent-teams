@@ -17,7 +17,7 @@ The rubric and its deduction codes are the run's `report-cards.md`. You record; 
    | `note` | a nit, or a note left for a wrong finding |
    | `repeat` | a bot raising again what was already answered |
 
-2. **A PR merges:** its outcome (`board outcome <ticket>`), then each deduction with the event that shows
+2. **A PR merges:** its outcome (a seat's PR) (`board outcome <ticket>`), then each deduction with the event that shows
    it (`board grade <ticket> "<event>" --deduct <code>`), then "Pick up here". All in the same step.
 3. **A PR changes hands:** each round stays with the seat that held it.
 4. **You get a card too.** Charge yourself with `--for orchestrator`.
@@ -31,8 +31,16 @@ The rubric and its deduction codes are the run's `report-cards.md`. You record; 
 - An attempt is an F when the seat dropped the ticket, when the ticket was taken from it, or when what it
   put back was reopened for a defect (`board reopen <ticket> "<why>" --defect`).
 - `board outcome` grades the seat that put the ticket back, on the model it ran then. A ticket with no
-  merged PR earns no grade. `board backfill` records every merged ticket you missed and lists the rest.
+  merged PR earns no grade. A ticket no seat took in this run earns none either: `board outcome` refuses
+  it; write 'no seat, no grade' in its handoff. `board backfill` records every merged ticket you missed and lists the rest.
 - A follow-up is added with `board add "<title>" --followup-of <ticket>`, so its parent counts it.
+
+## A wrong checker call
+
+When a `WARNING, mistake N` is wrong and a result proves it, `board answer N` is not enough: run
+`board wrong N "<the line of the result that shows it>"` so it comes off the card. Strike it the same way
+when the seat's answer was in its files or on the board before the checker posted. Then tell any seat
+writing a handoff that the fact stands.
 
 ## A regression
 

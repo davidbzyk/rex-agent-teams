@@ -38,6 +38,13 @@ for v in IS_SANDBOX DISABLE_AUTOUPDATER ENABLE_CLAUDEAI_MCP_SERVERS GROK_DISABLE
     REQUESTS_CA_BUNDLE NPM_CONFIG_PREFIX; do
     [[ ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
 done > ~/.lane-env
+# board ready and board outcome read the PR's repo from GH_REPO when a carried worktree is gone.
+if [[ -z ${GH_REPO-} ]]; then
+    origin=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
+    if [[ $origin =~ ^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$ ]]; then
+        printf 'export GH_REPO=%q\n' "${BASH_REMATCH[2]%.git}" >> "$HOME/.lane-env"
+    fi
+fi
 # The browser trusts only the certificates in its own store, added one at a time.
 if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
     mkdir -p ~/.pki/nssdb

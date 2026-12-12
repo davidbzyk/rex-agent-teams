@@ -11,8 +11,8 @@ Each item here cost a seat a turn or more in an earlier run.
 
 1. Run `bin/board` and `bin/team` by their full path, never from a variable: zsh does not split a
    variable into words.
-2. A refused command is not retried in another wording. Put the script in a file or use your edit tool.
-   Still refused? Send the orchestrator the exact command.
+2. A command a hook or sandbox refused is never done another way: not in another wording, a script or
+   another tool. Do what the refusal says, or send the orchestrator the exact command and end your turn.
 3. A secret stays inside the script. Read it from an environment variable or the app's secret manager,
    and print only the result.
 4. A scratch database or local server is fine for testing your own work; don't ask. Never write a test
@@ -25,15 +25,20 @@ Each item here cost a seat a turn or more in an earlier run.
    started listens in the ticket's worktree, so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
 
-## Six more
+## Eight more
 
-- Board text stops at 300 characters: put the detail in a file and name the file. Single-quote a value
+- Board text stops at 300 characters: put the detail in a file and name the file;
+  don't reword and retry: write the detail to a file in your scratch and name it. Single-quote a value
   that contains `$`.
 - No push before the orchestrator's Stop 2 "approved".
 - Before you push, run the pre-push hook's own test selection locally (the run's `team.toml` names the
   command `push_check`; `board take` prints it).
 - List environment variable names only, never values (`env | cut -d= -f1`).
-- Put long work in the background and end your turn; never poll or sleep.
+- End your turn to wait on anything: a push, a test run, a bot, an approval. Run a push or long check with
+  `board ran --bg <id> <command>` and end your turn; never sleep, poll a task's status or hold a turn open.
+- Scratch goes under `$HOME/.cache/<ticket id>/`, deleted by its typed path (`rm -rf $HOME/.cache/<ticket id>`),
+  never through a variable.
+- Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,
   `board note ID "decided: <question>; picked <x> because <why>"`, the same on its Linear issue as a
@@ -62,6 +67,17 @@ Each item here cost a seat a turn or more in an earlier run.
 - Run the tests again after your last edit, every time, before you say they pass. "Tests pass" from
   before an edit is a rubric deduction (`untested-claim`).
 - Say what you ran, with its output, and list what you did not run as not verified.
+- Every number, count and method in a PR body, test plan or board note is copied from a result shown in
+  this session. When the check differs from what you describe (another margin, a path it did not
+  exercise), say what it did.
+- 'Read in full' only after every line was read; otherwise name the ranges.
+- A rebase, amend, merge or formatter run is an edit: rerun the checks after it and name the head they ran on.
+- Never quote a background task's result before it has ended and you have read its output.
+- Join a check to the commit with `&&`, never `;`.
+- A grep cut by `head`/`tail`, or truncated output, proves nothing about what was cut: rerun it uncut
+  before writing 'only', 'none' or 'all'.
+- A test that depends on timing pins the clock or the tick.
+- Before explaining a PR state (UNSTABLE, failing), read `gh pr checks <n>`.
 - A read-only role's name, where a secret lives (an env var or file name) or a fact you found
   earlier goes in your ticket's notes (`board note`), so you never grep your own transcript for
   it. Never a password, token or full connection string: notes are stored in the run and served on

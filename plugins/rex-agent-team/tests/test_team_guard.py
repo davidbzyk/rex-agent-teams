@@ -578,3 +578,27 @@ def test_a_search_of_the_project_folder_passes(run, command, tmp_path, monkeypat
     for folder in (".git", "docs"):  # docs exists, so the search reaches the guard's check
         (tmp_path / "work" / folder).mkdir(parents=True)
     assert guard(bash(command, str(tmp_path / "work")), run) is None
+
+
+@pytest.mark.parametrize("command", ["rm -rf $HOME/.cache/t-1", f"rm -rf {Path.home()}/.cache/t-1"])
+def test_a_seat_deletes_its_own_scratch_by_its_typed_path(run, checkout, command):
+    assert guard(bash(command, str(checkout / ".worktrees" / "wt")), run) is None
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf $HOME/.cache", f"rm -rf {Path.home()}/.cache/x/../..", "rm -rf $HOME/.cache/a/b", "rm -rf $HOME/.config/x",
+])  # fmt: skip
+def test_nothing_else_under_home_is_scratch(run, checkout, command):
+    got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
+    assert got and "directly under $HOME/.cache" in got["permissionDecisionReason"]
+
+
+def test_a_delete_through_a_variable_asks_for_the_literal_path(run, checkout):
+    got = guard(bash('rm -rf "$D"', str(checkout / ".worktrees" / "wt")), run)
+    assert got and "literal path" in got["permissionDecisionReason"]
+
+
+def test_ready_and_merge_on_one_line_are_refused_as_two_commands(run, checkout):
+    line = "board ready 12 --repo o/r && gh pr merge 12 --repo o/r --squash --match-head-commit abc"
+    got = guard(bash(line, str(checkout / ".worktrees" / "wt")), run)
+    assert got and "two separate commands" in got["permissionDecisionReason"]

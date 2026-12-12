@@ -175,3 +175,26 @@ def test_a_failing_check_the_base_does_not_require_leaves_the_pr_clean():
 
     assert pr_queue.clear(pr("UNSTABLE"))[0] == "clean"  # only a security scan or a review failed
     assert pr_queue.clear(pr("BLOCKED"))[0] == "failed"
+
+
+def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
+    log, sent = [], []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    waiting = {"id": "T1", "seat": None, "owner": "agent1", "state": "waiting"}
+    held = {"id": "T2", "seat": "agent2", "owner": "agent2", "state": "taken"}
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {7: waiting, 8: held}[number])
+    monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+    log.append({"op": "block", "id": "T1", "human": True, "text": "the plan adds a 30-day Delete rule on the bucket: apply it?"})
+    prs = [{"number": n, "headRefOid": "a", "state": "OPEN", "open": []} for n in (7, 8)]
+    pr_queue.record(tmp_path, {}, prs)
+    pr_queue.ping(tmp_path, prs)
+    assert len(sent) == 2
+    assert "waiting on the user: the plan adds a 30-day Delete rule" in sent[0]
+    assert "T2, agent2's" in sent[1] and "waiting on the user" not in sent[1]
