@@ -47,11 +47,25 @@ panes || echo "some panes could not be captured; the logs still are"
 
 # A log that is still growing would not match its checksum.
 [[ ! -x ~/.local/bin/lane-usage ]] || ~/.local/bin/lane-usage --stop  # a lane from an older image has none
-for signal in TERM KILL; do
+# Every seat's process, and each parent above it that hides its own: Codex's launcher makes itself unreadable, so
+# only its child shows TEAM_SEAT, and a launcher left running starts that child again, which goes on writing its log.
+seats() {
+    local p q
     for p in /proc/[0-9]*; do
         p=${p#/proc/}
-        [[ -z $(seat_of "$p") ]] || kill -s "$signal" "$p" 2>/dev/null || true
+        [[ -n $(seat_of "$p") ]] || continue
+        echo "$p"
+        q=$(ps -o ppid= -p "$p" | tr -d ' ')
+        while [[ -n $q && $q != 1 && ! -r /proc/$q/environ ]]; do
+            echo "$q"
+            q=$(ps -o ppid= -p "$q" | tr -d ' ')
+        done
     done
+}
+stop=()  # kept across both rounds: once its child is gone, a launcher no longer shows it is a seat's
+for signal in TERM KILL; do
+    stop+=($(seats))
+    for p in "${stop[@]}"; do kill -s "$signal" "$p" 2>/dev/null || true; done
     sleep 5
 done
 
