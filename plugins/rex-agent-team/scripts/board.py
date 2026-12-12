@@ -2736,9 +2736,9 @@ def unreviewed(
     review, and every review it lists must be completed at the head. A bot with no summary state
     needs a review on the head commit, or a clean pass of its runs there (`clean_pass`, which reads
     the suites of the commit it last reviewed through `suites_at`). If its check runs there all ended
-    skipped or neutral it did not review, which waiting cannot change, and its runs' own titles say
-    why: that holds nothing up while another bot did review the head, and when none did each such bot
-    is a reason, so a head nobody reviewed is never ready on its own. A run list cut off by the read's
+    and none passed (skipped, neutral or failed: out of quota, most often) it did not review, which
+    waiting cannot change, and its runs' own titles say why: that never holds the PR up, whether or not
+    another bot reviewed the head. A run list cut off by the read's
     page size cannot show that every run ended, so it is never taken as a decline. A check run still
     queued or going at the head is a reason whoever owns it, a reviewer that has posted or not.
     No reviewer at all is a reason too: an empty thread list is not a finished review."""
@@ -2774,7 +2774,6 @@ def unreviewed(
             bots.add(a["login"])
             states[a["login"]] = state
     why = [] if bots else [NO_REVIEWER]
-    reviewed: set[str] = set()  # the bots that did review the head
     for bot in sorted(bots):
         mine = [r for app, r in runs if app == bot]
         if bot in states:
@@ -2786,18 +2785,13 @@ def unreviewed(
             ]
             if open_ or not reviews:  # a state naming no review is no finished review
                 why.append(f"{bot} has not finished its {', '.join(open_ or ['review'])} at the head")
-            else:
-                reviewed.add(bot)
-        elif bot in at_head:
-            reviewed.add(bot)
-        else:
+        elif bot not in at_head:  # a review on the head commit is a finished review
+            done = [r.get("conclusion") for r in mine if r.get("status") == "COMPLETED"]
             ended = (
                 bool(mine)
                 and bot not in cut
-                and all(
-                    r.get("status") == "COMPLETED" and r.get("conclusion") in ("NEUTRAL", "SKIPPED")
-                    for r in mine
-                )
+                and len(done) == len(mine)
+                and (any(c in FAILED for c in done) or all(c in ("NEUTRAL", "SKIPPED") for c in done))
             )
             if ended:
                 declined[bot] = ", ".join(sorted({str(r.get("title") or r["name"]) for r in mine}))
@@ -2805,11 +2799,6 @@ def unreviewed(
                 gap = clean_pass(bot, last.get(bot), suites, earlier)
                 if gap:
                     why.append(f"{bot} has not reviewed the head: {gap}")
-                else:
-                    reviewed.add(bot)
-    if not reviewed:
-        why += [f"{bot} did not review: {title}" for bot, title in declined.items()]
-        declined = {}
     why += dict.fromkeys(line for _, line in going)  # one line for runs that share a name
     return why, declined
 
@@ -2827,7 +2816,7 @@ def blocking(pr: dict[str, Any], commit: dict[str, Any] | None) -> str:
     return "SUCCESS" if state not in ("SUCCESS", "none") and pr.get("mergeStateStatus") == "UNSTABLE" else state
 
 
-FAILED = ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")
+FAILED = ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE")
 
 
 def required(commit: dict[str, Any] | None) -> str:
