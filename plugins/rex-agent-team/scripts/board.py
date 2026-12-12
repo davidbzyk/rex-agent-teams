@@ -1636,7 +1636,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str]) -> int:
     gets a message saying whether it passed, and the log, so it ends its turn instead of polling."""
     logs = run / "ran"
     logs.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")  # one log per launch, even two in a second
     log = logs / f"{tid}-{stamp}.log"
     here = Path(__file__).resolve().parent
     ran = [sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv]

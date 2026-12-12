@@ -331,7 +331,7 @@ def scratch(path: Path, run: str | None) -> bool:
         tickets = board.fold(board.read_events(Path(run))[0])
     except UNREADABLE:  # a board it cannot read names no ticket: the delete is refused, nothing else
         return False
-    return path.name.lower() in {str(t).lower() for t in tickets}
+    return path.name in tickets  # ids match exactly, as on the board
 
 
 def never(text: str, cwd: str, run: str | None = None) -> str | None:

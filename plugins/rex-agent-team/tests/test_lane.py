@@ -1330,3 +1330,18 @@ def test_lane_done_opens_the_board_again_only_when_its_end_is_surely_not_recorde
     run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
     assert run.returncode == 1 and says in run.stderr
     assert (tmp_path / "board").read_text().splitlines() == board_calls
+
+
+@pytest.mark.parametrize("origin", [
+    "https://github.com/o/r.git", "git@github.com:o/r.git", "ssh://git@github.com/o/r.git", "https://github.com/o/r",
+])  # fmt: skip
+def test_lane_start_keeps_the_repo_for_every_seat(origin):
+    """board ready and board outcome read GH_REPO when a carried worktree is gone: a given one is kept, else
+    it comes from the clone's origin, in each form lane-repo clones."""
+    start = (HERE / "bin/lane-start").read_text()
+    assert "GH_REPO" in start.split("for v in")[1].split("; do")[0]
+    (test,) = [line.strip() for line in start.splitlines() if "$origin =~" in line]
+    line = test.removeprefix("if ").removesuffix("; then")
+    got = subprocess.run(["bash", "-c", f'origin={origin}; {line} && echo "${{BASH_REMATCH[2]%.git}}"'],
+                         capture_output=True, text=True)  # fmt: skip
+    assert got.stdout.strip() == "o/r"

@@ -35,13 +35,13 @@ for v in IS_SANDBOX DISABLE_AUTOUPDATER ENABLE_CLAUDEAI_MCP_SERVERS GROK_DISABLE
     COREPACK_ENABLE_DOWNLOAD_PROMPT \
     MISE_LOCKED MISE_LOCKFILE LANE_CODEX_TOKEN LANE_AGY_TOKEN CURSOR_AUTH_TOKEN DEEPSEEK_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY \
     CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GITHUB_TOKEN NODE_EXTRA_CA_CERTS NODE_USE_ENV_PROXY SSL_CERT_FILE \
-    REQUESTS_CA_BUNDLE NPM_CONFIG_PREFIX; do
+    REQUESTS_CA_BUNDLE NPM_CONFIG_PREFIX GH_REPO; do
     [[ ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
 done > ~/.lane-env
 # board ready and board outcome read the PR's repo from GH_REPO when a carried worktree is gone.
 if [[ -z ${GH_REPO-} ]]; then
     origin=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
-    if [[ $origin =~ ^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$ ]]; then
+    if [[ $origin =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)$ ]]; then
         printf 'export GH_REPO=%q\n' "${BASH_REMATCH[2]%.git}" >> "$HOME/.lane-env"
     fi
 fi
