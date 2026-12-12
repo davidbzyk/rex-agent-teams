@@ -29,7 +29,7 @@ Roster A is the image's own, `lineups/mac-roster.json`, and every lane uses it u
 LANE_ROSTER=b ./lane up billing
 ```
 
-The board is still the lane's name, so A and B share one board, its report cards and its notes: switch between them from one lane to the next. A board runs in one lane at a time, as each lane starts from the Mac's copy of the last. Another file in `rosters/`, such as `c.json`, is `LANE_ROSTER=c`. With `LANE_PROXY`, an Antigravity or Grok orchestrator goes through your proxy as the seats do.
+The board is still the lane's name, so A and B share one board, its report cards and its notes: switch between them from one lane to the next. A board runs in one lane at a time, as each lane starts from the Mac's copy of the last. Another file in `rosters/` is used the same way: `rosters/c.json` ships a Codex orchestrator on GPT-6.3 Astra at high effort, `LANE_ROSTER=c ./lane up <name>`. Give it a lane name of its own and it gets its own VM, board database and clone; give it an existing name and it shares that board. With `LANE_PROXY`, an Antigravity or Grok orchestrator goes through your proxy as the seats do.
 
 The image installs the plugin into Antigravity (`agy plugin install`), which makes each command a skill, so in an Antigravity orchestrator's pane start it with:
 

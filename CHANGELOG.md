@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Roster C for cloud lanes: `rosters/c.json` puts a Codex orchestrator on GPT-6.3 Astra (high effort) over roster A's seats, started with `LANE_ROSTER=c ./lane up <name>`. A new lane name gives it its own VM, board database and clone. No new build needed.
 - Antigravity seats in a cloud lane compact their context at 800k tokens, up from 400k (`AGY_CLI_AUTO_COMPACT_OVERRIDE` in the lane image), so an Antigravity orchestrator keeps more of its run; Gemini 4 Neon's window is 1M, and a seat is cleared before each ticket. Needs `./build && ./lane upload`.
 - A saved lane is announced in the Mac's `lanes` database: once its run folder is in place and its logs converted, `./lane` adds a row to the new `saved` table (`vm`, `lane`, `folder`, `saved_at`), whose trigger notifies Postgres channel `run_saved`. trace-to-skill listens on that channel to refine from each run, and reads the table to catch up on runs saved while it was off. Before, nothing in the database said a run had been saved. A row that cannot be written leaves the run saved, with a warning.
 - A lane writes how busy its VM is to `.local/state/rex-agent-team/usage.tsv` every 15 seconds (load, CPUs, memory available and in all, swap used, processes killed for memory, and the share of time spent waiting on memory), and its save keeps the file. No lane had been measured while its team worked, so nobody could tell whether a smaller VM would do.
