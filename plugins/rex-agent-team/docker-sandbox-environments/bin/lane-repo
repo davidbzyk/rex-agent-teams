@@ -27,7 +27,7 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
         printf '%s\n' /.worktrees/ /.claude/worktrees/ >> "$dir/.git/info/exclude"
     fi
     cd "$dir"
-    # Node, mise's tools, Python packages, pnpm and the repo's pre-push hook, as the repo pins them. A step that
+    # Node, mise's tools, Python packages, package managers and the repo's pre-push hook, as the repo pins them. A step that
     # fails is named and does not stop the lane: the run's setup_check says it again before any seat pushes.
     "$ready" || echo "lane-repo: the repo is not ready for its pre-push hook, as said above" >&2
     # Your own setup steps: LANE_SETUP's command, or local/bin's lane-setup.

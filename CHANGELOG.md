@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Cloud lane images ship Bun 1.4.5. `lane-ready` provisions exact Bun pins, installs Bun tool packages through their own setup scripts and checks their install receipts offline. Corepack enables pnpm on demand for checkouts that pin it or use it to prepare a legacy tool.
 - Antigravity and Grok seats now have secrets hidden in what a tool gives back, as Claude Code seats do: Antigravity 1.5.29 gives a hook the result and takes a replacement (`overwriteResult`), now for every tool, not only commands; Grok's hook already sent one back, which Grok 2.0.15 applies. A Grok seat is also told who it is: Grok passes on nothing a start hook says, so `team_after.py` gives it the start message with its first tool's result. Tried in real Grok and Antigravity sessions.
 - Roster C for cloud lanes: `rosters/c.json` puts a Codex orchestrator on GPT-6.3 Astra (high effort) over roster A's seats, started with `LANE_ROSTER=c ./lane up <name>`. A new lane name gives it its own VM, board database and clone. No new build needed.
 - Antigravity seats in a cloud lane compact their context at 800k tokens, up from 400k (`AGY_CLI_AUTO_COMPACT_OVERRIDE` in the lane image), so an Antigravity orchestrator keeps more of its run; Gemini 4 Neon's window is 1M, and a seat is cleared before each ticket. Needs `./build && ./lane upload`.

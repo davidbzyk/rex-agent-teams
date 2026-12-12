@@ -244,6 +244,8 @@ Seats are named by `model_window`. The orchestrator assigns each ticket to a sea
 
 Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the hook below is the guard. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first. `push_check` is the command that runs the repo's pre-push test selection without pushing: `board take` prints it, and seats run it before every push. `setup_check` is a command the orchestrator runs once at the start of a run, so a broken toolchain shows before any seat pushes. Both are empty by default; a cloud lane sets `setup_check` to `lane-ready --check`, which says what the repo's pre-push hook still lacks.
 
+Cloud lane preparation supports exact Bun pins and verifies each Bun tool's install receipt offline. Checkouts with pnpm pins or legacy pnpm tools still get pnpm on demand through Corepack. See the [pre-push hook setup guide](docker-sandbox-environments/README.md#the-repos-pre-push-hook).
+
 ## What the plugin enforces
 
 ### Hooks

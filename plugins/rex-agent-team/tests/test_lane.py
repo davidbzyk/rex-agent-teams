@@ -728,14 +728,14 @@ def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
     assert "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
 
 
-def repo_for_the_hook(tmp, node=False, **commands):
-    """A clone with a pre-push hook, three pnpm packages and a tool package with its own setup.sh, and fake corepack, pnpm, node and n.
+def repo_for_the_hook(tmp, node=False, packages=None, **commands):
+    """A clone with a pre-push hook, default legacy packages and lane tool fakes.
     `node` is the .nvmrc line (True: 24.22.1); more fakes come in as commands.
     Each fake is a process the OS checks the first time it runs, so a repo that names a Node pays for it only where `node` says."""
     env = fake(
         tmp,
         # pnpm is the pinned version once corepack has been told to make it the default, as a fresh lane's is not.
-        corepack=f'echo "$*" >> {tmp}/corepack; touch {tmp}/pnpm-ok',
+        corepack=f'echo "$*" >> {tmp}/corepack; case $1 in enable) touch {tmp}/pnpm-shim;; prepare) [[ -f {tmp}/pnpm-shim ]] && touch {tmp}/pnpm-ok;; esac',
         pnpm=f'printf "%s|" "$@" >> {tmp}/pnpm-calls; echo >> {tmp}/pnpm-calls; [[ -f {tmp}/pnpm-ok ]] || {{ echo ERR_PNPM_BAD_PM_VERSION >&2; exit 1; }}; [[ $1 != --version ]] || echo 10.32.1; [[ $1 != --config.verify-deps-before-run=error ]] || [[ -f node_modules/.modules.yaml ]]',
         node=f"[[ -f {tmp}/node-ok ]] && echo v24.22.1 || echo v22.0.0",
         n=f"touch {tmp}/node-ok",
@@ -743,15 +743,18 @@ def repo_for_the_hook(tmp, node=False, **commands):
     )  # fmt: skip
     (tmp / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n")
     repo = tmp / "clone"
-    files = {
-        ".githooks/pre-push": "#!/bin/sh\n",
-        **({".nvmrc": f"{node if isinstance(node, str) else '24.22.1'}\n"} if node else {}),
+    legacy_packages = {
         "web/package.json": '{"packageManager": "pnpm@10.32.1+sha512.abc"}',
         "landing/package.json": '{"packageManager": "pnpm@10.32.1"}',
         "tool/package.json": '{"packageManager": "pnpm@10.32.1"}',
         "tool/pnpm-lock.yaml": "",
         "tool/setup.sh": "mkdir -p node_modules && touch node_modules/.modules.yaml\n",
         "other/setup.sh": "exit 1\n",  # no package.json beside it: not a tool package
+    }
+    files = {
+        ".githooks/pre-push": "#!/bin/sh\n",
+        **({".nvmrc": f"{node if isinstance(node, str) else '24.22.1'}\n"} if node else {}),
+        **(legacy_packages if packages is None else packages),
     }
     for name, body in files.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -771,6 +774,198 @@ def hooks_path(repo, env):
     return subprocess.run(["git", "-C", repo, "config", "core.hooksPath"], check=False, env=env, capture_output=True, text=True).stdout.strip()
 
 
+def bun_repo(tmp, **commands):
+    """A Bun-only checkout with required and optional packages and a tool setup."""
+    manifest = {
+        "name": "lane-tool",
+        "dependencies": {"@example/dep": "1.2.3"},
+        "devDependencies": {"tool-lint": "4.5.6"},
+        "optionalDependencies": {"tool-native": "7.8.9"},
+    }
+    lock = {
+        "lockfileVersion": 1,
+        "configVersion": 1,
+        "workspaces": {"": manifest},
+        "packages": {
+            "@example/dep": ["@example/dep@1.2.3", "", {}, "sha512-ZGVw"],
+            "tool-lint": ["tool-lint@4.5.6", "", {}, "sha512-bGludA=="],
+            "tool-native": ["tool-native@7.8.9", "", {"os": "darwin"}, "sha512-bmF0aXZl"],
+        },
+    }
+    return repo_for_the_hook(
+        tmp,
+        packages={
+            ".bun-version": "1.4.5\n",
+            "tool/package.json": json.dumps(manifest) + "\n",
+            "tool/bun.lock": json.dumps(lock) + "\n",
+            "tool/setup.sh": "mkdir -p node_modules/@example/dep node_modules/tool-lint\n"
+            "printf '%s\\n' '{\"name\":\"@example/dep\",\"version\":\"1.2.3\"}' > node_modules/@example/dep/package.json\n"
+            "printf '%s\\n' '{\"name\":\"tool-lint\",\"version\":\"4.5.6\"}' > node_modules/tool-lint/package.json\n"
+            "touch setup-ran\n",
+        },
+        **({"bun": '[[ $* == --version ]] && echo 1.4.5', "npm": 'touch "$HOME/npm-called"; exit 1'} | commands),
+    )
+
+
+def test_a_bun_tool_without_a_receipt_is_not_ready_and_check_runs_no_setup(tmp_path):
+    repo, env = bun_repo(tmp_path)
+    subprocess.run(["git", "-C", repo, "config", "core.hooksPath", ".githooks"], check=True, env=env)
+    run = lane_ready(repo, env, "--check")
+    assert run.returncode == 1 and "tool/" in run.stderr and "bun.lock" in run.stderr
+    assert not (repo / "tool/setup-ran").exists()
+    assert not (repo / "tool/node_modules").exists()
+    assert not (tmp_path / "npm-called").exists()
+    assert not (tmp_path / "corepack").exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["bun.lock", "bunfig.toml", "package.json", "missing direct package", "changed direct version"],
+)
+def test_a_bun_receipt_checks_the_tool_inputs_and_installed_packages(tmp_path, change):
+    repo, env = bun_repo(tmp_path)
+    tool = repo / "tool"
+    receipt = tool / "node_modules/.bun-install-receipt.json"
+    installed = tool / "node_modules/@example/dep/package.json"
+    config = tool / "bunfig.toml"
+    config.write_text("[install]\nexact = true\n")
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    assert (tool / "setup-ran").is_file()
+    assert not (tmp_path / "corepack").exists()
+    assert not (tmp_path / "npm-called").exists()
+    before = receipt.read_bytes()
+    assert json.loads(before) == {
+        "schema": 1,
+        "manifest": hashlib.sha256((tool / "package.json").read_bytes()).hexdigest(),
+        "lock": hashlib.sha256((tool / "bun.lock").read_bytes()).hexdigest(),
+        "config": hashlib.sha256(config.read_bytes()).hexdigest(),
+        "packages": {
+            "@example/dep": {"name": "@example/dep", "version": "1.2.3"},
+            "tool-lint": {"name": "tool-lint", "version": "4.5.6"},
+        },
+    }
+    (tool / "setup-ran").unlink()
+    assert lane_ready(repo, env, "--check").returncode == 0
+    if change == "missing direct package":
+        (tool / "node_modules/tool-lint/package.json").unlink()
+    elif change == "changed direct version":
+        installed.write_text('{"name":"@example/dep","version":"1.2.4"}')
+    else:
+        changed_file = tool / change
+        changed_file.write_text(changed_file.read_text() + "\n")
+    run = lane_ready(repo, env, "--check")
+    assert run.returncode == 1 and "tool/ is not installed" in run.stderr
+    assert receipt.read_bytes() == before and not (tool / "setup-ran").exists()
+
+
+@pytest.mark.parametrize("failed_setup", [True, False])
+def test_a_bun_tool_refresh_drops_the_receipt_on_failure_or_a_wrong_exact_pin(tmp_path, failed_setup):
+    repo, env = bun_repo(tmp_path)
+    tool = repo / "tool"
+    receipt = tool / "node_modules/.bun-install-receipt.json"
+    assert lane_ready(repo, env).returncode == 0
+    before = receipt.read_text()
+    assert json.loads(before)["config"] is None
+    setup = tool / "setup.sh"
+    if failed_setup:
+        setup.write_text(setup.read_text() + f"printf '%s' '{before}' > {receipt.name}.tmp\n"
+                         f"mv {receipt.name}.tmp node_modules/{receipt.name}\nexit 1\n")
+    else:
+        setup.write_text(setup.read_text().replace('1.2.3', '1.2.4'))
+    assert lane_ready(repo, env).returncode == 1
+    assert (tool / "node_modules/@example/dep/package.json").is_file()
+    assert not receipt.exists()
+    assert lane_ready(repo, env, "--check").returncode == 1
+
+
+def test_bun_is_provisioned_at_the_exact_package_manager_pin_only_on_setup(tmp_path):
+    repo, env = bun_repo(
+        tmp_path,
+        bun='[[ $* == --version ]] && cat "$HOME/bun-version"',
+        npm='printf "%s\n" "$*" > "$HOME/npm-called"; [[ ${*: -1} == bun@1.4.5 ]] && echo 1.4.5 > "$HOME/bun-version"',
+    )
+    (repo / ".bun-version").unlink()
+    package = repo / "tool/package.json"
+    package.write_text(json.dumps(json.loads(package.read_text()) | {"packageManager": "bun@1.4.5"}))
+    (tmp_path / "bun-version").write_text("1.3.0\n")
+    run = lane_ready(repo, env, "--check")
+    assert run.returncode == 1 and "1.3.0" in run.stderr and "1.4.5" in run.stderr
+    assert not (tmp_path / "npm-called").exists() and not (repo / "tool/setup-ran").exists()
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "npm-called").read_text() == f"install --global --prefix {tmp_path}/.local --no-fund --no-audit bun@1.4.5\n"
+    assert lane_ready(repo, env, "--check").returncode == 0
+
+
+@pytest.mark.parametrize("pin, error", [("latest", "x.y.z"), ("1.3.0", "Bun pins disagree")])
+def test_bun_conflicting_or_inexact_pins_are_reported_without_installing(tmp_path, pin, error):
+    repo, env = bun_repo(tmp_path)
+    package = repo / "tool/package.json"
+    package.write_text(json.dumps(json.loads(package.read_text()) | {"packageManager": f"bun@{pin}"}))
+    run = lane_ready(repo, env)
+    assert run.returncode == 1 and error in run.stderr
+    assert not (tmp_path / "npm-called").exists() and not (repo / "tool/setup-ran").exists()
+
+
+def test_a_legacy_pnpm_tool_can_share_a_checkout_with_a_bun_tool(tmp_path):
+    repo, env = bun_repo(tmp_path)
+    legacy = repo / "legacy"
+    legacy.mkdir()
+    (legacy / "package.json").write_text('{"packageManager":"pnpm@10.32.1"}')
+    (legacy / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+    (legacy / "bun.lock").write_text((repo / "tool/bun.lock").read_text())
+    (legacy / "setup.sh").write_text("mkdir -p node_modules && touch node_modules/.modules.yaml\n")
+    subprocess.run(["git", "-C", repo, "add", "legacy"], check=True, env=env)
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    assert (legacy / "node_modules/.modules.yaml").is_file()
+    assert not (legacy / "node_modules/.bun-install-receipt.json").exists()
+    assert (repo / "tool/node_modules/.bun-install-receipt.json").is_file()
+    assert lane_ready(repo, env, "--check").returncode == 0
+
+
+def test_unpinned_pnpm_tool_gets_the_default_shim_only_during_setup(tmp_path):
+    repo, env = repo_for_the_hook(
+        tmp_path,
+        packages={
+            "tool/package.json": '{"name":"legacy-tool"}',
+            "tool/pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+            "tool/setup.sh": "pnpm install --frozen-lockfile && touch setup-ran\n",
+        },
+    )
+    subprocess.run(["git", "-C", repo, "config", "core.hooksPath", ".githooks"], check=True, env=env)
+    fake_bin = tmp_path / "bin"
+    for command in ("bash", "sh", "dirname", "git", "python3", "cut", "sort", "sed", "ln", "mkdir", "touch"):
+        (fake_bin / command).symlink_to(shutil.which(command))
+    shim = tmp_path / ".local/bin/pnpm"
+    shim.parent.mkdir(parents=True)
+    env["PATH"] = f"{shim.parent}:{fake_bin}"
+    default_pnpm = tmp_path / "default-pnpm"
+    (fake_bin / "pnpm").rename(default_pnpm)
+    default_pnpm.write_text(
+        "#!/bin/bash\ncase $1 in\n"
+        "  --version) echo 10.32.1;;\n"
+        "  install) mkdir -p node_modules && touch node_modules/.modules.yaml;;\n"
+        "  --config.verify-deps-before-run=error) [[ -f node_modules/.modules.yaml ]];;\n"
+        "  *) exit 1;;\nesac\n"
+    )
+    (fake_bin / "corepack").write_text(
+        '#!/bin/bash\n[[ $1 == enable && $2 == --install-directory && $4 == pnpm ]] && ln -s "$HOME/default-pnpm" "$3/pnpm"\n'
+    )
+
+    check = lane_ready(repo, env, "--check")
+    assert check.returncode == 1 and "tool/ is not installed" in check.stderr
+    assert not shim.exists() and not (repo / "tool/node_modules").exists()
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    assert shim.is_symlink() and (repo / "tool/node_modules/.modules.yaml").is_file()
+    setup_marker = repo / "tool/setup-ran"
+    setup_marker.unlink()
+    assert lane_ready(repo, env, "--check").returncode == 0
+    assert not setup_marker.exists()
+
+
 def test_a_check_names_what_the_pre_push_hook_lacks_and_changes_nothing(tmp_path):
     repo, env = repo_for_the_hook(tmp_path, node=True)
     run = lane_ready(repo, env, "--check")
@@ -788,7 +983,9 @@ def test_a_lane_is_made_ready_for_the_pre_push_hook_and_then_checks_clean(tmp_pa
     assert run.returncode == 0, run.stderr
     assert (tmp_path / "node-ok").exists()  # n ran, for the Node .nvmrc names
     # All three packages pin one pnpm, so it is the default as well.
-    assert (tmp_path / "corepack").read_text() == "prepare pnpm@10.32.1 --activate\n"
+    assert (tmp_path / "corepack").read_text().splitlines() == [
+        f"enable --install-directory {tmp_path}/.local/bin pnpm", "prepare pnpm@10.32.1 --activate",
+    ]
     assert hooks_path(repo, env) == ".githooks"
     assert (repo / "tool/node_modules").is_dir()
     assert lane_ready(repo, env, "--check").returncode == 0
@@ -798,7 +995,9 @@ def test_pnpm_versions_that_differ_are_each_fetched_and_none_is_made_the_default
     repo, env = repo_for_the_hook(tmp_path)
     (repo / "landing/package.json").write_text('{"packageManager": "pnpm@9.0.0"}')
     lane_ready(repo, env)
-    assert sorted((tmp_path / "corepack").read_text().splitlines()) == ["prepare pnpm@10.32.1", "prepare pnpm@9.0.0"]
+    assert sorted((tmp_path / "corepack").read_text().splitlines()) == [
+        f"enable --install-directory {tmp_path}/.local/bin pnpm", "prepare pnpm@10.32.1", "prepare pnpm@9.0.0",
+    ]
     # From the root corepack picks one version for every --dir, so no folder is asked about from there.
     assert "--dir|" not in (tmp_path / "pnpm-calls").read_text()
 
@@ -1016,7 +1215,9 @@ def test_a_package_json_that_splits_packagemanager_across_lines_still_pins_pnpm(
     (repo / "landing/package.json").write_text('{\n  "packageManager":\n    "pnpm@9.0.0"\n}\n')
     (repo / "tool/package.json").write_text("not json at all")  # pins nothing, and does not stop the rest
     lane_ready(repo, env)
-    assert sorted((tmp_path / "corepack").read_text().splitlines()) == ["prepare pnpm@10.32.1", "prepare pnpm@9.0.0"]
+    assert sorted((tmp_path / "corepack").read_text().splitlines()) == [
+        f"enable --install-directory {tmp_path}/.local/bin pnpm", "prepare pnpm@10.32.1", "prepare pnpm@9.0.0",
+    ]
 
 
 def test_a_copy_of_the_hook_in_the_shared_hooks_folder_is_not_the_checkouts_own(tmp_path):
