@@ -175,7 +175,7 @@ export AGENT_TEAM_HUMAN="Sam"
 ```
 
 - Your seat on the board is the name in lower case (`sam`). Like the orchestrator, that seat may act on any ticket and grade.
-- Seats ask you questions with `board.py block <id> "<question>" --human`. Those tickets sit in the board's **Waiting on Sam** column. A seat that can work around the question adds `--keep`: the ticket stays taken and the question shows under Needs attention. The orchestrator never opens a question menu in its seat during a run; the guard hook refuses `AskUserQuestion` there, and the question goes on the board.
+- Seats do not ask you what the code's established patterns already answer: they decide it and write `decided: <question>; options; picked <x> because <why>` on the ticket with `board.py note` (and on its Linear issue), where you reverse it with a comment. A vague ticket or an unsettled design question becomes a research ticket for the seat best graded at research. Only an action that needs your yes, or a sign-in or permission no seat has, comes to you with `board.py block <id> "<question>" --human`. Those tickets sit in the board's **Waiting on Sam** column. A seat that can work around the question adds `--keep`: the ticket stays taken and the question shows under Needs attention. The orchestrator never opens a question menu in its seat during a run; the guard hook refuses `AskUserQuestion` there, and the question goes on the board.
 - Your comments reach seats as `[from sam] Sam commented on T12 ...`.
 - In an epic, a spec's questions for you go under any `## For ...` heading. The template writes `## For the user`; you may put your name there instead. `epic.py questions` gathers the open ones, and `epic.py` JSON lists them under `for_human`.
 

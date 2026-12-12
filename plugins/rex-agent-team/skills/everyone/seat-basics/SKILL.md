@@ -34,8 +34,12 @@ Each item here cost a seat a turn or more in an earlier run.
   command `push_check`; `board take` prints it).
 - List environment variable names only, never values (`env | cut -d= -f1`).
 - Put long work in the background and end your turn; never poll or sleep.
-- A question for the user that you can work around: `board block ID "<question>" --human --keep`, and keep
-  working; the ticket stays yours.
+- A design question or a vague ticket goes to research (the context-check skill, step 5). A question
+  the architecture already established answers: take the common-sense pick along those patterns,
+  `board note ID "decided: <question>; picked <x> because <why>"`, the same on its Linear issue as a
+  comment when it has one, and keep working; the user reverses it there if they want. Only an action
+  that needs their yes waits on them (`board block ID "<question>" --human`, plus `--keep` when you can
+  work around it meanwhile).
 
 ## The shell on a Mac
 

@@ -12,14 +12,19 @@ skill wins where it is stricter.
 
 Before the first assignment:
 
-- Every open design question becomes a research ticket on a free HIGH seat, split over several research
-  seats when it has parts.
+- Every open design question becomes a research ticket, here and whenever a seat sends one later. A vague
+  one is first written as one research prompt (research-brief's `references/research-prompt/SKILL.md`).
+  Give it to the free XHIGH or HIGH seat with the best research card, split over several research seats
+  when it has parts; its verdict answers the question on the ticket that asked.
 - Ask the user for every production number, access or signed-in check the backlog needs, all in one
   message.
 - Every rung that has seats has a ticket. Write mechanical tickets for the LOW seats, or do not start them.
 - Split a hard ticket so the MEDIUM seats get build slices.
-- Never open a blocking menu. Put the question on the board with `board block <ticket> "<why>" --human`
-  and keep working.
+- Never open a blocking menu, and never hold work on a question the architecture already established
+  answers (the ADRs, how the code already does it): take the common-sense pick along those patterns, write it on the ticket (`board note <ticket> "decided: ..."`) and keep working. A design
+  question goes to research (above). Only an action that needs the user's yes, or a sign-in or
+  permission nobody here has, goes on the board with `board block <ticket> "<why>" --human`, and you
+  work on something else.
 - When the run's `team.toml` sets `setup_check`, run that command once.
 - Standing rules go into the run's `brief.md` and are sent only to seats holding a ticket, never as a
   broadcast: a broadcast wakes idle seats into a full onboarding.
