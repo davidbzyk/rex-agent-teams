@@ -40,7 +40,7 @@ rung = "LOW"
 tabs = []
 
 [steps.trace]
-does = "read-only lookups that open no PR: release traces, tracker reads and writes, board upkeep"
+does = "lookup and upkeep work that opens no PR: release traces, tracker reads and writes, board upkeep"
 rung = "LOW"
 tabs = []
 

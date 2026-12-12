@@ -29,6 +29,7 @@ Opus did, and a database ticket waited 193 minutes for it while Neon and Sol sat
 | --- | --- |
 | research | HIGH: research that needs judgment |
 | mechanical | LOW: simple lookups too |
+| trace | LOW: lookups and upkeep that open no PR; its seat needs only the `everyone/` skills |
 | build | MEDIUM for a small settled spec, HIGH for a larger one |
 | hard | XHIGH |
 | database | XHIGH: SQL, migrations, triggers, locking, index and query-plan work |

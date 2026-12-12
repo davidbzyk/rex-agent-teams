@@ -1633,7 +1633,7 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
 
 def ran_in_background(run: Path, seat: str, tid: str, argv: list[str]) -> int:
     """`ran --bg`: the same `ran`, detached, its output in RUN/ran/ID-<UTC>.log; when it ends, the seat
-    gets a message with the exit code and the log, so it ends its turn instead of polling."""
+    gets a message saying whether it passed, and the log, so it ends its turn instead of polling."""
     logs = run / "ran"
     logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -1641,8 +1641,9 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str]) -> int:
     here = Path(__file__).resolve().parent
     ran = [sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv]
     send = [sys.executable, str(here / "team.py"), "--run", str(run), "send", seat, "--when-idle", "--from", "board"]
-    said = shlex.quote(f"{tid}: exit ") + '"$code"' + shlex.quote(f" — log {log}")
-    line = f"{shlex.join(ran)} >{shlex.quote(str(log))} 2>&1; code=$?; {shlex.join(send)} {said}"
+    said = shlex.quote(f"{tid}: the real run ") + '"$how"' + shlex.quote(f" — log {log}")
+    how = "how=passed; [[ $code == 0 ]] || how='did not pass (its exit is on the last line of the log)'"
+    line = f"{shlex.join(ran)} >{shlex.quote(str(log))} 2>&1; code=$?; {how}; {shlex.join(send)} {said}"
     try:
         subprocess.Popen(
             ["bash", "-c", line],
@@ -1653,7 +1654,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str]) -> int:
         )
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
-    print(f"{tid}: running in the background; log {log}. End your turn: a message brings the exit code.")
+    print(f"{tid}: running in the background; log {log}. End your turn: a message says when it ends.")
     return 0
 
 
@@ -4566,7 +4567,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument(
         "--bg",
         action="store_true",
-        help="run it detached, log to RUN/ran/, and message the seat with the exit code when it ends",
+        help="run it detached, log to RUN/ran/, and message the seat whether it passed when it ends",
     )
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")

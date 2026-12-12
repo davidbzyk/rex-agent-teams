@@ -2029,5 +2029,5 @@ def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_th
     assert tickets(run)["T1"]["last"]["text"] == "ran `exit 3`: exit 3"
     args = json.loads(sent.read_text())
     assert args[args.index("send") + 1] == "agent1" and "--when-idle" in args
-    assert args[-1] == f"T1: exit 1 — log {log}"  # board ran's own exit; the log has the command's
-    assert "exit 3" in Path(log).read_text()
+    assert args[-1] == f"T1: the real run did not pass (its exit is on the last line of the log) — log {log}"
+    assert Path(log).read_text().splitlines()[-1] == "T1: ran `exit 3`: exit 3"
