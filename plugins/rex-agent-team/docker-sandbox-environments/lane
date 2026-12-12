@@ -28,6 +28,45 @@ board() {  # over Docker's SSH, so only this Mac can open it
     echo "Board of $1: http://127.0.0.1:$p/"
 }
 unboard() { pkill -f -- "-L [0-9.:]+ $1@sbx_cloud" || true; }  # <vm id>
+# LANE_SSH_HOSTS: hosts this Mac reaches by their name in its ssh config, such as a build machine on the lane's Tailscale
+# network. A lane gets a key of its own on each, marked rex-lane-<vm id>, put there by up and taken off once it is deleted.
+grant() {  # <lane> <vm id>
+    local h dir name user port known ok until
+    [[ -n ${LANE_SSH_HOSTS-} ]] || return 0
+    [[ -n $2 ]] || return 1  # with no id, the key could never be told apart to take it off
+    # The host stops taking it an hour past Docker's 24 hours, should nothing be left to take it off.
+    until=$(jq -nr 'now + 25 * 3600 | strftime("%Y%m%d%H%M%SZ")')
+    dir=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C "rex-lane-$2" -f "$dir/key" && : >"$dir/known_hosts" && : >"$dir/hosts" || return
+    for h in $LANE_SSH_HOSTS; do
+        if ! { printf 'expiry-time="%s" ' "$until"; cat "$dir/key.pub"; } |
+            ssh -o BatchMode=yes -o ConnectTimeout=20 "$h" 'umask 077; mkdir -p ~/.ssh && f=~/.ssh/authorized_keys && { [ ! -s $f ] || [ -z "$(tail -c 1 $f)" ] || echo >> $f; } && cat >> $f'; then
+            echo "lane: could not put $1's key on $h, so the lane cannot reach it" >&2
+            continue
+        fi
+        read -r name user port < <(ssh -G "$h" | awk '$1 == "hostname" { n = $2 } $1 == "user" { u = $2 } $1 == "port" { p = $2 } END { print n, u, p }')
+        printf 'Host %s\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile ~/.ssh/lane-key\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n' \
+            "$h" "$name" "$user" "$port" >>"$dir/config"
+        known=$name && [[ $port == 22 ]] || known="[$name]:$port"
+        ssh-keygen -F "$known" 2>/dev/null | grep -v '^#' >>"$dir/known_hosts" || true  # this Mac's record of the host's key
+        echo "$h" >>"$dir/hosts"
+    done
+    ok=0
+    [[ ! -s $dir/hosts ]] || COPYFILE_DISABLE=1 tar -C "$dir" -c key config known_hosts hosts | sbx --cloud exec -i "$1" bash -lc 'umask 077; mkdir -p ~/.ssh &&
+        t=$(mktemp -d) && tar -x -C "$t" && mv "$t/key" ~/.ssh/lane-key && cat "$t/config" >> ~/.ssh/config &&
+        cat "$t/known_hosts" >> ~/.ssh/known_hosts && mv "$t/hosts" ~/.lane-hosts && rm -rf "$t" &&
+        echo "ssh from the lane to: $(tr "\n" " " < ~/.lane-hosts)"' || ok=$?
+    rm -rf "$dir"
+    return "$ok"
+}
+revoke() {  # <vm id>: its key taken off each host in LANE_SSH_HOSTS
+    local h
+    for h in ${LANE_SSH_HOSTS-}; do
+        # grep's 1 is "no line left", an empty file; anything worse leaves the file as it was.
+        ssh -o BatchMode=yes -o ConnectTimeout=20 "$h" "f=~/.ssh/authorized_keys; [ -f \$f ] || exit 0
+            grep -v ' rex-lane-$1\$' \$f > \$f.lane; [ \$? -le 1 ] && cat \$f.lane > \$f; s=\$?; rm -f \$f.lane; exit \$s" ||
+            echo "lane: could not take the lane's key off $h: remove the line ending rex-lane-$1 from ~/.ssh/authorized_keys there" >&2
+    done
+}
 # lanes.csv: a row for each lane this Mac started, with its addresses, kept up to date (LANE_LIST puts it elsewhere).
 list=${LANE_LIST:-$here/lanes.csv}
 [[ $list == /* ]] || list=$PWD/$list  # end() moves to another folder before it removes a row
@@ -116,6 +155,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     echo "Saved $lane in $dir: $(wc -l <lane-saved/files.sha256 | tr -d ' ') files, all checked; its record is in psql $db"
     [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
     sbx --cloud rm "$lane" --force || keep "Docker would not delete it"
+    revoke "$vm"
     rex hosts remove "$lane" >/dev/null 2>&1 || true
     note "$lane" "$vm" gone || true
     unboard "$vm"
@@ -217,6 +257,7 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
     done
     unboard "$2"
     [[ $why != *deleted ]] || rm -f -- "$mark"  # a stopped lane may start again, and has been told
+    [[ $why != "is deleted" ]] || revoke "$2"  # by Docker, at its 24 hours
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
 }
@@ -309,6 +350,7 @@ case "${1-}" in
             [[ ! -f $here/local/$f.json ]] ||
                 sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json && echo "$0.json is in, for lane-browser"' "$f" < "$here/local/$f.json"
         done
+        grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | sbx --cloud exec -i "$2" bash -lc \
             'eval "$(cat)"; touch ~/.lane-env; chmod 600 ~/.lane-env; exec lane-start "$0" "$1" </dev/null' "$2" "$repo"
@@ -332,6 +374,7 @@ case "${1-}" in
             [[ $yes == [yY]* ]] || exit 1
             [[ $(id "$2") == "$vm" ]] || { echo "lane: $2 is gone, or is another lane now" >&2; exit 1; }
             sbx --cloud rm "$2" --force
+            revoke "$vm"
             rex hosts remove "$2" 2>/dev/null || true
             note "$2" "$vm" gone || true
             unboard "$vm"
