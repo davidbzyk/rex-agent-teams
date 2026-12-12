@@ -925,6 +925,47 @@ def test_a_legacy_pnpm_tool_can_share_a_checkout_with_a_bun_tool(tmp_path):
     assert lane_ready(repo, env, "--check").returncode == 0
 
 
+def test_unpinned_pnpm_tool_gets_the_default_shim_only_during_setup(tmp_path):
+    repo, env = repo_for_the_hook(
+        tmp_path,
+        packages={
+            "tool/package.json": '{"name":"legacy-tool"}',
+            "tool/pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+            "tool/setup.sh": "pnpm install --frozen-lockfile && touch setup-ran\n",
+        },
+    )
+    subprocess.run(["git", "-C", repo, "config", "core.hooksPath", ".githooks"], check=True, env=env)
+    fake_bin = tmp_path / "bin"
+    for command in ("bash", "sh", "dirname", "git", "python3", "cut", "sort", "sed", "ln", "mkdir", "touch"):
+        (fake_bin / command).symlink_to(shutil.which(command))
+    shim = tmp_path / ".local/bin/pnpm"
+    shim.parent.mkdir(parents=True)
+    env["PATH"] = f"{shim.parent}:{fake_bin}"
+    default_pnpm = tmp_path / "default-pnpm"
+    (fake_bin / "pnpm").rename(default_pnpm)
+    default_pnpm.write_text(
+        "#!/bin/bash\ncase $1 in\n"
+        "  --version) echo 10.32.1;;\n"
+        "  install) mkdir -p node_modules && touch node_modules/.modules.yaml;;\n"
+        "  --config.verify-deps-before-run=error) [[ -f node_modules/.modules.yaml ]];;\n"
+        "  *) exit 1;;\nesac\n"
+    )
+    (fake_bin / "corepack").write_text(
+        '#!/bin/bash\n[[ $1 == enable && $2 == --install-directory && $4 == pnpm ]] && ln -s "$HOME/default-pnpm" "$3/pnpm"\n'
+    )
+
+    check = lane_ready(repo, env, "--check")
+    assert check.returncode == 1 and "tool/ is not installed" in check.stderr
+    assert not shim.exists() and not (repo / "tool/node_modules").exists()
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    assert shim.is_symlink() and (repo / "tool/node_modules/.modules.yaml").is_file()
+    setup_marker = repo / "tool/setup-ran"
+    setup_marker.unlink()
+    assert lane_ready(repo, env, "--check").returncode == 0
+    assert not setup_marker.exists()
+
+
 def test_a_check_names_what_the_pre_push_hook_lacks_and_changes_nothing(tmp_path):
     repo, env = repo_for_the_hook(tmp_path, node=True)
     run = lane_ready(repo, env, "--check")

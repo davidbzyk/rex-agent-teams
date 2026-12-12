@@ -10,6 +10,7 @@ from pathlib import Path
 
 EXACT_VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)", re.ASCII)
 PACKAGE_NAME = re.compile(r"(?:@[\w.-]+/)?[\w.-]+", re.ASCII)
+# The receipt covers tool inputs and required direct packages. The tool's setup owns transitive installation.
 RECEIPT = Path("node_modules/.bun-install-receipt.json")
 
 

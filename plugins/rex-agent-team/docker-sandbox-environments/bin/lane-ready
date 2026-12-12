@@ -130,9 +130,10 @@ if ((${#bun_pins[@]})); then
 fi
 
 # Corepack uses each folder's pnpm pin. A pin shared by the whole repo also becomes the default for --dir.
+enable_pnpm() { fix corepack enable --install-directory "$HOME/.local/bin" pnpm; }
 versions=$(cut -f2 <<<"$pnpm_pins" | sort -u | sed '/^$/d')
 if [[ -n $versions ]]; then
-    fix corepack enable --install-directory "$HOME/.local/bin" pnpm
+    enable_pnpm
     count=$(wc -l <<<"$versions")
     for v in $versions; do
         if ((count == 1)); then fix corepack prepare "pnpm@$v" --activate; else fix corepack prepare "pnpm@$v"; fi
@@ -185,6 +186,7 @@ while IFS= read -r -d '' setup; do
         continue
     fi
     [[ -f $dir/pnpm-lock.yaml ]] || continue
+    if [[ -z $versions ]] && ! command -v pnpm >/dev/null; then enable_pnpm; fi
     [[ -n $check ]] || (cd -- "$dir" && run_setup) >&2 || bad "failed: ${setup}"
     # A node_modules folder proves nothing: a setup that failed halfway leaves one. pnpm itself says, offline, whether
     # what is installed (in a workspace, at its root) matches package.json and the lockfile, through verify-deps-before-run,

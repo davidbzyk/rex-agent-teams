@@ -27,10 +27,10 @@ RUN npm install -g --no-fund --no-audit @playwright/cli && sudo apt-get update \
  && playwright-cli install-browser chromium --with-deps --only-shell \
  && sudo apt-get install -y --no-install-recommends libnss3-tools && sudo rm -rf /var/lib/apt/lists/*
 
-# mise and Bun, with Corepack for repos that still pin pnpm. mise.lock is left alone: this image is ARM, and a
+# mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: this image is ARM, and a
 # repo may lock only Intel Linux; the versions stay the ones in its mise.toml.
 RUN curl -fsSL https://mise.run -o /tmp/i && sh /tmp/i && rm /tmp/i
-# npm links Corepack's pnpm commands too. lane-ready enables them for repos that pin pnpm.
+# npm links Corepack's pnpm commands too. lane-ready enables them for pnpm pins and legacy tool setups.
 RUN npm install -g --no-fund --no-audit bun@1.4.5 corepack n \
  && npm_bin="$(npm prefix --global)/bin" \
  && rm -f "$npm_bin/pnpm" "$npm_bin/pnpx"
