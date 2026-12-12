@@ -376,7 +376,7 @@ HOST = 'if [[ $1 == -G ]]; then printf "hostname build.example.ts.net\\nuser dev
 def test_a_lane_gets_a_key_of_its_own_on_each_host_it_may_reach(tmp_path):
     (tmp_path / ".ssh").mkdir()
     keys = tmp_path / ".ssh" / "authorized_keys"
-    keys.write_text("ssh-ed25519 AAAA mine\n")
+    keys.write_text("ssh-ed25519 AAAA mine")  # no last newline: the lane's key still goes on a line of its own
     did, run = up(tmp_path, "LANE_REPO=o/r\nLANE_SSH_HOSTS=build\n", ssh=HOST, sent="lane-key")
     assert run.returncode == 0, run.stderr
     mine, lane = keys.read_text().splitlines()

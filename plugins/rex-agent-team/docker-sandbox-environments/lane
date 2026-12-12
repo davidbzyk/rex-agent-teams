@@ -39,7 +39,7 @@ grant() {  # <lane> <vm id>
     dir=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C "rex-lane-$2" -f "$dir/key" && : >"$dir/known_hosts" && : >"$dir/hosts" || return
     for h in $LANE_SSH_HOSTS; do
         if ! { printf 'expiry-time="%s" ' "$until"; cat "$dir/key.pub"; } |
-            ssh -o BatchMode=yes -o ConnectTimeout=20 "$h" 'umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys'; then
+            ssh -o BatchMode=yes -o ConnectTimeout=20 "$h" 'umask 077; mkdir -p ~/.ssh && f=~/.ssh/authorized_keys && { [ ! -s $f ] || [ -z "$(tail -c 1 $f)" ] || echo >> $f; } && cat >> $f'; then
             echo "lane: could not put $1's key on $h, so the lane cannot reach it" >&2
             continue
         fi
