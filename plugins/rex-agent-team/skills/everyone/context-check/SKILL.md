@@ -15,8 +15,10 @@ approval, and planning blind is a deduction (`no-context`).
 3. **The code:** everything that reads or writes what you're changing.
 4. **What really happens now:** a log line or a read-only count. If you have no access, ask for the
    number.
-5. **What's undecided:** anything the user would see or choose. Ask it now with
-   `board block <ticket> "<question; options; your recommendation>" --human`.
+5. **What's undecided:** anything the user would see or choose. Decide it now: take your
+   recommendation and write it on the ticket (`board note <ticket> "decided: <question>; options;
+   picked <x> because <why>"`), where the user can reverse it. Only an action that needs their yes
+   waits: `board block <ticket> "<question; options; your recommendation>" --human`.
 6. **What this waits on:** research or a PR that isn't finished means don't plan yet.
 
 **While reading:** search first, then read the part you need. Write what you learn in the plan file.

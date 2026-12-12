@@ -18,8 +18,10 @@ Before the first assignment:
   message.
 - Every rung that has seats has a ticket. Write mechanical tickets for the LOW seats, or do not start them.
 - Split a hard ticket so the MEDIUM seats get build slices.
-- Never open a blocking menu. Put the question on the board with `board block <ticket> "<why>" --human`
-  and keep working.
+- Never open a blocking menu, and never hold work on a question you have a recommendation for: take
+  the pick, write it on the ticket (`board note <ticket> "decided: ..."`) and keep working. Only an
+  action that needs the user's yes, or a sign-in or permission nobody here has, goes on the board with
+  `board block <ticket> "<why>" --human`, and you work on something else.
 - When the run's `team.toml` sets `setup_check`, run that command once.
 - Standing rules go into the run's `brief.md` and are sent only to seats holding a ticket, never as a
   broadcast: a broadcast wakes idle seats into a full onboarding.
