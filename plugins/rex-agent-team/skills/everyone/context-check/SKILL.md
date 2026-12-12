@@ -18,8 +18,8 @@ approval, and planning blind is a deduction (`no-context`).
 5. **What's undecided:** anything the user would see or choose, and every design question. Sort each:
    - **One the architecture already established answers** (the repo's ADRs, how the code already
      does the same thing): decide it by common sense along those patterns, and write it on the ticket
-     (`board note <ticket> "decided: <question>; options; picked <x> because <why>"`), where the user
-     can reverse it.
+     (`board note <ticket> "decided: <question>; options; picked <x> because <why>"`) and on its
+     Linear issue as a comment when it has one, where the user can reverse it.
    - **A vague ticket, or a design or architecture question the code does not settle:** neither guess
      nor ask the user. Write it as one research prompt (research-brief's
      `references/research-prompt/SKILL.md`) and send it to the orchestrator, which puts it on a

@@ -14,7 +14,7 @@ Before the first assignment:
 
 - Every open design question becomes a research ticket, here and whenever a seat sends one later. A vague
   one is first written as one research prompt (research-brief's `references/research-prompt/SKILL.md`).
-  Give it to the free HIGH or MAX seat with the best research card, split over several research seats
+  Give it to the free XHIGH or HIGH seat with the best research card, split over several research seats
   when it has parts; its verdict answers the question on the ticket that asked.
 - Ask the user for every production number, access or signed-in check the backlog needs, all in one
   message.
