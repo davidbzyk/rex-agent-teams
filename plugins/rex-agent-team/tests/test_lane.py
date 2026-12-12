@@ -626,6 +626,21 @@ def test_roster_b_goes_over_roster_a_for_the_orchestrator_and_keeps_its_seats(tm
     assert run.stdout.strip().endswith(".lane-roster.json" if proxy else ".lane-roster-b.json")
 
 
+def test_roster_c_puts_a_codex_orchestrator_over_roster_a_and_keeps_its_seats(tmp_path):
+    roster = HERE.parent / "lineups" / "mac-roster.json"
+    a = json.loads(roster.read_text())
+    env = fake(tmp_path, sudo=f"cat > {tmp_path}/etc-codex")
+    env |= {"PATH": f"{env['PATH']}:{HERE / 'bin'}", "LANE_ROSTER_JSON": (HERE / "rosters" / "c.json").read_text()}
+    run = subprocess.run([HERE / "bin" / "lane-roster", roster], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+
+    used = json.loads(Path(run.stdout.strip()).read_text())
+    assert (used["orchestrator"]["cli"], used["orchestrator"]["model"]) == ("codex", "gpt-6.3-astra")
+    assert used["orchestrator"]["command"].startswith("codex --dangerously-bypass-approvals-and-sandbox ")
+    assert used["orchestrator"]["model_window"] not in [s["model_window"] for s in used["seats"]]
+    assert [s["model_window"] for s in used["seats"]] == [s["model_window"] for s in a["seats"]]
+
+
 def test_a_lane_without_roster_b_starts_roster_a(tmp_path):
     roster = HERE.parent / "lineups" / "mac-roster.json"
     run = subprocess.run([HERE / "bin" / "lane-roster", roster], env=fake(tmp_path), capture_output=True, text=True)
