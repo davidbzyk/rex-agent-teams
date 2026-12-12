@@ -47,7 +47,7 @@ QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { number headRefOid mergeable authorAssociation author { __typename }"
+    " nodes { number headRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } } } }"
 )
@@ -97,7 +97,7 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
     if pr["mergeable"] == "CONFLICTING":
         return "conflict", "it conflicts with its base: rebase it and push"
     tips = pr["commits"]["nodes"]
-    checks = board.rollup(tips[0]["commit"]) if tips else "none"
+    checks = board.blocking(pr, tips[0]["commit"]) if tips else "none"
     pushed = minder.since(tips[0]["commit"]["committedDate"]) if tips else NO_CHECKS
     if checks in minder.RED:
         return "failed", f"a check failed: `gh pr checks {pr['number']}` names it"

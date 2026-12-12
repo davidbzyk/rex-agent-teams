@@ -433,12 +433,15 @@ def ready_github(
     then_head: str | None = None,
     mergeable: str = "MERGEABLE",
     merges_into: str = "main",
+    merge_state: str = "CLEAN",
+    main_checks: list | None = None,
 ) -> list:
     """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments, check
     suites) a page, each paged by its own cursor, and the suites of an older commit from `past`
     ({oid: suites}; a commit not in it reads as null). By default one bot has reviewed the head.
     With `then_head`, a push lands after the first read and every later one sees that head. The
-    PR merges into `merges_into`, and GitHub says `mergeable` about it."""
+    PR merges into `merges_into`, and GitHub says `mergeable` and `merge_state` about it. The
+    default branch's checks are `main_checks` (each with isRequired) when given."""
     calls = []
     if reviews is None:
         reviews = [{"author": BOT, "commit": {"oid": "abc123"}}]
@@ -466,15 +469,16 @@ def ready_github(
             "headRefOid": head,
             "baseRefName": merges_into,
             "mergeable": mergeable,
+            "mergeStateStatus": merge_state,
             "commits": {"nodes": [{"commit": commit}]},
             "reviews": page(reviews, "reviews"),
             "comments": page(comments or [], "comments"),
             "reviewThreads": page([{"isResolved": r} for r in threads], "threads"),
         }
-        base = {
-            "name": "main",
-            "target": {"oid": "def", "statusCheckRollup": {"state": main}},
-        }
+        rolled = {"state": main}
+        if main_checks is not None:
+            rolled["contexts"] = {"nodes": main_checks, "pageInfo": {"hasNextPage": False}}
+        base = {"name": "main", "target": {"oid": "def", "statusCheckRollup": rolled}}
         return {"data": {"repository": {"defaultBranchRef": base, "pullRequest": pr}}}  # fmt: skip
 
     monkeypatch.setattr(board, "ready_page", fake)
@@ -495,6 +499,45 @@ def test_ready_reads_every_thread_page_and_says_what_is_not_ready(
     ready_github(monkeypatch, [True] * 5, "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7") == 0
     assert "PR 7 is ready at abc123" in capsys.readouterr().out
+
+
+def test_ready_waits_on_no_check_the_base_does_not_require(run, monkeypatch, capsys):
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", merge_state="UNSTABLE")  # a security scan failed
+    assert b(run, "ready", "7") == 0
+    assert "checks not required are failure: not waited on" in capsys.readouterr().out
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", merge_state="BLOCKED")  # a required one failed
+    assert b(run, "ready", "7") == 1
+    assert "checks failure" in capsys.readouterr().err
+
+
+def scan(required: bool, conclusion: str | None = "FAILURE", status: str = "COMPLETED") -> dict:
+    """A check run on the default branch as READY_QUERY reads it there."""
+    return {"status": status, "conclusion": conclusion, "isRequired": required}
+
+
+@pytest.mark.parametrize(
+    ("checks", "code", "says"),
+    [
+        ([scan(False), scan(True, "SUCCESS")], 0, "main: success (checks not required are failure"),
+        ([scan(True), scan(True, "SUCCESS")], 1, "main is failure"),
+        ([scan(True, None, "IN_PROGRESS")], 1, "main is pending"),
+        ([scan(True, "STALE")], 1, "main is failure"),  # GitHub gave up on it: it never passed
+        ([{"state": "ERROR", "isRequired": True}], 1, "main is failure"),  # a commit status
+        ([scan(False)], 0, "main: none"),  # nothing required: nothing waited on
+    ],
+)
+def test_ready_reads_only_the_checks_main_requires(run, monkeypatch, capsys, checks, code, says):
+    ready_github(monkeypatch, [], "SUCCESS", "FAILURE", main_checks=checks)
+    assert b(run, "ready", "7") == code
+    assert says in "".join(capsys.readouterr())
+
+
+def test_a_stacked_pr_reads_main_whole(run, monkeypatch, capsys):
+    """isRequired answers for the PR's own base: for a PR stacked on another branch it says nothing
+    about what main requires, so main's checks are read whole."""
+    ready_github(monkeypatch, [], "SUCCESS", "FAILURE", main_checks=[scan(False)], merges_into="parent")
+    assert b(run, "ready", "7") == 1
+    assert "main is failure" in capsys.readouterr().err
 
 
 LINK = {"author": {"login": "tracker", "__typename": "Bot"}, "body": "Linked to ENG-1"}
@@ -723,9 +766,13 @@ def test_ready_says_when_the_pr_conflicts_with_its_base(
         ((check_run(conclusion="NEUTRAL", title="Rate limited"),), "review-bot: Rate limited"),
         ((check_run(conclusion="SKIPPED", title="No credits"),), "review-bot: No credits"),
         ((check_run(conclusion="SKIPPED", name="deep"), check_run(conclusion="NEUTRAL", title="Rate limited")), "review-bot: Rate limited, deep"),  # fmt: skip
+        ((check_run(conclusion="FAILURE", title="Quota exceeded"),), "review-bot: Quota exceeded"),
+        ((check_run(conclusion="SKIPPED", name="again"), check_run(conclusion="FAILURE", title="Quota exceeded")), "review-bot: Quota exceeded, again"),  # fmt: skip
+        # a failed run never holds a PR, beside a passing one too: its security review ran out of quota
+        ((check_run(conclusion="SUCCESS", name="code"), check_run(conclusion="FAILURE", title="Quota exceeded")), "review-bot: Quota exceeded, code"),  # fmt: skip
     ],
 )
-def test_ready_does_not_wait_for_a_bot_whose_runs_all_ended_skipped_or_neutral(
+def test_ready_does_not_wait_for_a_bot_whose_runs_ended_failed_or_without_a_pass(
     run, monkeypatch, capsys, runs, says
 ):
     reviews = EARLIER + [{"author": SECOND, "commit": {"oid": "abc123"}}]  # another bot reviewed the head
@@ -764,24 +811,19 @@ def declined_both(monkeypatch) -> None:
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews, suites=head)
 
 
-def test_ready_refuses_a_head_no_bot_reviewed_and_names_each_bot_that_declined(run, monkeypatch, capsys):
+def test_ready_does_not_wait_when_every_bot_declined(run, monkeypatch, capsys):
     declined_both(monkeypatch)
-    assert b(run, "ready", "7") == 1
-    out, err = capsys.readouterr()
-    assert "review-bot did not review: Rate limited" in err
-    assert "second-bot did not review: No credits" in err
-    assert "  did not review:" not in out
-
-
-def test_ready_without_clears_the_decline_of_each_bot_it_names(run, monkeypatch, capsys):
-    declined_both(monkeypatch)
-    assert b(run, "ready", "7", "--without", "review-bot") == 1  # only one of the two is named
-    err = capsys.readouterr().err
-    assert "second-bot did not review: No credits" in err and "review-bot did not review" not in err
-    declined_both(monkeypatch)
-    assert b(run, "ready", "7", "--without", "review-bot", "--without", "second-bot") == 0
+    assert b(run, "ready", "7") == 0  # out of quota is the usual case, and waiting cannot change it
     out = capsys.readouterr().out
-    assert "not waited on: review-bot" in out and "not waited on: second-bot" in out
+    assert "did not review: review-bot: Rate limited; second-bot: No credits" in out
+
+
+def test_ready_without_names_a_declined_bot_as_not_waited_on(run, monkeypatch, capsys):
+    declined_both(monkeypatch)
+    assert b(run, "ready", "7", "--without", "review-bot") == 0
+    out = capsys.readouterr().out
+    assert "not waited on: review-bot" in out and "did not review: second-bot: No credits" in out
+    assert "did not review: review-bot" not in out
 
 
 def test_ready_without_clears_no_review_bot_for_a_bot_that_only_commented(run, monkeypatch, capsys):
@@ -810,11 +852,19 @@ def test_ready_still_counts_a_bot_with_a_run_that_passed_as_a_clean_pass(run, mo
     assert "did not review" not in capsys.readouterr().out
 
 
-def test_ready_still_waits_for_a_bot_with_a_failed_run_beside_a_skipped_one(run, monkeypatch, capsys):
+def test_ready_does_not_wait_for_a_bot_whose_review_run_failed(run, monkeypatch, capsys):
     head = [suite(1, "FAILURE", runs=(check_run(conclusion="SKIPPED", name="again"), check_run(conclusion="FAILURE")))]  # fmt: skip
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=head, past={"old": [suite(1)]})  # fmt: skip
+    assert b(run, "ready", "7") == 0
+    assert "did not review: review-bot" in capsys.readouterr().out
+
+
+def test_ready_still_waits_for_a_bot_whose_run_is_going_beside_a_failed_one(run, monkeypatch, capsys):
+    going = check_run(conclusion=None, status="IN_PROGRESS", name="deep")
+    head = [suite(1, None, runs=(going, check_run(conclusion="FAILURE")))]
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=head, past={"old": [suite(1)]})  # fmt: skip
     assert b(run, "ready", "7") == 1
-    assert "unfinished or failed" in capsys.readouterr().err
+    assert "review-bot deep is in_progress" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("status", ["QUEUED", "IN_PROGRESS"])

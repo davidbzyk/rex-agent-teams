@@ -82,8 +82,9 @@ member or collaborator) whose head GitHub has finished with (every check done an
 reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
 ticket stays on the page, marked "on no ticket: not told". A review bot that never reviews holds a PR
-up for twenty minutes at most, a bot with no review summary whose checks at the head all ended skipped or
-neutral holds nothing up once another bot reviewed, and a repo with no checks holds it up for five. Only a
+up for twenty minutes at most, a bot with no review summary whose checks at the head all ended, with one
+failed or none passed (out of quota, most often), holds nothing up, and a repo with no checks
+holds it up for five. Only a
 PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
@@ -101,7 +102,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 1. Read the whole diff yourself.
 2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
    now.
-3. `board ready <pr>`: the head, every review thread, every check, and `main` green.
+3. `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
+   the branch does not require (Aikido, a review bot's check) never holds a merge.
 4. `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. A PR pushed with `--no-verify` is tested at its head first.

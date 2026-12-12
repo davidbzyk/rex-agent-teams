@@ -234,6 +234,22 @@ def test_an_unknown_conflict_is_asked_about_again(run, monkeypatch):
     assert got == "2 open review threads, a conflict with its base, failing checks"
 
 
+@pytest.mark.parametrize(("merge_state", "needs"), [("UNSTABLE", None), ("BLOCKED", "failing checks")])
+def test_a_failing_check_the_base_does_not_require_is_not_the_seats_to_fix(
+    monkeypatch, merge_state, needs
+):
+    def github(variables, cwd, repo, query):
+        if query == board.THREADS:
+            page = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+            return {"data": {"repository": {"pullRequest": {"reviewThreads": page}}}}
+        pr = {"state": "OPEN", "mergeable": "MERGEABLE", "mergeStateStatus": merge_state,
+              "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}}  # fmt: skip
+        return {"data": {"repository": {"pullRequest": pr}}}
+
+    monkeypatch.setattr(board, "gh_graphql", github)
+    assert PR_NEEDS({"pr": 7}, None) == needs
+
+
 # -------------------------------------------------------------------------------- a real run, servers
 
 
