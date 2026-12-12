@@ -9,6 +9,6 @@ mcp=$(jq --arg u "$url" '.mcpServers.docker = {type: "http", url: $u}' ~/.claude
     printf '%s\n' "$mcp" > ~/.claude.json || echo "lane-mcp: Claude seats have no MCP servers" >&2
 codex mcp add docker --url "$url" >/dev/null 2>&1 || echo "lane-mcp: Codex seats have no MCP servers" >&2
 agy mcp add docker "$url" >/dev/null 2>&1 || echo "lane-mcp: Antigravity seats have no MCP servers" >&2
-grok mcp add --scope user docker "$url" >/dev/null 2>&1 || echo "lane-mcp: Grok seats have no MCP servers" >&2
+grok mcp add --scope user --transport http docker "$url" >/dev/null 2>&1 || echo "lane-mcp: Grok seats have no MCP servers" >&2
 pi mcp add docker --url "$url" >/dev/null 2>&1 || echo "lane-mcp: pi seats have no MCP servers" >&2
 exit 0

@@ -1362,4 +1362,5 @@ def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken):
     calls = said.read_text().splitlines()
     assert [c.split()[0] for c in calls] == list(SEAT_CLIS)
     assert all(GATEWAY in c and " mcp add " in f" {c} " for c in calls)
+    assert "--transport http" in next(c for c in calls if c.startswith("grok "))  # whatever Grok's default
     assert ("Antigravity seats have no MCP servers" in run.stderr) == (broken == "agy")
