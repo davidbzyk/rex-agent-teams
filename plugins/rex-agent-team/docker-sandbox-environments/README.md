@@ -58,7 +58,7 @@ Everything about your build is in `.env`, which git ignores. Only `LANE_REPO` an
 | Tools every seat has, whatever its CLI, once connected at agentic-platform.docker.com/mcp | `LANE_MCP=linear,notion` ([Linear](docs/starting.md#while-it-runs)) |
 | Hosts the team may ssh to, such as a build machine on the proxy's network | `LANE_SSH_HOSTS="build-box"`, by their names in your `~/.ssh/config` ([keys](docs/starting.md#keys)) |
 
-GitHub needs no setting: `./secrets` uses your `gh` sign-in. Nor does Linear: its sign-in stays in Docker's MCP gateway, and `lane-start` gives the gateway to every seat's CLI. A CLI that refuses it is named and the lane still starts. A template built before this needs `./build && ./lane upload`.
+GitHub needs no setting: `./secrets` uses your `gh` sign-in. Nor does Linear's sign-in: connect it once on Docker's MCP page and put `LANE_MCP=linear` in `.env` (empty means no tracker tools). The sign-in stays in Docker's MCP gateway, and `lane-start` gives the gateway to every seat's CLI. A CLI that refuses it is named and the lane still starts. A template built before this needs `./build && ./lane upload`.
 
 **Python:** the team's own scripts need 3.14, which Docker's image has. If your repo has a `uv.lock`, its code runs on the version it asks for, which `uv` installs.
 
