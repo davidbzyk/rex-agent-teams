@@ -34,7 +34,8 @@ Each item here cost a seat a turn or more in an earlier run.
   command `push_check`; `board take` prints it).
 - List environment variable names only, never values (`env | cut -d= -f1`).
 - Put long work in the background and end your turn; never poll or sleep.
-- A question you have a recommendation for: take the pick, `board note ID "decided: <question>; picked
+- A design question or a vague ticket goes to research (the context-check skill, step 5). An obvious
+  question you have a recommendation for: take the pick, `board note ID "decided: <question>; picked
   <x> because <why>"`, and keep working; the user reverses it on the ticket if they want. Only an action
   that needs their yes waits on them (`board block ID "<question>" --human`, plus `--keep` when you can
   work around it meanwhile).

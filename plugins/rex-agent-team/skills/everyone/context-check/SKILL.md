@@ -15,10 +15,17 @@ approval, and planning blind is a deduction (`no-context`).
 3. **The code:** everything that reads or writes what you're changing.
 4. **What really happens now:** a log line or a read-only count. If you have no access, ask for the
    number.
-5. **What's undecided:** anything the user would see or choose. Decide it now: take your
-   recommendation and write it on the ticket (`board note <ticket> "decided: <question>; options;
-   picked <x> because <why>"`), where the user can reverse it. Only an action that needs their yes
-   waits: `board block <ticket> "<question; options; your recommendation>" --human`.
+5. **What's undecided:** anything the user would see or choose, and every design question. Sort each:
+   - **One the architecture already established answers** (the repo's ADRs, how the code already
+     does the same thing): decide it by common sense along those patterns, and write it on the ticket
+     (`board note <ticket> "decided: <question>; options; picked <x> because <why>"`), where the user
+     can reverse it.
+   - **A vague ticket, or a design or architecture question the code does not settle:** neither guess
+     nor ask the user. Write it as one research prompt (research-brief's
+     `references/research-prompt/SKILL.md`) and send it to the orchestrator, which puts it on a
+     research ticket for the seat best graded at research. Its verdict answers the question.
+   - **An action that needs the user's yes** (production, deleting data) is the only one that waits
+     on them: `board block <ticket> "<question; options; your recommendation>" --human`.
 6. **What this waits on:** research or a PR that isn't finished means don't plan yet.
 
 **While reading:** search first, then read the part you need. Write what you learn in the plan file.
