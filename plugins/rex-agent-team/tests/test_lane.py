@@ -381,6 +381,9 @@ def test_a_lane_gets_a_key_of_its_own_on_each_host_it_may_reach(tmp_path):
     assert run.returncode == 0, run.stderr
     mine, lane = keys.read_text().splitlines()
     assert mine == "ssh-ed25519 AAAA mine" and lane.endswith(" rex-lane-sbx_1")
+    until, lane = lane.split(" ", 1)  # the host stops taking it by itself, past Docker's 24 hours
+    left = datetime.strptime(until, 'expiry-time="%Y%m%d%H%M%SZ"').replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)
+    assert timedelta(hours=24) < left <= timedelta(hours=25)
     with tarfile.open(tmp_path / "sent") as tar:
         got = {m.name: tar.extractfile(m).read().decode() for m in tar if m.isfile()}
     assert got["hosts"] == "build\n"
