@@ -344,11 +344,12 @@ case "${1-}" in
         setup
         psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
             sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
-        # Your browser sign-ins in local/, for every seat's lane-browser (sandbox.md): each on a pipe, readable by the
-        # lane's user alone, and never in the image.
+        # Your browser sign-ins, for every seat's lane-browser (sandbox.md): a fresh one for this lane from your own
+        # local/sign-in, or else the one saved in local/; each on a pipe, readable by the lane's user alone, never in the image.
         for f in auth-admin auth-user; do
-            [[ ! -f $here/local/$f.json ]] ||
-                sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json && echo "$0.json is in, for lane-browser"' "$f" < "$here/local/$f.json"
+            state=$([[ -x $here/local/sign-in ]] && "$here/local/sign-in" "$f") || state=$(cat "$here/local/$f.json" 2>/dev/null) || continue
+            printf '%s\n' "$state" |
+                sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json && echo "$0.json is in, for lane-browser"' "$f"
         done
         grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.

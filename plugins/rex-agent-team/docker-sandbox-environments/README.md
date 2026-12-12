@@ -79,7 +79,7 @@ PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 open --headed https:/
 PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 state-save local/auth-admin.json
 ```
 
-The same with `user` and `local/auth-user.json`. `local/` stays out of git. Every `./lane up` puts both in the lane's home folder, readable by its user alone, before any seat starts; they never go in the image. Each file is a live session that any seat can use, and some sites tie a session to the machine or address that made it. A lane's save never takes them.
+The same with `user` and `local/auth-user.json`. `local/` stays out of git. Every `./lane up` puts both in the lane's home folder, readable by its user alone, before any seat starts; they never go in the image. Each file is a live session that any seat can use, and some sites tie a session to the machine or address that made it. A lane's save never takes them. Lanes that start from one saved file share its session, and a site that accepts each refresh token once signs out every other copy, yours included, the first time one lane refreshes. To give each lane a session of its own, write an executable `local/sign-in` ([Making it yours](docs/starting.md#making-it-yours)): it runs on your Mac, so the password it signs in with never goes into a lane.
 
 **Context:** Claude Code and Pi seats compact their conversation at about 400k tokens and Antigravity seats at 800k, not near the end of a 1M window. Claude Code reads `autoCompactWindow` in `home/.claude/settings.json`, Pi reads `compaction.modelOverrides` in `home/.pi/agent/settings.json`, and Antigravity reads `AGY_CLI_AUTO_COMPACT_OVERRIDE` from the image. Codex and Grok compact on their own, earlier. A change reaches lanes after `./build` and `./lane upload`.
 

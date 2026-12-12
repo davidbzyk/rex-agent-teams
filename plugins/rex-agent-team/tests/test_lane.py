@@ -608,6 +608,20 @@ def test_the_browser_sign_ins_in_local_go_in_before_the_team_starts(tmp_path, sa
     assert did.index('cat > ~/"$0".json') < did.index("lane-start")
 
 
+def test_a_local_sign_in_gives_each_lane_a_fresh_session_and_the_saved_one_stands_in(tmp_path):
+    (tmp_path / "local").mkdir()
+    for name in ("auth-admin", "auth-user"):
+        (tmp_path / "local" / f"{name}.json").write_text(f'{{"session": "saved {name}"}}\n')
+    sign_in = tmp_path / "local" / "sign-in"
+    sign_in.write_text('#!/bin/sh\n[ "$1" = auth-user ] || exit 1\necho \'{"session": "fresh\' "$1\\"}"\n')
+    sign_in.chmod(0o755)
+    did, run = up(tmp_path, "LANE_REPO=o/r\n")
+    assert run.returncode == 0, run.stderr
+    went = [c for c in did.split("\n> ") if 'cat > ~/"$0".json' in c]
+    assert '"session": "saved auth-admin"' in went[0] and "fresh" not in went[0]
+    assert '"session": "fresh auth-user"' in went[1] and "saved" not in went[1]
+
+
 def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
     (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
     env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql', board="exit 0")
