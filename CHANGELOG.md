@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A lane's save stops Codex seats for good. Codex's launcher makes its own `/proc/<pid>/environ` unreadable, so the save could not see it was a seat's and left it running; the launcher started its child again, which went on writing its session log, so the copy did not match its checksums and the lane was not deleted. The save now also stops each unreadable parent of a seat's process.
 - Cloud lane images ship Bun 1.4.5. `lane-ready` provisions exact Bun pins, installs Bun tool packages through their own setup scripts and checks their install receipts offline. Corepack enables pnpm on demand for checkouts that pin it or use it to prepare a legacy tool.
 - Antigravity and Grok seats now have secrets hidden in what a tool gives back, as Claude Code seats do: Antigravity 1.5.29 gives a hook the result and takes a replacement (`overwriteResult`), now for every tool, not only commands; Grok's hook already sent one back, which Grok 2.0.15 applies. A Grok seat is also told who it is: Grok passes on nothing a start hook says, so `team_after.py` gives it the start message with its first tool's result. Tried in real Grok and Antigravity sessions.
 - Roster C for cloud lanes: `rosters/c.json` puts a Codex orchestrator on GPT-6.3 Astra (high effort) over roster A's seats, started with `LANE_ROSTER=c ./lane up <name>`. A new lane name gives it its own VM, board database and clone. No new build needed.
