@@ -67,8 +67,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   handoff one line on a ticket (its state, what's left, the next step), shown under it. With no
           ticket it prints the text for the project's "Pick up here" issue and names the started
           tickets with no line; with --seat, that seat's history in this run.
-  left    what stops the team from ending: a PR not merged (or its merge not recorded with
-          `outcome`), a ticket still taken, a started ticket with no handoff line. It exits 1 while
+  left    what stops the team from ending: a merged PR with no `outcome`, a ticket still taken, a
+          started ticket with no handoff line (a PR still open needs only its ticket's handoff). It exits 1 while
           any is left, so a cloud lane's `lane-done` refuses to end the lane. A handoff written before
           the ticket was last taken does not count, nor a done ticket whose PR GitHub still shows open.
           --end, run by `lane-done`, checks under the board lock and, when nothing is left, closes the
@@ -2391,10 +2391,10 @@ def run_attempts(events: list[dict[str, Any]], run_id: str | None) -> tuple[set[
 
 
 def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
-    """What stops the team from ending, one line each, among this run's tickets: an unmerged PR on
-    a ticket not done, a done ticket whose PR GitHub still shows open (or cannot show), a ticket
-    still taken, and a started ticket that is neither done nor merged and has no handoff for its
-    latest attempt. A ticket reopened after its merge is not merged work: only one in review with
+    """What stops the team from ending, one line each, among this run's tickets: a done ticket whose
+    PR GitHub still shows open (or cannot show), a ticket still taken, and a started ticket that is
+    neither done nor merged and has no handoff for its latest attempt. A PR still open is no reason
+    by itself: the ticket's handoff carries it on. A ticket reopened after its merge is not merged work: only one in review with
     its PR merged is."""
     mine, handed = run_attempts(events, store.store_for(run).run_id)
     tickets = fold(events)
@@ -2409,12 +2409,8 @@ def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
                 }.get(str(state), "could not be read from GitHub though the ticket is done")
                 out.append(f"PR {t['pr']} ({t['id']}) {why}")
             continue
-        if t["pr"] and not merged_pr(t):
-            out.append(
-                f"PR {t['pr']} ({t['id']}) has no merge recorded: once it merges, `board outcome {t['id']}` "
-                f"(merging alone does not clear it); or close the PR and `board done {t['id']}`"
-            )
-        elif t["state"] == "taken":
+        # A PR still open does not stop the end: its handoff (asked for below) carries it on from the tracker.
+        if t["state"] == "taken":
             out.append(f"{t['id']} is taken by {t['seat']}: put it back, drop it or block it")
         merged = t["state"] == "review" and merged_pr(t)
         if (t["owner"] or t["state"] != "open") and t["id"] not in handed and not merged:

@@ -1752,12 +1752,14 @@ def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypat
     capsys.readouterr()
     assert b(run, "left") == 1
     out = capsys.readouterr().out
-    assert "PR 11 (T2) has no merge recorded" in out and "T3 is taken by agent1" in out
+    assert "T3 is taken by agent1" in out and "PR 11" not in out  # an open PR needs only its handoff
     assert "T2 has no handoff" in out and "T3 has no handoff" in out
     assert "T1" not in out and "T4" not in out  # merged and recorded; never started
     b(run, "drop", "T3", "out of time", "--seat", "agent1")
     b(run, "handoff", "T2", "blocked; ruling; rerun review", "--seat", "agent4")
     b(run, "handoff", "T3", "red test; the fix; next seat", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 0  # PR 11 still open, carried on by T2's handoff
     b(run, "done", "T2", "PR closed", "--seat", "user")  # the person may close it unrun
     capsys.readouterr()
     assert b(run, "left") == 0
