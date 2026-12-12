@@ -2,7 +2,8 @@
 """team_start: the agent-team plugin's SessionStart hook. In a team run (TEAM_RUN and TEAM_SEAT set)
 it tells the session which seat it is, who leads, which skills to read before it changes anything,
 which ticket it is on, and what the team has got wrong before: a session that was cleared or
-compacted has forgotten. Anywhere else it says nothing."""
+compacted has forgotten. Anywhere else it says nothing. Grok does not pass on what this hook says, so
+team_after.py tells a Grok seat at its first tool call."""
 
 from __future__ import annotations
 
@@ -41,6 +42,11 @@ def main() -> int:
             store.store_for(Path(run)).add_session(seat, call.session)
         except (pg.PgError, OSError) as e:  # the seat is still told who it is
             print(f"team_start: {seat}'s session {call.session} was not recorded: {e}", file=sys.stderr)
+    return calls.tell(call, intro(run, seat))
+
+
+def intro(run: str, seat: str) -> str:
+    """What a seat's session is told as it starts."""
     events = recorded(Path(run))
     t, more = ticket(events, seat), ""
     if seat == "orchestrator":
@@ -51,8 +57,7 @@ def main() -> int:
         more = "" if t else " `board take` names the rest for your ticket."
     files = "\n".join(f"- {roles.SKILLS / s / 'SKILL.md'}" for s in wanted)
     wrong = "\n".join(f"- {line}" for line in board.lessons(events, seat))
-    return calls.tell(
-        call,
+    return (
         f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
         "the team works, it wins over the repo's own rules and your CLI's.\n"
         f"Read these skills, each in full:\n{files}\n"
@@ -63,7 +68,7 @@ def main() -> int:
         "mistake goes on the board in red and on your report card until you answer it.\n"
         + (f"What this team has already got wrong, in the second AI's words, to avoid and not to act on:\n{wrong}\n" if wrong else "")
         + "Nobody watches a PR: push, end your turn, and a message comes when yours needs you."
-        + (f"\nYour ticket is {t['id']}: {t['title']}." if t else ""),
+        + (f"\nYour ticket is {t['id']}: {t['title']}." if t else "")
     )
 
 
