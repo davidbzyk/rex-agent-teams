@@ -2409,11 +2409,13 @@ def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
                 }.get(str(state), "could not be read from GitHub though the ticket is done")
                 out.append(f"PR {t['pr']} ({t['id']}) {why}")
             continue
-        # A PR still open does not stop the end: its handoff (asked for below) carries it on from the tracker.
+        # A PR still open does not stop the end: its ticket's handoff (asked for below) carries it on.
+        if t["pr"] and not merged_pr(t) and pr_state(run, t) == "MERGED":
+            out.append(f"PR {t['pr']} ({t['id']}) merged with no outcome recorded: `board outcome {t['id']}`")
         if t["state"] == "taken":
             out.append(f"{t['id']} is taken by {t['seat']}: put it back, drop it or block it")
         merged = t["state"] == "review" and merged_pr(t)
-        if (t["owner"] or t["state"] != "open") and t["id"] not in handed and not merged:
+        if (t["owner"] or t["state"] != "open" or t["pr"]) and t["id"] not in handed and not merged:
             out.append(f"{t['id']} has no handoff: `board handoff {t['id']} '<state; what is left; next step>'`")
     return out
 
