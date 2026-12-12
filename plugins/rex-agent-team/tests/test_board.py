@@ -1971,6 +1971,10 @@ def test_show_with_an_id_prints_one_ticket_and_without_one_the_board(run, capsys
     assert "**T2**" not in out
     assert b(run, "show", "T1", "--json") == 0
     assert json.loads(capsys.readouterr().out)["id"] == "T1"
+    with (run / "tickets.jsonl").open("a") as f:
+        f.write("{not json\n")
+    assert b(run, "show", "T1") == 0
+    assert "1 unreadable lines in tickets.jsonl" in capsys.readouterr().err
     assert b(run, "show") == 0
     assert "**T2** two" in capsys.readouterr().out
 
@@ -1989,6 +1993,9 @@ def test_ready_refuses_a_real_run_at_an_older_head(run, monkeypatch, capsys):
     capsys.readouterr()
     assert b(run, "ready", "7") == 1
     assert "real run on def4567890, PR head abc1234567: run it again on the PR head" in capsys.readouterr().err
+    board.change(run, lambda _: [board.event("agent1", "ran", "T1", text="ran `true`: exit 0", code=0, head="abc1234567cd", dirty=True)])
+    assert b(run, "ready", "7") == 1
+    assert "real run on uncommitted changes" in capsys.readouterr().err
     board.change(run, lambda _: [board.event("agent1", "ran", "T1", text="ran `true`: exit 0", code=0, head="abc1234567cd")])
     assert b(run, "ready", "7") == 0
 
@@ -2003,7 +2010,10 @@ def test_a_real_run_records_the_commit_it_started_on(run, tmp_path):
     b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
     assert b(run, "--seat", "agent1", "ran", "T1", "git -c user.name=t -c user.email=t@t commit -q --allow-empty -m two") == 0
-    assert tickets(run)["T1"]["ran"]["head"] == before
+    assert tickets(run)["T1"]["ran"]["head"] == before and not tickets(run)["T1"]["ran"].get("dirty")
+    (wt / "edit.py").write_text("x = 1\n")
+    assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0
+    assert tickets(run)["T1"]["ran"]["dirty"]  # it ran an edit no commit holds
 
 
 def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_the_seat(run, tmp_path, monkeypatch, capsys):

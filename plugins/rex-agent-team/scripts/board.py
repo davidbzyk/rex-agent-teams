@@ -1613,12 +1613,13 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     if args.bg:
         return ran_in_background(run, seat, t["id"], argv)
     head = ask(["git", "-C", where_, "rev-parse", "HEAD"])  # the commit it ran on: a commit made meanwhile is not run
+    dirty = bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
     try:  # pipefail: `tests | tail` failed when the tests did
         code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
     text = f"ran `{' '.join(line.split())}`: exit {code}"
-    e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip())
+    e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip(), dirty=dirty)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         now = ticket(tickets, args.id)
@@ -3019,6 +3020,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     ran_head = (t["ran"] or {}).get("head") if t else None
     if ran_head and ran_head != p["headRefOid"]:
         nots.append(f"real run on {ran_head[:10]}, PR head {p['headRefOid'][:10]}: run it again on the PR head")
+    elif ran_head and t["ran"].get("dirty"):
+        nots.append("real run on uncommitted changes: commit and push them, or run it again on a clean worktree")
     if main_state not in ("SUCCESS", "none"):
         nots.append(f"{base.get('name') or 'the default branch'} is {main_state.lower()}")
     here = str(r.get("nameWithOwner") or "").lower()  # the repo gh read: PR numbers repeat across repos
@@ -4071,6 +4074,8 @@ def cmd_show(run: Path, args: argparse.Namespace) -> int:
     """`show` prints the board; `show ID` one ticket: its row, its notes and its handoff."""
     events, bad = read_events(run)
     tickets = fold(events)
+    if bad:  # what is shown may be missing what those lines held
+        print(f"{bad} unreadable lines in tickets.jsonl", file=sys.stderr)
     if getattr(args, "id", None):
         t = ticket(tickets, args.id)
         if args.json:
@@ -4094,8 +4099,6 @@ def cmd_show(run: Path, args: argparse.Namespace) -> int:
         return 0
     v = board_view(run, events)
     print(render_md(v), end="")
-    if bad:
-        print(f"\n{bad} unreadable lines in tickets.jsonl", file=sys.stderr)
     return 0
 
 
