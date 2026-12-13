@@ -1191,7 +1191,7 @@ def cmd_assign(
     try:
         if not given:
             t = board.may_take(run, agent.tab, args.id, tickets, args.outside_merged)
-            board.before_take(run, agent.tab, t)
+        board.before_take(run, agent.tab, t)  # its own PR comes first, reassigned or not
     except board.Refused as e:
         raise Refused(str(e))
     except board.BoardError as e:

@@ -384,6 +384,21 @@ def test_assign_delivers_a_ticket_reassigned_to_the_seat_with_no_take(env, capsy
     assert "board take" not in text
 
 
+def test_assign_holds_back_a_reassigned_ticket_while_the_seats_own_pr_needs_work(env, capsys, ticket, monkeypatch):
+    import board
+
+    assert ticket("--seat", "orchestrator", "reassign", "T1", "opus1", "codex1 is stuck") == 0
+    status(env, B["opus1"], "idle")
+
+    def own_pr_first(run, seat, t, hold=True):
+        raise board.Refused("PR 9 (T9) is opus1's and has a failed check: finish it before another ticket")
+
+    monkeypatch.setattr(board, "before_take", own_pr_first)
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert "finish it before another ticket" in capsys.readouterr().err
+    assert typed(env) == [] and inbox.claim(env.run, "opus1") == []
+
+
 def test_assign_still_refuses_a_ticket_the_seat_took_itself(env, capsys, ticket):
     ticket("--seat", "opus1", "take", "T1")
     status(env, B["opus1"], "idle")
