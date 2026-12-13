@@ -1338,3 +1338,25 @@ def test_a_busy_pi_seat_is_held_or_refused_not_typed_into(env, capsys):
     pane(env, "%35", "out\n> \n")  # idle again: it is sent
     assert team(env, "send", "agent12", "hello", "--held") == 0
     assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] hello", "Enter"]
+
+
+AGY_BOX = "output\n" + "─" * 40 + "\n > {}\n" + "─" * 40 + "\n ? for shortcuts\n"
+
+
+def test_an_idle_agy_prompt_holding_a_draft_is_not_typed_into_and_the_message_is_held(env, capsys):
+    target = ht.load_roster(env.run / "agents.json").find("agent7").target
+    pane(env, target, AGY_BOX.format("you need my"))
+    assert team(env, "send", "agent7", "plan ready T1", "--force") == 0
+    assert "held: agent7 has a draft in its prompt" in capsys.readouterr().out
+    assert keys(env) == []
+    assert [json.loads(p.read_text())["text"] for p in (env.run / ht.WHEN_IDLE).glob("agent7/*.json")] == ["plan ready T1"]
+    assert team(env, "send", "agent7", "plan ready T1", "--held") == 1  # the minder's: stays held
+
+
+def test_an_empty_agy_prompt_is_typed_into(env):
+    target = ht.load_roster(env.run / "agents.json").find("agent7").target
+    pane(env, target, AGY_BOX.format(""))
+    assert ht.EMPTY_AGY.search("\n".join(ht.nonblank(AGY_BOX.format(""))))
+    assert team(env, "send", "agent7", "plan ready T1") == 0
+    assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] plan ready T1", "Enter"]
+    assert not (env.run / ht.WHEN_IDLE).exists()

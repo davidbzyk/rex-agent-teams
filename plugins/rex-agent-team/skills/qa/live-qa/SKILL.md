@@ -21,6 +21,13 @@ there is no code and no PR.
    couldn't check.
 6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open; a missing
    prerequisite or a check you could not run blocks it.
+7. **Keep it isolated.** A login or key a check needs goes in the ticket's scratch, through the CLI's
+   own config-home variable; check where it wrote before the first call. Before the one allowed paid
+   call, apply every header or flag the tool's help says the check needs.
+8. **Report raw.** Each pass/fail field as the tool printed it, beside the value the spec expects.
+9. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec
+   stands, answer with `board answer N` and the spec line.
+10. **Write the result on the tracker issue yourself.**
 
 ## The orchestrator
 

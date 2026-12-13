@@ -12,6 +12,8 @@
   board.py [--run RUN_DIR] done ID [NOTE]
   board.py [--run RUN_DIR] reopen ID WHY [--defect]
   board.py [--run RUN_DIR] ran [--bg] ID COMMAND...
+  board.py [--run RUN_DIR] bg ID -- COMMAND...
+  board.py [--run RUN_DIR] scratch-rm ID
   board.py [--run RUN_DIR] norun ID WHY
   board.py [--run RUN_DIR] hold SEAT WHY
   board.py [--run RUN_DIR] release SEAT WHY
@@ -113,6 +115,12 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   ready   reads PR's head, its unresolved review threads (every page), the checks at its head and
           the default branch's checks from GitHub; exit 1 when any is not ready or the PR's ticket
           is stopped. A seat pastes its output into its ready message.
+  bg      runs any command (a push, a review, tests) detached in the ticket's worktree, its output
+          in RUN/ran/ID-bg-<UTC>.log, and messages the seat its exit code when it ends; no `ran` is
+          recorded. scratch-rm deletes $HOME/.cache/ID, ID a ticket on the board in its exact case.
+A note, handoff, block or answer over 300 characters is kept whole in RUN/notes/ID-<UTC>.md, and its
+row holds the first 240 characters and that path. take refuses a ticket carried from an earlier run
+whose spec or worktree is gone.
 put, drop and block need the holder, `orchestrator` or the person; done and reopen need the seat
 that last held it, `orchestrator` or the person. When RUN_DIR/agents.json exists, --seat must be
 one of its tabs (or orchestrator or the person), and take records the seat's model there, so scores follow the
@@ -972,6 +980,26 @@ def one_line(text: str | None, what: str, limit: int = 300) -> str:
     return text
 
 
+LONG = 300  # past this a note's full text goes to a file
+HEAD = 240  # what the row keeps of such a note
+
+
+def kept(run: Path, text: str | None, what: str, tid: str) -> str:
+    """`one_line`, except that a line over LONG characters is written whole to RUN/notes/ID-<UTC>.md
+    and the row keeps its first HEAD characters and that file's path."""
+    text = one_line(text, what, sys.maxsize)
+    if len(text) <= LONG:
+        return text
+    notes = run / "notes"
+    try:
+        notes.mkdir(parents=True, exist_ok=True)
+        path = notes / f"{tid}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.md"
+        path.write_text(text + "\n")
+    except OSError as e:
+        raise BoardError(f"cannot keep the {what}'s full text: {e.strerror}")
+    return f"{text[:HEAD]} … full text: {path}"
+
+
 def seat_of(args: argparse.Namespace, run: Path) -> str:
     seat = (args.seat or os.environ.get("TEAM_SEAT") or "").strip()
     if not seat:
@@ -1420,6 +1448,8 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
     if want and want["state"] == "taken" and want["seat"] == seat:  # it has it already: what take prints
         return print_taken(run, seat, want["id"])
     before_take(run, seat, want)
+    mine = store.store_for(run).run_id
+    carried = {e["id"] for e in read_events(run)[0] if e["op"] == "add" and not ours(e, mine)}
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         free_seat(seat, tickets)
@@ -1438,6 +1468,11 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
                 )
             if want and want["pr"] and t["id"] != want["id"]:  # the gate let it by for that PR only
                 raise Refused("the board changed while you took a ticket: run `board take` again")
+        if t["id"] in carried and any(t[k] and not Path(t[k]).exists() for k in ("spec", "worktree")):
+            raise Refused(
+                f"{t['id']} was carried from an earlier run and its spec/worktree is gone:"
+                " ask the orchestrator to close or re-spec it"
+            )
         return [event(seat, "take", t["id"], model=model)]
 
     return print_taken(run, seat, change(run, build)[0]["id"])
@@ -1554,7 +1589,7 @@ def cmd_comments(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    text = one_line(args.text, "note")
+    text = kept(run, args.text, "note", args.id)
     fields = where(args) | {"class": step_class(run, args.cls)}
     held = ticket(tickets_now(run), args.id)
     # moves it to review, as `put` does, when its holder or a chief says so; anyone else only notes
@@ -1632,19 +1667,41 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     return 0 if code == 0 else 1
 
 
-def ran_in_background(run: Path, seat: str, tid: str, argv: list[str]) -> int:
+def cmd_bg(run: Path, args: argparse.Namespace) -> int:
+    """`bg ID COMMAND...`: run anything (a push, a review, tests) detached in the ticket's worktree,
+    with no `ran` record; the seat gets a message with its exit code and log when it ends."""
+    seat = seat_of(args, run)
+    t = ticket(tickets_now(run), args.id)
+    argv = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not argv:
+        raise BoardError("say what to run: board bg ID -- COMMAND...")
+    where_ = workdir(t)
+    if where_ is None:
+        raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
+    return ran_in_background(run, seat, t["id"], argv, where_)
+
+
+def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str | None = None) -> int:
     """`ran --bg`: the same `ran`, detached, its output in RUN/ran/ID-<UTC>.log; when it ends, the seat
-    gets a message saying whether it passed, and the log, so it ends its turn instead of polling."""
+    gets a message saying whether it passed, and the log, so it ends its turn instead of polling.
+    `bg`, a worktree: `board bg`, the command run there as it is, with no `ran` record, its log
+    RUN/ran/ID-bg-<UTC>.log, and the message names its exit code."""
     logs = run / "ran"
     logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")  # one log per launch, even two in a second
-    log = logs / f"{tid}-{stamp}.log"
+    log = logs / f"{tid}-{'bg-' if bg else ''}{stamp}.log"
     here = Path(__file__).resolve().parent
-    ran = [sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv]
     send = [sys.executable, str(here / "team.py"), "--run", str(run), "send", seat, "--when-idle", "--from", "board"]
-    said = shlex.quote(f"{tid}: the real run ") + '"$how"' + shlex.quote(f" — log {log}")
-    how = "how=passed; [[ $code == 0 ]] || how='did not pass, or was not recorded: the log says which'"
-    line = f"{shlex.join(ran)} >{shlex.quote(str(log))} 2>&1; code=$?; {how}; {shlex.join(send)} {said}"
+    if bg:
+        shell = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
+        cmd = f"cd {shlex.quote(bg)} && bash -o pipefail -c {shlex.quote(shell)}"
+        said = shlex.quote(f"{tid}: `{' '.join(shell.split())}` ended, exit ") + '"$code"' + shlex.quote(f" — log {log}")
+        how = ":"
+    else:
+        cmd = shlex.join([sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv])
+        said = shlex.quote(f"{tid}: the real run ") + '"$how"' + shlex.quote(f" — log {log}")
+        how = "how=passed; [[ $code == 0 ]] || how='did not pass, or was not recorded: the log says which'"
+    line = f"{cmd} >{shlex.quote(str(log))} 2>&1; code=$?; {how}; {shlex.join(send)} {said}"
     try:
         subprocess.Popen(
             ["bash", "-c", line],
@@ -1656,6 +1713,23 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str]) -> int:
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
     print(f"{tid}: running in the background; log {log}. End your turn: a message says when it ends.")
+    return 0
+
+
+def cmd_scratch_rm(run: Path, args: argparse.Namespace) -> int:
+    """`scratch-rm ID`: delete $HOME/.cache/ID, the ticket's scratch, for any CLI (Codex refuses `rm -rf`).
+    ID is a ticket on the board, in its exact case."""
+    if args.id not in tickets_now(run) or not TICKET_ID.match(args.id):
+        raise Refused(f"{args.id} is no ticket on the board (its id, exact case): nothing removed")
+    path = Path.home() / ".cache" / args.id
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+    else:
+        print(f"{path}: nothing there")
+        return 0
+    print(f"removed {path}")
     return 0
 
 
@@ -1748,7 +1822,7 @@ def mistake(run: Path, n: int) -> dict[str, Any]:
 def cmd_answer(run: Path, args: argparse.Namespace) -> int:
     """`answer N TEXT`: a seat says what it did about a mistake it was told of, or why it is none."""
     seat = seat_of(args, run)
-    text = one_line(args.text, "answer")
+    text = kept(run, args.text, "answer", f"mistake-{args.n}")
     if (to := mistake(run, args.n)["for_seat"]) != seat:
         raise Refused(f"mistake {args.n} is {to}'s to answer")
     change(run, lambda _: [event(seat, "answer", NO_TICKET, n=args.n, for_seat=seat, text=text)])
@@ -1829,7 +1903,7 @@ def cmd_drop(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_block(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    why = one_line(args.why, "why")
+    why = kept(run, args.why, "why", args.id)
     if args.keep and not args.human:
         raise BoardError("--keep goes with --human: a question its seat works on through")
     held = ticket(tickets_now(run), args.id)
@@ -2323,7 +2397,7 @@ def cmd_handoff(run: Path, args: argparse.Namespace) -> int:
     if args.of:
         args.seat = args.of
     seat = seat_of(args, run)
-    text = one_line(args.text, "handoff")
+    text = kept(run, args.text, "handoff", args.id)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         ticket(tickets, args.id)
@@ -4575,6 +4649,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
+    c = command("bg", "run any command detached in the ticket's worktree; a message says when it ends")
+    c.add_argument("id")
+    c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
+    c = command("scratch-rm", "delete $HOME/.cache/ID, the ticket's scratch")
+    c.add_argument("id")
     c = command("norun", "nothing in this ticket can be run (orchestrator or the person)")
     c.add_argument("id")
     c.add_argument("why")
@@ -4727,6 +4806,8 @@ HANDLERS = {
     "reassign": cmd_reassign,
     "size": cmd_size,
     "ready": cmd_ready,
+    "bg": cmd_bg,
+    "scratch-rm": cmd_scratch_rm,
     "comment": cmd_comment,
     "comments": cmd_comments,
     "show": cmd_show,

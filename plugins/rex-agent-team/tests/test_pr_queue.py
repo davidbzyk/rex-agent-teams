@@ -167,7 +167,8 @@ def test_only_a_pr_on_one_of_the_runs_tickets_is_pinged(monkeypatch, tmp_path):
     assert [e["pr"] for e in log if e["op"] == "pinged"] == [7]
 
 
-def test_a_failing_check_the_base_does_not_require_leaves_the_pr_clean():
+def test_a_failing_check_the_base_does_not_require_leaves_the_pr_clean(monkeypatch):
+    monkeypatch.setattr(pr_queue.minder, "unfinished", lambda number, cwd: [])
     def pr(merge_state: str) -> dict:
         tip = {"committedDate": "2020-01-01T00:00:00+00:00", "statusCheckRollup": {"state": "FAILURE"}}
         return {"number": 7, "mergeable": "MERGEABLE", "mergeStateStatus": merge_state, "open": [],
@@ -201,3 +202,32 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
     assert "waiting on the user: the plan adds a 30-day Delete rule on the bucket: apply it?" in sent[0]
     assert "T2, agent2's" in sent[1] and "waiting on the user" not in sent[1]
     assert "blocked: waits on T1's migration" in sent[2] and "waiting on the user" not in sent[2]
+
+
+def reviewer(monkeypatch, status: str) -> tuple[str, str] | None:
+    """clear() of a PR pushed long ago whose github-actions review run is at `status`, read as `board ready` reads it."""
+    head = "h1"
+    run = {"name": "review", "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None}
+    full = {
+        "number": 7, "headRefOid": head, "reviews": {"nodes": [
+            {"author": {"__typename": "Bot", "login": "github-actions"}, "commit": {"oid": head}}]},
+        "comments": {"nodes": []},
+        "checkSuites": {"nodes": [{"app": {"slug": "github-actions"}, "checkRuns": {"nodes": [run]},
+                                   "matchingPullRequests": {"nodes": [{"number": 7}]}}]},
+    }  # fmt: skip
+    monkeypatch.setattr(pr_queue.board, "whole_pr", lambda number, cwd, repo: ({}, full, None))
+    monkeypatch.setattr(pr_queue.board, "commit_suites", lambda oid, cwd, repo: [])
+    tip = {"committedDate": "2020-01-01T00:00:00+00:00", "statusCheckRollup": {"state": "SUCCESS"}}
+    pr = {"number": 7, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "open": [], "commits": {"nodes": [{"commit": tip}]}}
+    return pr_queue.clear(pr)
+
+
+def test_a_review_still_running_long_after_the_push_is_reviewing_not_clean(monkeypatch):
+    state, text = reviewer(monkeypatch, "IN_PROGRESS")
+    assert state == "reviewing" and "github-actions still reviewing" in text
+    assert "board ready" not in text.replace("board ready waits", "")
+
+
+def test_a_review_finished_long_after_the_push_is_clean(monkeypatch):
+    state, text = reviewer(monkeypatch, "COMPLETED")
+    assert state == "clean" and "run `board ready 7`" in text

@@ -45,7 +45,11 @@ patch opened the edge the next round found. This is the way a round goes instead
 3. Record only valid findings with `board finding`.
 4. An important finding called invalid names every place with the same condition (every loop and
    caller). One site is not a disproof.
-5. Only the orchestrator records rounds. A Stop hook naming open PR threads waits for the orchestrator's
+5. A finding called a nit or invalid names the input tried, and what the code did with it.
+6. A fix that filters paths or names first looks for the repo's own helper or registry that already
+   classifies them, and uses it.
+7. Say "fixed" only of findings each listed with its verdict.
+8. Only the orchestrator records rounds. A Stop hook naming open PR threads waits for the orchestrator's
    round, as in step 1.
 
 There is no round limit and no follow-up PR for leftover findings: the redesign is what ends a

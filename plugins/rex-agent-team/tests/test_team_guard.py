@@ -607,3 +607,14 @@ def test_ready_and_merge_on_one_line_are_refused_as_two_commands(run, checkout):
     line = "board ready 12 --repo o/r && gh pr merge 12 --repo o/r --squash --match-head-commit abc"
     got = guard(bash(line, str(checkout / ".worktrees" / "wt")), run)
     assert got and "two separate commands" in got["permissionDecisionReason"]
+
+
+def test_a_seat_deletes_inside_its_own_scratch(run, checkout):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    assert guard(bash("rm -r $HOME/.cache/T1/dist", str(checkout / ".worktrees" / "wt")), run) is None
+
+
+def test_a_scratch_in_the_wrong_case_is_refused_with_the_exact_folder(run, checkout):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    got = guard(bash("rm -r $HOME/.cache/t1", str(checkout / ".worktrees" / "wt")), run)
+    assert got and "The scratch for this ticket is $HOME/.cache/T1 (exact case)" in got["permissionDecisionReason"]

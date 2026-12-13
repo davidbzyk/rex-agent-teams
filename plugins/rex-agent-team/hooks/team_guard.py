@@ -35,6 +35,7 @@ from collections.abc import Iterator
 from fnmatch import fnmatchcase
 from itertools import takewhile
 from pathlib import Path
+from typing import Any
 
 import calls
 import board
@@ -319,19 +320,40 @@ def too_wide(path: Path, copies: bool) -> bool:
     return copies and any((path / d).is_dir() or path.match(d) for d in trees)
 
 
-DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id>, may be deleted."
+DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id> or inside it, may be deleted."
 
 
 def scratch(path: Path, run: str | None) -> bool:
-    """Whether `path` is a ticket's scratch folder, $HOME/.cache/<ticket id>: on a Mac the rest of
-    ~/.cache is the user's own caches."""
-    if not run or path.resolve().parent != (Path.home() / ".cache").resolve():
-        return False
+    """Whether `path` is a ticket's scratch folder, $HOME/.cache/<ticket id>, or inside one: on a Mac
+    the rest of $HOME/.cache is the user's own caches."""
+    first = under_cache(path)
+    return bool(first) and first in tickets_of(run)  # ids match exactly, as on the board
+
+
+def under_cache(path: Path) -> str | None:
+    """The first part of `path` below $HOME/.cache, or None when it is not below it."""
     try:
-        tickets = board.fold(board.read_events(Path(run))[0])
-    except UNREADABLE:  # a board it cannot read names no ticket: the delete is refused, nothing else
-        return False
-    return path.name in tickets  # ids match exactly, as on the board
+        parts = path.resolve().relative_to((Path.home() / ".cache").resolve()).parts
+    except ValueError:
+        return None
+    return parts[0] if parts else None
+
+
+def tickets_of(run: str | None) -> dict[str, Any]:
+    """The run's tickets; none when there is no run, or a board it cannot read (the delete is refused, nothing else)."""
+    if not run:
+        return {}
+    try:
+        return board.fold(board.read_events(Path(run))[0])
+    except UNREADABLE:
+        return {}
+
+
+def scratch_hint(path: Path, run: str | None) -> str:
+    """For a path below $HOME/.cache whose first part is a ticket id in another case, the folder to use."""
+    first = under_cache(path) or ""
+    same = [t for t in tickets_of(run) if t.lower() == first.lower() and t != first]
+    return f" The scratch for this ticket is $HOME/.cache/{same[0]} (exact case)." if same else ""
 
 
 def never(text: str, cwd: str, run: str | None = None) -> str | None:
@@ -345,7 +367,7 @@ def never(text: str, cwd: str, run: str | None = None) -> str | None:
             if scratch(path, run) and name != "find":  # find -exec rm names a target of its own
                 continue
             if not in_worktree(path):
-                return f"deleting {path} is refused in a team run. {DELETABLE} Leave it"
+                return f"deleting {path} is refused in a team run. {DELETABLE}{scratch_hint(path, run)} Leave it"
         for path in searched(w, at):
             if too_wide(path, name not in SEARCHES):
                 return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name"

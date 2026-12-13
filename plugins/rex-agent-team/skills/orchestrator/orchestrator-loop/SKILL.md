@@ -43,17 +43,20 @@ The board's "Needs attention" lists most of it. A seat held by a rule fixes its 
 when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays stopped until you
 `board release <seat> "<why>"`.
 
-1. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
+1. **What the user asked for.** Every new ask from the user (work, research, a fix) goes on the board in this
+   turn with `board add`, or into the Pick-up-here issue as an open item, quoting the user's words. A remark
+   the run will not act on is listed there too.
+2. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
    question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
-2. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
+3. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
    on it before the rest.
-3. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
-4. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
+4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
+5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work.
-5. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so.
-6. **What's still running.** Get a seat's servers stopped before you clear it.
+6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so.
+7. **What's still running.** Get a seat's servers stopped before you clear it.
 
 Then the seats that went quiet: one idle past 30 minutes with an open ticket, or whose last send did not
 arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"`, never
@@ -62,7 +65,8 @@ a second assignment of a ticket someone still holds.
 ## Claims
 
 - Say a PR is open, merged or released, a seat assigned, or 'only N PRs remain' only from a `gh pr view`/`gh pr
-  list`/`gh release view` or `team` result read in this turn.
+  list`/`gh release view` or `team` result read in this turn. A seat is assigned only once `team assign` printed
+  it. A merge SHA you give a seat comes from `gh pr view <pr> --json mergeCommit`.
 - 'Read the whole diff' means every line range was read; otherwise name the ranges.
 - A figure from a runbook or doc that this run did not observe is written 'per <doc>, not checked'.
 - A command the hook refused is rewritten with a typed path and run again, not dropped.
@@ -118,10 +122,10 @@ open PRs (`$TEAM_REPO`, else the run's repo) once a minute. Each PR of the repo'
 member or collaborator) whose head GitHub has finished with (every check done and every review bot
 reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
-ticket stays on the page, marked "on no ticket: not told". A review bot that never reviews holds a PR
-up for twenty minutes at most, a bot with no review summary whose checks at the head all ended, with one
+ticket stays on the page, marked "on no ticket: not told". A bot with no review summary whose checks at the head all ended, with one
 failed or none passed (out of quota, most often), holds nothing up, and a repo with no checks
-holds it up for five. Only a
+holds it up for five. A bot still reviewing after twenty minutes gives a `reviewing` line: wait, and
+do not run `board ready` on it. Only a
 PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
@@ -148,7 +152,9 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    before any of it runs, so `board ready ... && gh pr merge ...` is refused.
    `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
-   not pass `board ready`. A PR pushed with `--no-verify` is tested at its head first.
+   not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
+   the approval; a transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
+   tested at its head first.
 5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). QA
    waits for the release that carries the PR (the `live-qa` skill). Nothing wakes you for a deploy: end your

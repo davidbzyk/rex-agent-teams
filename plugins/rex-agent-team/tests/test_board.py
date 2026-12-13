@@ -2041,3 +2041,61 @@ def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_th
     assert args[args.index("send") + 1] == "agent1" and "--when-idle" in args
     assert args[-1] == f"T1: the real run did not pass, or was not recorded: the log says which — log {log}"
     assert Path(log).read_text().splitlines()[-1] == "T1: ran `exit 3`: exit 3"
+
+
+def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run, tmp_path, monkeypatch, capsys):
+    b(run, "add", "one", "--worktree", str(tmp_path), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    sent = tmp_path / "sent.jsonl"
+    stub = tmp_path / "team_stub.py"
+    stub.write_text(f"import json, sys\nopen({str(sent)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+    real = subprocess.Popen
+
+    class Foreground:  # runs the detached line now, with the send stubbed
+        def __init__(self, argv, **kw):
+            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))]).wait()
+
+    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+    capsys.readouterr()
+    assert b(run, "--seat", "agent1", "bg", "T1", "--", "pwd; exit 3") == 0
+    log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
+    assert Path(log).name.startswith("T1-bg-") and Path(log).read_text().strip() == str(tmp_path)
+    assert not tickets(run)["T1"]["ran"] and not [e for e in board.read_events(run)[0] if e["op"] == "ran"]
+    said = [json.loads(ln) for ln in sent.read_text().splitlines()]
+    assert len(said) == 1 and said[0][-1] == f"T1: `pwd; exit 3` ended, exit 3 — log {log}"
+
+
+def test_scratch_rm_removes_the_tickets_cache_in_its_exact_case_only(run, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    b(run, "add", "one", "--id", "ENG-7", "--seat", "user")
+    scratch = tmp_path / ".cache" / "ENG-7"
+    (scratch / "dist").mkdir(parents=True)
+    (scratch / "dist" / "key.txt").write_text("k")
+    assert b(run, "--seat", "agent1", "scratch-rm", "eng-7") == 1  # not the board's id
+    assert b(run, "--seat", "agent1", "scratch-rm", "ENG-8") == 1  # not on the board
+    assert (scratch / "dist" / "key.txt").exists()
+    assert b(run, "--seat", "agent1", "scratch-rm", "ENG-7") == 0
+    assert not scratch.exists() and f"removed {scratch}" in capsys.readouterr().out
+
+
+def test_a_long_note_keeps_its_full_text_in_a_file_and_a_short_head_on_the_row(run):
+    b(run, "add", "one", "--seat", "user")
+    text = "x" * 300 + "y" * 300
+    assert b(run, "--seat", "agent1", "note", "T1", text) == 0
+    row = [e for e in board.read_events(run)[0] if e["op"] == "note"][-1]["text"]
+    head, path = row.split(" … full text: ")
+    assert head == "x" * 240 and Path(path).parent == run / "notes" and Path(path).read_text() == text + "\n"
+    assert b(run, "--seat", "user", "drop", "T1", "z" * 301) == 2  # a why keeps its limit
+
+
+def test_take_refuses_a_carried_ticket_whose_spec_is_gone(run, tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "spec.md"
+    spec.write_text("# spec\n")
+    b(run, "add", "one", "--spec", str(spec), "--seat", "user")
+    spec.unlink()
+    assert b(run, "take", "T1", "--seat", "agent1") == 0  # added in this run: its seat writes it again
+    b(run, "drop", "T1", "back", "--seat", "agent1")
+    monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # every event from an earlier run
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 1
+    assert "T1 was carried from an earlier run and its spec/worktree is gone" in capsys.readouterr().err

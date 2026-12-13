@@ -10,7 +10,8 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
 ## Each seat
 
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
-   Going without is a deduction (`no-handoff`).
+   Going without is a deduction (`no-handoff`). Your final handoff names your own checker mistakes and
+   redesign stops, one clause each. `board outcome` is the orchestrator's: ask for it.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down.
@@ -31,7 +32,8 @@ A file in the run folder (`handoffs/<seat>.md`) is optional, for what doesn't fi
 **"Pick up here": one issue per run, in the project being worked on** (on GitHub, the master-list
 issue; on Linear, an issue titled 'Pick up here: <run>' in the run's project, made at the start with the
 tracker's tools). Open it at the start, and update it at every merge, hold and stop: what is open, who has it,
-what's next, what isn't verified, what went wrong, what needs the user. `board handoff` with no ticket
+what's next, what isn't verified, what went wrong, what needs the user, and every ask the user made during
+the run with its state (its ticket, done, or not started and why). `board handoff` with no ticket
 prints the text and names the open tickets with no line. When a ticket's work stops, its state also goes
 on its tracker issue as a comment. The next team may be on another machine, so write in what a plan, log
 or script found, never only its path.
