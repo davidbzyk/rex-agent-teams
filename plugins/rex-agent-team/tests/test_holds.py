@@ -926,6 +926,14 @@ def test_only_a_call_the_second_reader_lets_stand_is_kept(monkeypatch):
     assert checker.stands("", "", []) == [] and len(read) == 1
 
 
+def test_the_second_reader_gets_the_ticket_and_its_spec_as_the_first_does(monkeypatch):
+    read = []
+    monkeypatch.setattr(checker, "ask", lambda text: [wrong()])
+    monkeypatch.setattr(checker, "answer", lambda model, text, fields: read.append(text) or [])
+    assert checker.found("", "All tests pass.", "T1: work\n\n# The ticket's spec\nExpected: the upload fails with 403.") == []
+    assert "Expected: the upload fails with 403." in read[0]  # the spec that allows the call is in its prompt
+
+
 def test_a_checked_part_and_its_mistakes_are_saved_together(run, second, monkeypatch):
     started(run)
     saved, change = [], board.change

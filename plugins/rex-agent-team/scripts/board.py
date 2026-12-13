@@ -1697,7 +1697,8 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str |
     if bg:
         shell = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
         cmd = f"cd {shlex.quote(bg)} && bash -o pipefail -c {shlex.quote(shell)}"
-        said = shlex.quote(f"{tid}: `{' '.join(shell.split())}` ended, exit ") + '"$code"' + shlex.quote(f" — log {log}")
+        shown = secrets_hidden.hide(" ".join(shell.split()))  # a key the shell put in it stays out of the message
+        said = shlex.quote(f"{tid}: `{shown}` ended, exit ") + '"$code"' + shlex.quote(f" — log {log}")
         how = ":"
     else:
         cmd = shlex.join([sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv])

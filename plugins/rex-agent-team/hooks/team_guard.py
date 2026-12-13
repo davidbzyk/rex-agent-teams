@@ -566,13 +566,13 @@ def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
     the folder board runs that in: its ticket's worktree (the caller's when the board cannot say)."""
     out = [(text, cwd)]
     for outer, at in out:  # grows as it goes: a `board ran` inside what one runs is read too
-        for w, _ in simple_commands(outer):
+        for w, here in located(outer, at):  # a `cd` before it moves where a relative --run is from
             got = board_runs(w, run)
             if not got:
                 continue
             in_run, tid, line = got
             try:
-                t = board.tickets_now((Path(at) / Path(in_run).expanduser()).resolve()).get(tid)  # from where it is typed
+                t = board.tickets_now((here / Path(in_run).expanduser()).resolve()).get(tid)
             except UNREADABLE:
                 t = None
             out.append((line, (board.workdir(t) if t else None) or at))  # board refuses a ticket with none

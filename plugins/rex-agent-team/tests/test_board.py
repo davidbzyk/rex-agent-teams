@@ -2063,6 +2063,9 @@ def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run
     assert not tickets(run)["T1"]["ran"] and not [e for e in board.read_events(run)[0] if e["op"] == "ran"]
     said = [json.loads(ln) for ln in sent.read_text().splitlines()]
     assert len(said) == 1 and said[0][-1] == f"T1: `pwd; exit 3` ended, exit 3 — log {log}"
+    key = "sk-ant-api03-" + "A" * 40  # as the shell expanded it into the command
+    assert b(run, "--seat", "agent1", "bg", "T1", "--", f"curl -H 'x-api-key: {key}' localhost; true") == 0
+    assert "A" * 40 not in sent.read_text().splitlines()[-1]
 
 
 def test_scratch_rm_removes_the_tickets_cache_in_its_exact_case_only(run, tmp_path, monkeypatch, capsys):
