@@ -987,7 +987,7 @@ HEAD = 240  # what the row keeps of such a note
 def kept(run: Path, text: str | None, what: str, tid: str) -> str:
     """`one_line`, except that a line over LONG characters is written whole to RUN/notes/ID-<UTC>.md
     and the row keeps its first HEAD characters and that file's path."""
-    text = one_line(text, what, sys.maxsize)
+    text = secrets_hidden.hide(one_line(text, what, sys.maxsize))  # the file as the row: `event` hides them there
     if len(text) <= LONG:
         return text
     if not TICKET_ID.match(tid):  # it names the file: before the ticket is looked up, it is only what was typed

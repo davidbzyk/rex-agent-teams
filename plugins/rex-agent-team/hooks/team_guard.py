@@ -10,8 +10,7 @@ There it refuses:
     `grok -p`, `gemini -p`, `pi -p`): the one local review per ticket runs through
     scripts/review.py, which this check lets pass. It reads the command line (shell_commands.py),
     so a script file that starts one is not seen;
-  - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`), or
-    one `board ran` or `board bg` runs for that ticket,
+  - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`;
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
   - deleting a folder that is not in a git worktree or a ticket's $HOME/.cache/<ticket id>, a main checkout's
@@ -22,7 +21,8 @@ There it refuses:
     merged, a ticket assigned. A seat is held until it has opened the skills for its ticket in this
     session, which this hook sees it do, and while the orchestrator or the person has it stopped.
 
-Anything else, and anything outside a team run, passes. Every CLI a seat runs calls this hook;
+What `board ran` or `board bg` runs is judged as if it were typed in its ticket's worktree, where board
+runs it. Anything else, and anything outside a team run, passes. Every CLI a seat runs calls this hook;
 calls.py reads the call and answers it. A board it cannot read lets the call pass: the board's own
 commands still refuse the ticket.
 """
@@ -535,15 +535,20 @@ def stopped_branch(run: Path, cwd: str) -> str | None:
     return None
 
 
-def stopped_by_board(run: Path, text: str, cwd: str) -> str | None:
-    """The board's refusal when `board ran|bg ID` would push for a stopped ticket: the push runs in
-    that ticket's worktree, wherever this line is typed."""
+def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
+    """`text` with the folder it runs in, then each line a `board ran` or `board bg` in it runs, with
+    the folder board runs that in: its ticket's worktree (the caller's when the board cannot say)."""
+    out = [(text, cwd)]
     for w, _ in simple_commands(text):
         tid, line = board_runs(w)
-        t = board.tickets_now(run).get(tid) if tid and push_dirs(line, cwd) else None
-        if t and t["stop"]:
-            return board.stopped(t)
-    return None
+        if not line:
+            continue
+        try:
+            t = board.tickets_now(Path(run)).get(tid)
+        except UNREADABLE:
+            t = None
+        out.append((line, (board.workdir(t) if t else None) or cwd))
+    return out
 
 
 def main() -> int:
@@ -560,7 +565,8 @@ def main() -> int:
     if tool == "AskUserQuestion" and os.environ.get("TEAM_SEAT") == "orchestrator":
         return calls.deny(call, "put it on the board: board block --human, then keep working")
     text = str(call.given.get("command") or "") if tool == "Bash" else ""
-    why = never(text, call.cwd, run)
+    lines = judged(text, call.cwd, run)  # each is judged as if typed where it runs
+    why = next((w for t, at in lines if (w := never(t, at, run))), None)
     if tool in EDIT_TOOLS or tool == "Read":
         path = place(str(call.given.get("file_path") or ""), Path(call.cwd))
         why = f"opening {path} is refused in a team run" if secret(path) else None
@@ -578,7 +584,7 @@ def main() -> int:
             if skills:
                 saw(Path(run), seat, session, skills)
             why = None
-            if tool in EDIT_TOOLS or ships(text):
+            if tool in EDIT_TOOLS or any(ships(t) for t, _ in lines):
                 why = held(Path(run), seat, session)
         except UNREADABLE:
             why = None
@@ -586,7 +592,7 @@ def main() -> int:
             return calls.deny(call, f"you are held: {why}")
     if tool != "Bash":
         return 0
-    cli = headless(text)
+    cli = next((c for t, _ in lines if (c := headless(t))), None)
     if cli:
         return calls.deny(
             call,
@@ -595,12 +601,11 @@ def main() -> int:
         )
     why = None
     try:
-        why = not_ready(Path(run), text, call.cwd)
-        for where in push_dirs(text, call.cwd):
-            held_by = stopped_branch(Path(run), where)
-            why = why or (f"push refused: {held_by}" if held_by else None)
-        held_by = stopped_by_board(Path(run), text, call.cwd)
-        why = why or (f"push refused: {held_by}" if held_by else None)
+        for t, at in lines:
+            why = why or not_ready(Path(run), t, at)
+            for where in push_dirs(t, at):
+                held_by = stopped_branch(Path(run), where)
+                why = why or (f"push refused: {held_by}" if held_by else None)
     except UNREADABLE:  # what it refused before that still is
         pass
     return calls.deny(call, why) if why else 0

@@ -294,7 +294,9 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
     assert guard(bash(passed, str(elsewhere)), run) is None
     quoted = "git commit -m 'wip && git push later'"  # a push in quoted text is not a push
     assert guard(bash(quoted, str(repo)), run) is None
+    b("note", "T1", "here", "--worktree", str(repo), "--seat", "agent1")
     for wrapped in ("board bg T1 -- git push", "board.py --seat agent1 ran --bg T1 'git push'",
+                    "board bg --seat agent1 T1 -- git push", f"board ran --run {run} --bg T1 -- git push",
                     "python3 /x/board.py bg T1 -- bash -c 'git push --force-with-lease'"):  # fmt: skip
         got = guard(bash(wrapped, str(elsewhere)), run)  # it pushes from T1's worktree, wherever it is typed
         assert got and "2 findings of 'quoting'" in got["permissionDecisionReason"], wrapped
@@ -304,11 +306,15 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
     assert guard(bash("board bg T1 -- git push", str(elsewhere)), run) is None
 
 
-def test_what_board_runs_is_judged_as_if_typed(run):
+def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, checkout):
+    wt = checkout / ".worktrees" / "wt"
+    board.main(["--run", str(run), "add", "one", "--worktree", str(wt), "--seat", "orchestrator"])
     for wrapped in ("board bg T1 -- git push --force origin main", "board ran T1 'gh pr merge 7 --squash'",
-                    "board bg T1 -- claude -p review"):  # fmt: skip
-        got = guard(bash(wrapped), run)
+                    "board bg --seat agent1 T1 -- claude -p review", "board bg T1 -- rm -rf ../../src"):  # fmt: skip
+        got = guard(bash(wrapped, str(checkout / "src")), run)
         assert got and got["permissionDecision"] == "deny", wrapped
+    for fine in ("board bg T1 -- rm -rf src", "board ran --bg T1 'find . -name x -delete'"):
+        assert guard(bash(fine, str(checkout)), run) is None, fine  # typed in the main checkout, run in wt
 
 
 def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(

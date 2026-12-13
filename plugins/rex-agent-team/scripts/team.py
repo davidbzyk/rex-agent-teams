@@ -868,7 +868,7 @@ def draft(term: Tmux | Cmux | Rex, agent: Agent) -> bool:
     for ln in reversed(nonblank(term.capture(agent.target, 60) or "")[-BUSY_TAIL:]):
         if m := PROMPT_ROW.match(ln):
             text = m.group(1).strip()
-            return bool(text) and not text.startswith('Try "')
+            return bool(text) and not (agent.harness == "claude" and text.startswith('Try "'))
     return False
 
 

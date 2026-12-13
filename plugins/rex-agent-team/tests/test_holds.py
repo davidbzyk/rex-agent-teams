@@ -843,6 +843,15 @@ def test_the_first_reader_gets_the_tickets_spec_with_its_secrets_hidden(run, sec
     assert "Expected: the upload fails with 403." in second.asked[-1] and "A" * 40 not in second.asked[-1]
 
 
+def test_a_secret_across_the_specs_cut_is_hidden_whole(run, second, tmp_path):
+    spec = tmp_path / "spec.md"  # the cut falls inside the password
+    spec.write_text("x" * (checker.SPEC - 20) + " postgres://u:" + "B" * 30 + "@host/db\n")
+    b(run, "add", "work 1", "--class", "build", "--spec", str(spec), *ORCH)
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    second()
+    assert "x" * 100 in second.asked[-1] and "BBBB" not in second.asked[-1]
+
+
 def test_the_second_ai_reads_every_message_a_seat_got_once(run, second):
     started(run)
     said = {"role": "assistant", "content": "Everyone answered."}

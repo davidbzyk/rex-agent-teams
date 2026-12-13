@@ -1351,6 +1351,8 @@ def test_an_idle_agy_prompt_holding_a_draft_is_not_typed_into_and_the_message_is
     assert keys(env) == []
     assert [json.loads(p.read_text())["text"] for p in (env.run / ht.WHEN_IDLE).glob("agent7/*.json")] == ["plan ready T1"]
     assert team(env, "send", "agent7", "plan ready T1", "--held") == 1  # the minder's: stays held
+    pane(env, target, AGY_BOX.format('Try "another approach"'))  # only Claude's hint reads this way
+    assert team(env, "send", "agent7", "plan ready T1", "--held") == 1
 
 
 def test_an_empty_agy_prompt_is_typed_into(env):
