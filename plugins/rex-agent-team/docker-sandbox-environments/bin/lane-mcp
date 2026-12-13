@@ -1,14 +1,68 @@
-#!/usr/bin/env bash
-# Give every seat's CLI the lane's MCP servers (Linear and whatever else the lane was created with), through
-# Docker's gateway, which holds their logins.
-#   lane-mcp <gateway url>
-# A CLI that will not take it is named, and the rest still get it: one seat without the tracker stops no lane.
-set -uo pipefail
-url=${1:?usage: lane-mcp <gateway url>}
-mcp=$(jq --arg u "$url" '.mcpServers.docker = {type: "http", url: $u}' ~/.claude.json) &&
-    printf '%s\n' "$mcp" > ~/.claude.json || echo "lane-mcp: Claude seats have no MCP servers" >&2
-codex mcp add docker --url "$url" >/dev/null 2>&1 || echo "lane-mcp: Codex seats have no MCP servers" >&2
-agy mcp add docker "$url" >/dev/null 2>&1 || echo "lane-mcp: Antigravity seats have no MCP servers" >&2
-grok mcp add --scope user --transport http docker "$url" >/dev/null 2>&1 || echo "lane-mcp: Grok seats have no MCP servers" >&2
-pi mcp add docker --url "$url" >/dev/null 2>&1 || echo "lane-mcp: pi seats have no MCP servers" >&2
-exit 0
+#!/usr/bin/env python3
+"""Register the lane's Docker gateway for each CLI without testing the remote login."""
+
+import json
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+if len(sys.argv) != 2 or not sys.argv[1]:
+    sys.exit("usage: lane-mcp <gateway url>")
+url = sys.argv[1]
+clients = [
+    ("Claude", ".claude.json", "", []),
+    ("Codex", ".codex/config.toml", "codex", ["docker", "--url"]),
+    ("Antigravity", ".gemini/config/mcp_config.json", "agy", ["docker"]),
+    ("Grok", ".grok/config.toml", "grok", ["--scope", "user", "--transport", "http", "docker"]),
+    ("pi", ".pi/agent/mcp.json", "pi", ["docker", "--url"]),
+]
+
+
+def settings(path):
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return {}
+    return tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
+
+
+def register(path, cli, args):
+    key = "mcp_servers" if path.suffix == ".toml" else "mcpServers"
+
+    def matches():
+        entry = settings(path).get(key, {}).get("docker", {})
+        return (
+            isinstance(entry, dict)
+            and entry.get("serverUrl" if cli == "agy" else "url") == url
+            and entry.get("type", "http" if cli else None) == "http"
+            and entry.get("enabled", True) and not entry.get("disabled") and "command" not in entry
+        )
+
+    if matches():
+        return True
+    if not cli:
+        data = settings(path)
+        data.setdefault(key, {})["docker"] = {"type": "http", "url": url}
+        path.write_text(json.dumps(data) + "\n")
+        return matches()
+
+    def mcp(*parts):
+        subprocess.run([cli, "mcp", *parts], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    mcp("add", *args, url)
+    if matches():
+        return True
+    if "docker" in settings(path).get(key, {}):
+        mcp("remove", *(["--scope", "user"] if cli == "grok" else []), "docker")
+    mcp("add", *args, url)
+    return matches()
+
+
+for label, file, cli, args in clients:
+    try:
+        if register(Path.home() / file, cli, args):
+            continue
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass  # A diagnostic can include the gateway or a login.
+    print(f"lane-mcp: setup incomplete for {label}", file=sys.stderr)

@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -2121,3 +2122,58 @@ def test_a_handoff_keeps_600_characters_on_its_row_and_a_note_300(run, capsys):
     assert b(run, "--seat", "user", "drop", "T1", "z" * 301) == 2
     err = capsys.readouterr().err
     assert "shorten it to what was found" in err and "put the detail in a file" not in err
+
+
+def test_show_records_the_start_of_the_last_run_in_this_worktree(run, tmp_path, capsys):
+    wt = tmp_path / "work"
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "commit", "-qm", "base", "--allow-empty")
+    git(tmp_path, "worktree", "add", "-q", str(wt))
+    head = git(wt, "rev-parse", "HEAD").strip()
+    seat = ("--seat", "agent1")
+    assert b(run, "add", "work", "--seat", "user") == 0
+    assert b(run, "take", "T1", *seat) == 0
+    assert b(run, "note", "T1", "checking", "--worktree", str(wt), *seat) == 0
+    secret = "sk-" + "a" * 32
+    assert b(run, *seat, "ran", "T1", "true", "private-command", secret) == 0
+    git(wt, "commit", "-qm", "later", "--allow-empty")
+    capsys.readouterr()
+    saved = tickets(run)["T1"]
+    assert saved["ran"]["head"] == head and saved["ran"]["code"] == 0
+    for flags in ([], [("--json",)]):
+        for order in permutations([("--run", str(run)), seat, ("show",), ("T1",), *flags]):
+            argv = [word for group in order for word in group]
+            if argv.index("show") > argv.index("T1") or (flags and argv.index("--json") < argv.index("show")):
+                continue
+            assert board.main(argv) == 0
+            out = capsys.readouterr().out
+            assert secret not in out
+            if flags:
+                assert json.loads(out) == saved
+            else:
+                assert f"run started at {head} (clean), exit 0" in out and "private-command" not in out
+
+    def detail():
+        capsys.readouterr()
+        assert b(run, "show", "T1") == 0
+        return capsys.readouterr().out
+
+    later = git(wt, "rev-parse", "HEAD").strip()
+    (wt / "edit").touch()
+    assert b(run, *seat, "ran", "T1", "false") == 1
+    assert b(run, "note", "T1", "still checking", *seat) == 0
+    out = detail()
+    assert f"run started at {later} (dirty), exit 1" in out and head not in out and "still checking" in out
+    assert tickets(run)["T1"]["ran"] is None
+    assert b(run, "note", "T1", "moved", "--worktree", str(tmp_path), *seat) == 0
+    assert "run started" not in detail()
+    # A legacy row written before secrets were hidden at the source.
+    with (run / "tickets.jsonl").open("a") as f:
+        f.write(json.dumps(board.event("agent1", "ran", "T1", code=1) | {"head": secret}) + "\n")
+    out = detail()
+    assert secret not in out and "[secret hidden]" in out
+    board.change(run, lambda _: [board.event("agent1", "ran", "T1", text="legacy command")])
+    assert "run started at unknown (unknown), exit unknown" in detail()
+    assert b(run, "put", "T1", "--done", *seat) == 0
+    assert b(run, "reopen", "T1", "again", "--seat", "orchestrator") == 0
+    assert "run started" not in detail()

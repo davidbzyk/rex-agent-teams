@@ -63,7 +63,7 @@ Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `or
 
 **Your replies arrive the same way.** A seat's message wakes you, so never poll and never sleep-wait. Send the work, end your turn, and read replies as they come. Use `team status`, `team inbox` or `team peek` only when a seat has been silent for a long time.
 
-The minder posts you one line every 10 minutes, only when a count is above zero: free seats while the board holds a ticket at or below their rung, taken tickets quiet on the board (no event for `$BOARD_QUIET_MIN` minutes, 20 by default), and messages held over 10 minutes for a seat with an open prompt.
+The minder samples every 10 minutes. It sends a changed, nonempty line once. All counts at zero reset it, so the same line can return. It counts free seats while the board holds a ticket at or below their rung, taken tickets quiet on the board (no event for `$BOARD_QUIET_MIN` minutes, 20 by default), and messages held over 10 minutes for a seat with an open prompt.
 
 **Before the first task,** `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat> --run <RUN_DIR>"` to every seat: one told only to reply looks for a way. Each send must say `delivered` (a Claude seat) or `typed, started` (any other), and each seat must answer. A seat that doesn't is fixed before it gets work.
 

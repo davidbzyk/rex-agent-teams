@@ -38,7 +38,8 @@ Each item here cost a seat a turn or more in an earlier run.
   hold a turn open. Start a push, tests or a review with `board bg <id> -- <command>`, and the real run with
   `board ran --bg <id> <command>`: each messages you when it ends. `board ran` records the ticket's real run,
   so a push or a unit test suite never goes through it.
-- Never run `board show` again to wait for another seat. End your turn; its message wakes you.
+- Send one blocker notice naming the producer and the message that will wake you. End your turn
+  without checking again. If you produce the result, send that message to the waiting seat.
 - Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
   `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
   variable (its `--help` names it), never into `$HOME/.config`.
@@ -70,7 +71,9 @@ Each item here cost a seat a turn or more in an earlier run.
 
 - Run the tests again after your last edit, every time, before you say they pass. "Tests pass" from
   before an edit is a rubric deduction (`untested-claim`).
-- Say what you ran, with its output, and list what you did not run as not verified.
+- Give each check's start revision and dirty state with its output. For example, "Base abc123 clean
+  and patch def456 dirty both finished the first comparison. Only base finished the second.
+  On def456 dirty, 2 parser tests failed and 4 controls passed. Patch comparison and clean rerun pending."
 - Every number, count and method in a PR body, test plan or board note is copied from a result shown in
   this session. When the check differs from what you describe (another margin, a path it did not
   exercise), say what it did.

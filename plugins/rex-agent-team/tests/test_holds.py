@@ -800,20 +800,21 @@ def second(run, monkeypatch, tmp_path):
     monkeypatch.setattr(checker, "SETTLE", 0)
     session = tmp_path / "session.jsonl"
     row = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "All tests pass."}]}}
-    told, asked = [], []
+    told, asked, judged = [], [], []
     monkeypatch.setattr(minder, "send", lambda run, seat, text, by: told.append((seat, text)) or call.works)
 
-    def call(*said: dict, seat: str = "agent2", rows: tuple = ()) -> list:
+    def call(*said: dict, seat: str = "agent2", rows: tuple = (), prior=0) -> list:
         with session.open("a") as f:
             for line in rows or (row,):
                 f.write(json.dumps(line) + "\n")
         monkeypatch.setattr(checker, "ask", lambda text: asked.append(text) or list(said))
-        every = [{"n": n, "stands": True, "proof": "None ran."} for n, _ in enumerate(said, 1)]
-        monkeypatch.setattr(checker, "answer", lambda model, text, fields: every)
+        every = [{"n": n, "stands": True, "proof": "None ran.", "prior": prior} for n, _ in enumerate(said, 1)]
+        monkeypatch.setattr(checker, "answer", lambda model, text, fields: judged.append(text) or every)
         told.clear()
         checker.check(run, seat, f"s-{seat}", session)
         return list(told)
 
+    call.judged = judged
     call.asked, call.told, call.works = asked, told, True
     return call
 
@@ -831,7 +832,7 @@ def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run,
     assert [seat for seat, _ in second(wrong("watched"))] == ["agent2"]
     (_, text), (seat, orch) = second(wrong())
     assert "2 times" in text and seat == "orchestrator" and "board hold agent2" in orch
-    assert "untested-claim" in second.asked[-1].split("already told it got wrong")[1]
+    assert "untested-claim" in second.asked[-1].split("# Prior calls")[1]
     assert held(run) == {}
 
 
@@ -1197,3 +1198,55 @@ def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
     board.change(run, lambda _: [board.event("agent2", "ran", "T1", text="tests", code=1)])
     said = team_stop.unfinished(run, "agent2")
     assert "mistake 1 has no answer" in said and "an answer of what you are waiting on is enough" in said
+
+
+@pytest.mark.parametrize("state,prior,repeat", [
+    ("pending", 1, False), ("answered", 1, False), ("struck", 1, True), ("other", 1, True),
+    ("later", 0, True), ("invalid", 99, True), ("invalid", True, True), ("different kind", 1, True),
+])
+def test_checker_compares_incidents_across_windows(run, second, state, prior, repeat):
+    started(run)
+    second.works = state != "pending"
+    second(wrong() | {"what": "Earlier claim " + KEY}, seat="agent1" if state == "other" else "agent2")
+    if state == "answered":
+        assert b(run, "answer", "1", "Rerunning now", "--seat", "agent2") == 0
+    if state == "struck":
+        assert b(run, "wrong", "1", "Already verified", *ORCH) == 0
+    kind = "watched" if state == "different kind" else "untested-claim"
+    sent = second(wrong(kind), prior=prior)
+    for text in (second.asked[-1], second.judged[-1]):
+        assert KEY not in text
+        history = text.split("# Prior calls")[1].split("\n\n")[0]
+        if state in ("other", "struck"):
+            assert "Earlier claim" not in history
+        else:
+            for part in ('"n": 1', '"about": "T1"', "All tests pass.", "None ran.", "Earlier claim [secret hidden]"):
+                assert part in history
+            assert ("Rerunning now" in history) == (state == "answered")
+    events = board.read_events(run)[0]
+    assert sum(e["op"] == "mistake" for e in events) == 1 + repeat
+    assert sum(e["op"] == "check" for e in events) == 2
+    assert sum(seat == "orchestrator" for seat, _ in sent) == (state in ("later", "invalid"))
+
+
+def test_minder_restarts_retry_only_changed_counts(run, monkeypatch):
+    sent, nags = [], []
+    codes = iter([minder.team.UNSEEN, 1, minder.team.UNLOGGED, 0])
+
+    def send(argv, input, **kwargs):
+        sent.append(input)
+        return subprocess.CompletedProcess(argv, next(codes), "", "")
+
+    monkeypatch.setattr(minder.subprocess, "run", send)
+    monkeypatch.setattr(minder, "NAG", 0)
+    monkeypatch.setattr(minder, "nag", lambda run: nags.append(1))
+    monkeypatch.setattr(minder, "tell", lambda run: None)
+    monkeypatch.setattr(minder, "deliver", lambda run: None)
+    monkeypatch.setattr(board, "live_reading", lambda run: (None, False))
+    samples = iter(["free " + KEY, "free " + KEY, "quiet", "quiet", "quiet", "", "quiet", "quiet"])
+    monkeypatch.setattr(minder, "counts", lambda run: next(samples))
+    for _ in range(8):
+        assert minder.main(["--run", str(run), "--once"]) == 0
+    assert len(nags) == 8
+    assert sent == ["Minder counts: free [secret hidden]."] + ["Minder counts: quiet."] * 3
+    assert all("quiet" not in f.read_text() for f in (run / "locks").iterdir())

@@ -53,7 +53,9 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 
 **The orchestrator on a phone:** `./watch <lane>` in a Rex terminal on the Mac mirrors the orchestrator's screen, for a phone that reaches only the Mac's Rex. Any key lets you write to it.
 
-**Linear:** connect it once on the MCP page of Docker's site (agentic-platform.docker.com/mcp). Every seat of the lane then has its tools with no sign-in, whatever its CLI (Claude, Codex, Antigravity, Grok, pi). They can change things in Linear as well as read them. Docker adds these servers only when a lane is created, so first put `LANE_MCP=linear` in `.env`, or `LANE_MCP=linear,notion` for more than one.
+**Linear** can read and change issues. Have the connection owner authorize it on Docker's MCP page (agentic-platform.docker.com/mcp). Before creating the lane, set `LANE_MCP=linear` in `.env` or `LANE_MCP=linear,notion` for both. Docker adds servers only at creation. Leave the setting empty to start without a gateway.
+
+At startup the lane checks local Docker registrations for Claude, Codex, Antigravity, Grok and pi. It reuses matching entries and retries stale ones after removal. A `setup incomplete` warning names each client still missing its registration. The lane still starts. If registration succeeds but access fails, check authorization with the connection owner.
 
 ## How long it lasts
 

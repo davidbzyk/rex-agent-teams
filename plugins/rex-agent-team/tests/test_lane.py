@@ -1402,20 +1402,65 @@ def test_lane_start_keeps_the_repo_for_every_seat(origin):
     assert got.stdout.strip() == "o/r"
 
 
-GATEWAY = "http://gateway.example:8811/mcp"
-SEAT_CLIS = ("codex", "agy", "grok", "pi")
+GATEWAY = "http://gateway.example:8811/mcp?token=synthetic123"
+CLIENTS = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity", "grok": "Grok", "pi": "pi"}
 
 
-@pytest.mark.parametrize("broken", [None, "agy"], ids=["every CLI takes it", "one CLI refuses"])
+@pytest.mark.parametrize("broken", [None, *CLIENTS])
 def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken):
-    said = tmp_path / "said"
-    env = fake(tmp_path, **{c: f'echo "{c} $*" >> {said}; [[ {c} != {broken} ]]' for c in SEAT_CLIS})
-    (tmp_path / ".claude.json").write_text('{"projects": {}}')
-    run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
-    assert json.loads((tmp_path / ".claude.json").read_text())["mcpServers"]["docker"] == {"type": "http", "url": GATEWAY}
-    calls = said.read_text().splitlines()
-    assert [c.split()[0] for c in calls] == list(SEAT_CLIS)
-    assert all(GATEWAY in c and " mcp add " in f" {c} " for c in calls)
-    assert "--transport http" in next(c for c in calls if c.startswith("grok "))  # whatever Grok's default
-    assert ("Antigravity seats have no MCP servers" in run.stderr) == (broken == "agy")
+    # A stale name refuses add until removed. A broken CLI refuses even then.
+    cli = """
+    cd "$HOME"
+    name=${0##*/}
+    echo "$name $*" >> calls
+    echo raw-secret >&2
+    [[ $1 == mcp ]] || exit 1
+    if [[ $2 == remove && ${!#} == docker ]]; then
+        cp "$name.other" "$name.cfg"
+    elif [[ $2 == add && $name != "$broken" && ${!#} == "$gateway" ]]; then
+        grep -q stale "$name.cfg" && exit 1
+        cp "$name.ready" "$name.cfg"
+    else
+        exit 1
+    fi
+    """
+    env = fake(tmp_path, **{c: cli for c in CLIENTS if c != "claude"})
+    env.update(broken=str(broken), gateway=GATEWAY)
+    trust = {"projects": {"example": {"hasTrustDialogAccepted": True}}}
+    other = {"other": {"url": "keep"}}
+    claude = tmp_path / ".claude.json"
+    claude.write_text(json.dumps(trust | {"mcpServers": [] if broken == "claude" else other | {"docker": {"url": "stale"}}}))
+    for name, path in [("codex", ".codex/config.toml"), ("grok", ".grok/config.toml"),
+                       ("agy", ".gemini/config/mcp_config.json"), ("pi", ".pi/agent/mcp.json")]:
+        cfg = tmp_path / path
+        cfg.parent.mkdir(parents=True)
+        (tmp_path / f"{name}.cfg").symlink_to(cfg)
+        if cfg.suffix == ".toml":
+            prefix = '[mcp_servers.other]\nurl = "keep"\n'
+            entry = f'[mcp_servers.docker]\nurl = "{GATEWAY}"\n'
+        else:
+            prefix = json.dumps({"mcpServers": other})
+            entry = json.dumps({"mcpServers": other | {"docker": {"serverUrl" if name == "agy" else "url": GATEWAY}}})
+        ready = prefix + entry if cfg.suffix == ".toml" else entry
+        cfg.write_text(ready.replace(GATEWAY, "stale"))
+        (tmp_path / f"{name}.other").write_text(prefix)
+        (tmp_path / f"{name}.ready").write_text(ready)
+
+    for attempt in range(2):
+        run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
+        assert run.returncode == 0 and run.stdout == ""
+        assert run.stderr == (f"lane-mcp: setup incomplete for {CLIENTS[broken]}\n" if broken else "")
+        data = json.loads(claude.read_text())
+        assert data["projects"] == trust["projects"]
+        if broken != "claude":
+            assert data["mcpServers"] == other | {"docker": {"type": "http", "url": GATEWAY}}
+        for name in CLIENTS:
+            if name not in ("claude", broken):
+                saved = (tmp_path / f"{name}.cfg").read_text()
+                assert "keep" in saved and GATEWAY in saved and "stale" not in saved
+        calls = (tmp_path / "calls").read_text().splitlines()
+        if not attempt:
+            assert any("grok mcp add --scope user --transport http docker" in c for c in calls)
+            first = calls
+        else:
+            assert all(c.startswith(f"{broken} ") for c in calls[len(first):])

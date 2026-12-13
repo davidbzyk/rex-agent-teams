@@ -7,7 +7,7 @@ Every minute it tells a seat each mistake the second AI (checker.py) called out 
 and sends each message `team send` held for a seat whose open prompt is gone (a busy seat is no longer
 held, except Pi: the others queue what is typed to them, and messages an earlier version held for one are sent too). Every ten
 minutes it tells the orchestrator about a server a seat left running, until it is down, and sends it
-one line of counts when any is above zero: free seats while the board holds a ticket they may take,
+one line of counts when the line changes and any count is above zero: free seats while the board holds a ticket they may take,
 taken tickets gone quiet, and messages held over ten minutes. The orchestrator otherwise learns a
 seat is free only from a message, and those were lost (2026-12-09: 2h27m with no assignment).
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`reviewed`,
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -33,6 +34,7 @@ import board
 import holds
 import pg
 import team
+from secrets_hidden import hide
 
 EVERY = 60  # seconds between reads
 NAG = 600  # seconds between messages about a server left running, and between counts
@@ -244,6 +246,20 @@ def counts(run: Path) -> str:
     return "; ".join(p for p in parts if p)
 
 
+def send_counts(run: Path) -> None:
+    """Under the minder lock, remember only the last line that went."""
+    last = run / "locks" / "counts.sha256"
+    line = hide(counts(run))
+    if not line:
+        last.unlink(missing_ok=True)
+        return
+    digest = hashlib.sha256(line.encode()).hexdigest()
+    if last.exists() and last.read_text() == digest:
+        return
+    if send(run, "orchestrator", f"Minder counts: {line}."):
+        last.write_text(digest)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="minder.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -276,9 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                 deliver(run)
                 if time.monotonic() - nagged >= NAG:
                     nag(run)
-                    line = counts(run)
-                    if line:
-                        send(run, "orchestrator", f"Minder counts: {line}.")
+                    send_counts(run)
                     nagged = time.monotonic()
             except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                 complain(str(e))

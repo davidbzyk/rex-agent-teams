@@ -4154,7 +4154,7 @@ document.querySelectorAll('[data-last]').forEach(e=>{{if(mins(e.dataset.last)>={
 
 
 def cmd_show(run: Path, args: argparse.Namespace) -> int:
-    """`show` prints the board; `show ID` one ticket: its row, its notes and its handoff."""
+    """`show` prints the board; `show ID` one ticket with notes, run evidence and handoff."""
     events, bad = read_events(run)
     tickets = fold(events)
     if bad:  # what is shown may be missing what those lines held
@@ -4164,12 +4164,26 @@ def cmd_show(run: Path, args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps(t, indent=2, default=str))
             return 0
-        print(f"{ticket_line(t, board_view(run, events))} · {t['state']}")
-        for e in events:
-            if e.get("op") == "note" and e.get("id") == t["id"]:
-                print(f"  - note {local(e['ts'])} {e['by']}: {e.get('text') or ''}")
+        rows = [e for e in events if str(e["id"]) == t["id"]]
+        if rows[-1]["op"] == "ran":  # The last activity would echo the command.
+            t = t | {"last": t["last"] | {"text": OP_TEXT["ran"]}}
+        lines = [f"{ticket_line(t, board_view(run, events))} · {t['state']}"]
+        worktree = latest = None
+        for e in rows:
+            if e["op"] == "reopen" or (e.get("worktree") and e["worktree"] != worktree):
+                latest = None
+            worktree = e.get("worktree") or worktree
+            if e["op"] == "ran":
+                latest = e
+            if e["op"] == "note":
+                lines.append(f"  - note {local(e['ts'])} {e['by']}: {e.get('text') or ''}")
+        if latest:
+            head = latest.get("head") or "unknown"
+            state = "dirty" if latest.get("dirty") else "clean" if latest.get("head") else "unknown"
+            lines.append(f"  - run started at {head} ({state}), exit {latest.get('code', 'unknown')}")
         if t["handoff"] and t["state"] == "done":  # ticket_line shows it for the rest
-            print(f"  - handoff {handoff_line(t)}")
+            lines.append(f"  - handoff {handoff_line(t)}")
+        print(secrets_hidden.hide("\n".join(lines)))
         return 0
     if args.json:
         print(
@@ -4763,10 +4777,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="do not wait for this review bot (repeatable): you judge it cannot review",
     )
     for name, help in (
-        ("show", "print the board, or with ID one ticket: its row, notes and handoff"),
+        ("show", "print the board, or with ID one ticket with notes, run evidence and handoff"),
         ("cards", "print the report cards"),
     ):
-        c = command(name, help, seat=False)
+        c = command(name, help, seat=name == "show")
         if name == "show":
             c.add_argument("id", nargs="?")
         c.add_argument("--json", action="store_true")

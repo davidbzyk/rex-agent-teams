@@ -50,8 +50,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
-3. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
-   on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
+3. **The minder's line.** Act first on changed counts of free seats, quiet tickets and held messages.
+   After a reconnect, check the board once and discard superseded requests. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
@@ -90,6 +90,8 @@ nobody is on: `board reassign` it, or block it. `team assign` checks what `board
 
 A seat that asks to hand a ticket up is answered before any other message to it.
 
+- For a dependency, tell both seats who produces the result and the exact message that wakes the
+  waiting seat. The producer sends it when the result is ready.
 - A LOW or weak seat's ruling is numbered steps, each naming the file it changes.
 - Give spec paths as absolute paths.
 - A release trace, tracker read or other lookup that opens no PR gets `--class trace`.
@@ -105,7 +107,9 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   plan that touches many files is split too). Name what will be checked after release, and ask the user now for any
   sign-in, account or test data QA will need.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
-  diff. Approve, and the seat opens the PR. Read a Stop 2 diff one file at a time
+  diff. Compare the reported real run with `board show <id>` for start head, dirty state and exit code.
+  Check each result against the proposed head. Return mismatches for correction and carry unverified
+  checks into the handoff. Approve, and the seat opens the PR. Read a Stop 2 diff one file at a time
   (`git -C <worktree> diff origin/main... -- <file>`), each read short enough that your CLI does not truncate
   it. A 'truncated output' warning means that part is unread.
 
