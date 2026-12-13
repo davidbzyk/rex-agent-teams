@@ -14,16 +14,20 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    redesign stops, one clause each. `board outcome` is the orchestrator's: ask for it.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
-   on the list until it's down.
+   on the list until it's down. Remove a worktree from the root checkout in one command:
+   `cd <root checkout> && git worktree remove <path>`. Never from inside it.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
    first. Leaving it out is a deduction (`no-what-went-wrong`). It lists your own mistakes first, each
    with its root cause and whether the fix is in place (yes, no, or a plugin change). Include every
    refused merge, refused outcome and hold of the session, and every decision the user may want to
    review (a production change on a lane host), not only the board's generated list.
+4. **Reply where it is read.** When the orchestrator asks for a reply, send it with
+   `team send orchestrator "<reply>" --from <seat>`. Text in your own pane reaches nobody.
 
 Update `board handoff` at every stop and at PR open, not only at the end. Before saying nothing runs,
-check processes with `pgrep -u $(id -un)`, not only the background-task list.
+check with `pgrep -fl -- '<your worktree path>|<ticket id>'`. On a lane every seat is the same user, so
+`pgrep -u` lists them all.
 
 The handoff holds what you found and what is left, in words. A file in the run folder may hold more
 detail, but it is deleted with the lane, so the handoff never points at it in place of the finding.
@@ -37,7 +41,8 @@ what's next, what isn't verified, what went wrong, what needs the user, and ever
 the run with its state (its ticket, done, or not started and why). `board handoff` with no ticket
 prints the text and names the open tickets with no line. When a ticket's work stops, its state also goes
 on its tracker issue as a comment. The next team may be on another machine, so write in what a plan, log
-or script found, never only its path.
+or script found, never only its path. Carry only this project's items. Other projects' waiting items are
+one line naming their own issue.
 
 **The teardown list is yours.** Check it before you clear a seat and before you say "done" or "restart".
 
@@ -46,7 +51,8 @@ first person: what happened, why, and the fix that stops it happening again, mar
 or not built. One written only when the user asks is a deduction on your own card (`late-rca`).
 
 **Before the end:** a seat whose session died (a model or network error as its last event) gets its
-handoff written by you from its board notes.
+handoff written by you from its board notes. At the end, read `board left` and each seat's `board handoff`.
+Do not wait on replies: a seat whose final handoff is on the board is done.
 
 1. `board cards` lists no PR with rounds missing, and `board handoff` names no ticket without a line.
 2. Every ticket is graded, failed and reassigned ones too, with an event for each deduction.

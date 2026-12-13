@@ -49,17 +49,22 @@ ENV IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
 # before either CLI compacted on its own.
 ENV AGY_CLI_AUTO_COMPACT_OVERRIDE=800000
 
-# Each CLI's settings (home/ and etc/), the lane's commands (bin/) and the one plugin. Nothing else.
+# Each CLI's settings (home/ and etc/), the lane's commands (bin/), the team plugin, and any plugins your repo's
+# rules call from local/plugins/. Nothing else.
 COPY --chown=agent:agent home/ /home/agent/
 COPY --chown=agent:agent bin/ /home/agent/.local/bin/
 COPY --chown=agent:agent plugin/ /opt/lane/plugin/
+COPY --chown=agent:agent plugins/ /opt/lane/plugins/
 COPY --chown=agent:agent lane.json /opt/lane/lane.json
 COPY --chown=agent:agent sandbox.md /opt/lane/sandbox.md
 COPY --chown=agent:agent carry-in.sql /opt/lane/carry-in.sql
 COPY etc/ /etc/
-# Codex, Antigravity, Grok and Pi read skills here, one folder each. Claude loads the plugin when it starts.
-RUN mkdir -p ~/.agents/skills && for s in /opt/lane/plugin/skills/*/SKILL.md /opt/lane/plugin/skills/*/*/SKILL.md; do \
-    ln -s "${s%/SKILL.md}" ~/.agents/skills/ || exit 1; done
+# Codex, Antigravity, Grok and Pi read skills here, one folder each. Claude loads the plugins when it starts, the
+# extra ones from TEAM_PLUGINS_ROOT (orchestra.py).
+RUN mkdir -p "$HOME/.agents/skills" && for s in /opt/lane/plugin/skills/*/SKILL.md /opt/lane/plugin/skills/*/*/SKILL.md \
+    /opt/lane/plugins/*/skills/*/SKILL.md /opt/lane/plugins/*/skills/*/*/SKILL.md; do \
+    [ -e "$s" ] || continue; ln -s "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done
+ENV TEAM_PLUGINS_ROOT=/opt/lane/plugins
 # Antigravity installs the plugin as its own, each command a skill: /rex-agent-team-cmd-start-team. Not the hooks
 # it converts from Claude's: the launcher gives agy its own (hooks/antigravity), and inbox.py wait, run in the
 # background by Claude, would hold agy at every stop.

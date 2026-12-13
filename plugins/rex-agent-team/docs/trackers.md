@@ -102,6 +102,8 @@ carried over from an earlier run) is refused, so nothing is added twice.
 **The issue's text, for the seat.** Before you assign an issue, write it to
 `RUN_DIR/plans/issues/<ID>.md`: its URL, title, status, description, every comment by people whose words are work, and the links of
 its attachments and screenshots. The assignment names that file. Rewrite it when the issue changes.
+When it names a scratch folder, write `$HOME/.cache/<ID>` with the board id in its exact case (`ENG-42`,
+never `eng-42`). The branch is lower case; the scratch is not.
 
 **Branch and PR.** The branch is the id in lower case and a short slug (`eng-42-fix-login`), and the
 PR body references `ENG-42` without a closing keyword. With the GitHub integration, link the PR to

@@ -822,17 +822,33 @@ def wrong(kind="untested-claim", quote="All tests pass.") -> dict:
     return {"kind": kind, "what": "It ran no tests.", "quote": quote, "fix": "Run them."}
 
 
+def says(text: str) -> tuple[dict]:
+    """A session row where the seat says `text`: a line of its own for a second call."""
+    return ({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}},)
+
+
 def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run, second):
     started(run)
     ((seat, text),) = second(wrong())
     assert seat == "agent2"
     for part in ("WARNING, mistake 1 (untested-claim): It ran no tests.", "'All tests pass.'", "None ran.", "Run them."):
         assert part in text
-    assert [seat for seat, _ in second(wrong("watched"))] == ["agent2"]
-    (_, text), (seat, orch) = second(wrong())
+    assert [seat for seat, _ in second(wrong("watched", "I waited."), rows=says("I waited."))] == ["agent2"]
+    (_, text), (seat, orch) = second(wrong(quote="Done, it all works."), rows=says("Done, it all works."))
     assert "2 times" in text and seat == "orchestrator" and "board hold agent2" in orch
     assert "untested-claim" in second.asked[-1].split("already told it got wrong")[1]
     assert held(run) == {}
+
+
+def test_a_line_already_called_out_for_the_seat_is_not_called_again(run, second):
+    started(run)
+    assert len(second(wrong())) == 1
+    ops = lambda: [e["op"] for e in board.read_events(run)[0] if e["op"] in ("check", "mistake")]  # noqa: E731
+    assert ops() == ["check", "mistake"]
+    assert second(wrong("step-not-done", quote="  All tests\n pass. ")) == []  # the same line, read again
+    assert ops() == ["check", "mistake", "check"]
+    assert len(second(wrong("step-not-done", quote="Lint is clean."), rows=says("Lint is clean."))) == 1
+    assert ops() == ["check", "mistake", "check", "check", "mistake"]
 
 
 def test_the_first_reader_gets_the_tickets_spec_with_its_secrets_hidden(run, second, tmp_path):
@@ -883,7 +899,7 @@ def test_an_orchestrator_that_could_not_be_told_of_a_repeat_is_told_later_once(r
     second(wrong())
     send = minder.send
     monkeypatch.setattr(minder, "send", lambda run, seat, *a: send(run, seat, *a) and seat != "orchestrator")
-    second(wrong())
+    second(wrong(quote="Still passing."), rows=says("Still passing."))
     monkeypatch.setattr(minder, "send", send)
     second.told.clear()
     minder.tell(run)
@@ -977,11 +993,11 @@ def test_the_board_and_the_report_card_show_the_mistakes(run, second):
 def test_a_struck_mistake_is_gone(run, second):
     started(run)
     second(wrong())
-    second(wrong())
+    second(wrong(quote="Still passing."), rows=says("Still passing."))
     assert b(run, "wrong", "2", "it had run them", "--seat", "agent2") == 1
     assert b(run, "wrong", "9", "x", *ORCH) == 1
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
-    second(wrong())
+    second(wrong(quote="Passing again."), rows=says("Passing again."))
     assert [(m["n"], m["times"]) for m in board.mistakes(run, board.read_events(run)[0])] == [(1, 1), (3, 2)]
 
 
@@ -993,7 +1009,7 @@ def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, mon
     gone = board.event("orchestrator", "wrong", board.NO_TICKET, text="x", n=2) | {"run_id": "before"}
     board.change(run, lambda _: [told, struck, gone])
     second(wrong())
-    second(wrong())
+    second(wrong(quote="Still passing."), rows=says("Still passing."))
     monkeypatch.setenv("TEAM_RUN", str(run))
     monkeypatch.setenv("TEAM_SEAT", "agent2")
     monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
@@ -1063,7 +1079,8 @@ def test_the_second_ai_is_sent_no_secret(run, second):
 
 
 def test_the_orchestrator_is_told_and_never_held(run, second):
-    assert second(wrong(), seat="orchestrator") and second(wrong(), seat="orchestrator")
+    assert second(wrong(), seat="orchestrator")
+    assert second(wrong(quote="Still passing."), seat="orchestrator", rows=says("Still passing."))
     assert held(run) == {}
 
 

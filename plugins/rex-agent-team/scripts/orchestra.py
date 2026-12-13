@@ -465,9 +465,11 @@ def trust_folders(workdir: Path) -> list[str]:
 def trust_flags(name: str, trust: list[str]) -> list[str]:
     """What a CLI needs on its command line to start with no trust prompt in the `trust` folders
     (trust_folders, on the seats' machine), and a Claude seat the whole plugin (inbox and team
-    hooks). The other CLIs' hooks are guarded()'s."""
+    hooks), then each plugin a lane's image put under TEAM_PLUGINS_ROOT. The other CLIs' hooks are guarded()'s."""
     if name == "claude":
-        return ["--plugin-dir", str(PLUGIN_DIR)]
+        root = os.environ.get("TEAM_PLUGINS_ROOT")
+        extra = sorted(p for p in Path(root).iterdir() if (p / ".claude-plugin/plugin.json").is_file()) if root else []
+        return ["--plugin-dir", str(PLUGIN_DIR), *(f for p in extra for f in ("--plugin-dir", str(p)))]
     if name == "codex":
         folders = ",".join(f'{json.dumps(d)}={{trust_level="trusted"}}' for d in trust)
         # bypass: Codex would stop at the hooks for a person to review them. The folder's own hooks run

@@ -18,3 +18,13 @@ done
 printf '\n=================== the run\n'
 grep -H "^\(# \)\{0,1\}review_command" ~/.local/state/rex-agent-team/mac/runs/*/team.toml
 grep -c lane-done ~/.local/state/rex-agent-team/mac/runs/*/brief.md
+printf '\n=================== the extra plugins\n'
+for p in /opt/lane/plugins/*/skills; do
+    [[ -d $p ]] || continue
+    name=$(basename "${p%/skills}")
+    while read -r s; do
+        d=${s%/SKILL.md}
+        [[ $(readlink "$HOME/.agents/skills/${d##*/}") == "$d" ]] || { echo "$name: no link for $d" >&2; exit 1; }
+    done < <(find "$p" -mindepth 2 -maxdepth 3 -name SKILL.md)
+    echo "$name"
+done

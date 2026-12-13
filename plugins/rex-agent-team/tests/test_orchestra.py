@@ -197,6 +197,17 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     assert f"board: {(run / 'board.html').as_uri()}" in out
 
 
+def test_a_claude_seat_loads_each_plugin_a_lane_put_in_TEAM_PLUGINS_ROOT_after_the_teams(tmp_path, monkeypatch):
+    for name in ("b", "a"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "a/.claude-plugin").mkdir()
+    (tmp_path / "a/.claude-plugin/plugin.json").write_text("{}")
+    monkeypatch.setenv("TEAM_PLUGINS_ROOT", str(tmp_path))
+    assert orchestra.trust_flags("claude", []) == ["--plugin-dir", str(PLUGIN), "--plugin-dir", str(tmp_path / "a")]
+    monkeypatch.delenv("TEAM_PLUGINS_ROOT")
+    assert orchestra.trust_flags("claude", []) == ["--plugin-dir", str(PLUGIN)]
+
+
 def test_a_rerun_adds_nothing_and_a_closed_tab_comes_back(env, capsys):
     assert up(env) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])

@@ -1217,6 +1217,7 @@ def cmd_assign(
             if given
             else f"`{take}`."
         )
+        + f" Your scratch is $HOME/.cache/{t['id']} (this exact case)."
         + f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
     )
     args.sender, args.log, args.pr, args.when_idle, args.held = sender, None, None, False, False

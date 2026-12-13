@@ -65,7 +65,7 @@ Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `or
 
 The minder posts you one line every 10 minutes, only when a count is above zero: free seats while the board holds a ticket at or below their rung, taken tickets quiet on the board (no event for `$BOARD_QUIET_MIN` minutes, 20 by default), and messages held over 10 minutes for a seat with an open prompt.
 
-**Before the first task,** `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat> --run <RUN_DIR>"` to every seat: one told only to reply looks for a way. Each send must say `delivered` (a Claude seat) or `typed, started` (any other), and each seat must answer. A seat that doesn't is fixed before it gets work.
+**Before the first task,** `team send <seat> "ping, answer only (read nothing now; your ticket comes in a fresh session): run <plugin>/bin/team send orchestrator pong --from <seat> --run <RUN_DIR>"` to every seat: one told only to reply looks for a way. Each send must say `delivered` (a Claude seat) or `typed, started` (any other), and each seat must answer. A seat that doesn't is fixed before it gets work.
 
 Anything longer than a line goes in a file under `plans/`, and the line names it. `team send` does this itself for text with a newline or over 600 characters.
 

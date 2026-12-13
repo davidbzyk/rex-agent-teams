@@ -71,6 +71,8 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
 - 'Read the whole diff' means every line range was read; otherwise name the ranges.
 - A figure from a runbook or doc that this run did not observe is written 'per <doc>, not checked'.
 - A command the hook refused is rewritten with a typed path and run again, not dropped.
+- A 'reproduced' or 're-ran' claim lists each test id with the line its own run printed. A test you took from a
+  seat's report is named as the seat's.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.
@@ -81,6 +83,10 @@ board? Call a test a flake only after measured repeat runs on main.
 - Board text past 300 characters, 600 for a handoff or an answer, is cut on its row and kept whole in the run
   folder, which goes with the lane: put the finding first, never a file named in its place.
 - A 'seat is held' notice needs no reply.
+- Your own checks on a ticket keep their files in that ticket's `$HOME/.cache/<ID>` (exact case), never a folder
+  of your own naming. `board scratch-rm` and the guard accept only ticket ids.
+- Run a check in a seat's worktree in a subshell, `(cd <worktree> && …)`, or with `git -C`, so your shell is not
+  left in a folder the seat removes.
 
 ## Assigning
 

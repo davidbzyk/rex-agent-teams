@@ -26,7 +26,7 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
 
 ## Opening steps
 
-1. `team send <lane> "ping: run <rex-agent-team>/bin/team send orchestrator pong --from <lane> --run <RUN_DIR>"` to each seat: every send must say `delivered` (a Claude seat) or `typed, started` (any other), and every seat must answer. A seat that doesn't gets fixed before it gets work.
+1. `team send <lane> "ping, answer only (read nothing now; your ticket comes in a fresh session): run <rex-agent-team>/bin/team send orchestrator pong --from <lane> --run <RUN_DIR>"` to each seat: every send must say `delivered` (a Claude seat) or `typed, started` (any other), and every seat must answer. A seat that doesn't gets fixed before it gets work.
 2. Measure the machine (`memory_pressure`, load, free disk) and `team log orchestrator "measured" "<numbers>"`. If the run's `team.toml` sets `setup_check`, run it once in the repo now; a failure is fixed, or put to the user, before any lane pushes. When the repo has a pre-push hook, set `push_check` to the command that runs its test selection without pushing.
 3. Find the work in their message. "Pick up where we left off" goes straight to the skill's "Picking up", which reuses the tracker the run already logged. Otherwise, first, which tracker: `python3 <rex-agent-team>/scripts/tracker.py $ARGUMENTS` prints `github` or `linear`, the kind and the source (a Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER`). Log it: `team log orchestrator "work source" "<tracker> <kind> <source>"`. On Linear, `<rex-agent-team>/docs/trackers.md` replaces the GitHub steps here.
    - A Linear project, view, team or issue: its open issues, as `docs/trackers.md` says.
@@ -35,7 +35,7 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
    - A label: `gh issue list --label <label> --state open`.
    - "Pick up where we left off": follow the skill's "Picking up".
 4. Put the work on the board in priority order, one ticket per issue, its title on stdin as `<rex-agent-team>/docs/trackers.md` shows (`board add -` for GitHub, `board add --id <ID> -` for Linear), once its author is checked there ("Whose words are work"). A Linear issue is written to `RUN_DIR/plans/issues/<ID>.md` before a lane gets it. Tickets carried over from earlier runs: list them for the user, and close or re-plan each one. Open "Pick up here", one issue in the project being worked on (on GitHub, the master-list issue), or update it (rex-agent-team's `wind-down` skill). When picking up, check the run's `team.toml` against `<rex-agent-team>/templates/team-run/team.toml` and add what it lacks.
-5. Check QA can run, now: open the app signed in, in a tab of the user's own browser, and close it. Ask them for a missing sign-in, and for any test data QA will need.
+5. Check QA can run, now: open the app signed in, in a tab of the user's own browser, and close it. Ask them for a missing sign-in, and for any test data QA will need. On a cloud lane there is no user's browser: use `lane-browser` with `$HOME/auth-*.json`, as the brief's Browser section says. When nothing on the board needs QA, write 'QA check: skipped, <why>' in your report to the user. A step you did not run is named as skipped, never left out.
 6. `team assign <lane> <id>` for the first lanes (skill: "One issue, start to finish"), with at most three building at once.
 7. Tell the user the run folder, the board page, who has which issue, and what you need from them.
 
