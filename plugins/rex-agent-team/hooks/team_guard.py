@@ -557,7 +557,8 @@ def board_runs(cmd: list[str], run: str) -> tuple[str, str, str] | None:
     words = a.command[1:] if a.command[:1] == ["--"] else a.command
     if not words:
         return None
-    return a.run or run, a.id, words[0] if len(words) == 1 else shlex.join(words)
+    given = a.run if a.run and not set("$`") & set(a.run) else run  # `--run "$TEAM_RUN"` is this run
+    return given, a.id, words[0] if len(words) == 1 else shlex.join(words)
 
 
 def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
@@ -571,7 +572,7 @@ def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
                 continue
             in_run, tid, line = got
             try:
-                t = board.tickets_now(Path(in_run).expanduser().resolve()).get(tid)
+                t = board.tickets_now((Path(at) / Path(in_run).expanduser()).resolve()).get(tid)  # from where it is typed
             except UNREADABLE:
                 t = None
             out.append((line, (board.workdir(t) if t else None) or at))  # board refuses a ticket with none

@@ -316,7 +316,8 @@ def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, chec
                     "python3 -u /x/board.py bg T1 -- git push --force origin main"):  # fmt: skip
         got = guard(bash(wrapped, str(checkout / "src")), run)
         assert got and got["permissionDecision"] == "deny", wrapped
-    for fine in ("board bg T1 -- rm -rf src", "board ran --bg T1 'find . -name x -delete'"):
+    for fine in ("board bg T1 -- rm -rf src", "board ran --bg T1 'find . -name x -delete'",
+                 'board --run "$TEAM_RUN" bg T1 -- rm -rf src', f"board --run ../{run.name} bg T1 -- rm -rf src"):  # fmt: skip
         assert guard(bash(fine, str(checkout)), run) is None, fine  # typed in the main checkout, run in wt
 
 
