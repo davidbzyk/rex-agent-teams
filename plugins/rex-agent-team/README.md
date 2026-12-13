@@ -142,7 +142,7 @@ launch/alert-triage --dry-run --dir ~/Projects/my-repo
 launch/alert-triage --dir ~/Projects/my-repo
 ```
 
-It opens the Rex session `triage-lanes`: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its own session name lets it run beside the issue lanes on the same Mac, and its board uses port 8898. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
+It opens the Rex session `triage-lanes`: `orchestrator`, `opus`, `sonnet`, `haiku`, `astra`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its own session name lets it run beside the issue lanes on the same Mac, and its board uses port 8898. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
 
 In its orchestrator tab, name the lineup when you start the work: `/rex-issue-lanes:start-team lineup <this folder>/lineups/alert-triage.json, <what to triage>`. Without it, `start-team` reads the issue lanes' lineup and coordinates their seats instead of the `triage-*` ones.
 
@@ -208,7 +208,7 @@ A running seat keeps the model it started with. Restart it to switch:
 | Issue lanes, alert triage | close its tab, then run the launcher |
 | Linux server | `rex window close -s server <seat>`, then run `launch/server` |
 
-On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.2-sol (high)', the lineup asks for ...` so the board never records the wrong model.
+On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.3-astra (high)', the lineup asks for ...` so the board never records the wrong model.
 
 ### Drop a CLI you don't have
 
@@ -234,10 +234,10 @@ A merge does not ship: the orchestrator gathers merged PRs, about 5 to 10 at a t
 
 A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/rex-agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.
 
-Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus, Neon and Sol are listed on XHIGH and HIGH, and the effort a seat launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung. Every roster launches Opus, Neon and Sol at xhigh, so all three sit on XHIGH and still take HIGH work. So the lanes a team starts are fixed, and moving a top seat between XHIGH and HIGH is an effort change in the roster:
+Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus and Neon are listed on XHIGH and HIGH, and the effort a seat launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung. Every roster launches Opus and Neon at xhigh, so both sit on XHIGH and still take HIGH work, and Astra at high, so it sits on HIGH. So the lanes a team starts are fixed, and moving a top seat between XHIGH and HIGH is an effort change in the roster:
 
 ```json
-{"lineup": "server-b", "rungs": {"XHIGH": ["opus", "neon", "sol"], "HIGH": ["opus", "neon", "sol"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"], "LOW": ["haiku", "luna"]}, ...}
+{"lineup": "server-b", "rungs": {"XHIGH": ["opus", "neon"], "HIGH": ["opus", "neon", "astra"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"], "LOW": ["haiku", "luna"]}, ...}
 ```
 
 Seats are named by `model_window`. The orchestrator assigns each ticket to a seat on its step class's rung, then by grade within the rung; when that rung is busy a higher-rung seat may take it, never a lower one. It proposes moving a seat up or down a rung from its grades between runs; you make the change by editing `rungs`. The seat `grok` runs Grok 4.7 through `cursor-agent`. In the run's `team.toml`, each step class names a `rung` instead of a model. `docs/tiering.md` explains the rungs for every team, and the group's `references/grading.md` the grades.
