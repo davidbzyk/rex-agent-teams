@@ -711,7 +711,7 @@ def test_roster_c_puts_a_codex_orchestrator_over_roster_a_and_keeps_its_seats(tm
     used = json.loads(Path(run.stdout.strip()).read_text())
     assert (used["orchestrator"]["cli"], used["orchestrator"]["model"]) == ("codex", "gpt-6.3-astra")
     assert used["orchestrator"]["command"].startswith("codex --dangerously-bypass-approvals-and-sandbox ")
-    assert used["orchestrator"]["model_window"] not in [s["model_window"] for s in used["seats"]]
+    assert used["orchestrator"]["model_window"] == "astra"
     assert [s["model_window"] for s in used["seats"]] == [s["model_window"] for s in a["seats"]]
 
 

@@ -5,22 +5,22 @@ does.
 
 ## The ladder
 
-Rungs are by what the work is, not by who is free. Opus, Neon and Sol are listed on both XHIGH and
+Rungs are by what the work is, not by who is free. Opus and Neon are listed on both XHIGH and
 HIGH, and the effort a seat launches at picks between them: at xhigh or max it sits on XHIGH, below
 that on HIGH. Every other seat sits on one rung. So the lanes a team starts are fixed before the
-first ticket, and moving Opus, Neon or Sol between the top two rungs is an effort change in the
+first ticket, and moving Opus or Neon between the top two rungs is an effort change in the
 roster.
 
 | Rung | Work | Seats |
 | --- | --- | --- |
-| XHIGH | judgment, design, security, architecture, database, second looks | Opus, Neon, Sol at xhigh |
-| HIGH | build to a settled spec, fix findings, research that needs judgment | Opus, Neon, Sol at high |
+| XHIGH | judgment, design, security, architecture, database, second looks | Opus, Neon at xhigh |
+| HIGH | build to a settled spec, fix findings, research that needs judgment | Opus, Neon, Astra at high |
 | MEDIUM | smaller settled specs and fixes, independent QA | Sonnet, Terra, DeepSeek, Grok 4.7, Hydrogen |
 | LOW | near-mechanical: simple lookups, data work, clerk, publish loops, renames | Haiku, Luna |
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
 Reasoning levels are set in each roster and are not changed from here. With every roster as it
-ships, Opus, Neon and Sol all run at xhigh (XHIGH) and still take HIGH work. Until 2026-12-09 only
+ships, Opus and Neon run at xhigh (XHIGH) and still take HIGH work, and Astra runs at high (HIGH). Until 2026-12-09 only
 Opus did, and a database ticket waited 193 minutes for it while Neon and Sol sat on HIGH.
 
 ## Step classes to rungs

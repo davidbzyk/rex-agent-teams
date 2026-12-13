@@ -166,7 +166,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     assert typed(env, "agent4") == (
         f"export TEAM_TRANSPORT=rex TEAM_SEAT=agent4 TEAM_RUN={run}; {codex_line(env['work'])}"
         " --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false"
-        " --model gpt-6.2-sol -c 'model_reasoning_effort=\"xhigh\"'"
+        " --model gpt-6.3-astra -c 'model_reasoning_effort=\"high\"'"
     )
     # a Claude seat loads this plugin's inbox hooks; other harnesses are left as written
     assert typed(env, "orchestrator").startswith(
@@ -193,7 +193,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     assert {a.tab: a.harness for a in parsed.agents}["agent7"] == "agy"
     for name in ("lineup.json", "brief.md", "logbook.md", "team.toml", "board.md", "board.html"):
         assert (run / name).exists(), name
-    assert "| agent4 | gpt-6.2-sol | free" in (run / "board.md").read_text()
+    assert "| agent4 | gpt-6.3-astra | free" in (run / "board.md").read_text()
     assert f"board: {(run / 'board.html').as_uri()}" in out
 
 
@@ -447,7 +447,7 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
     run = Path(capsys.readouterr().out.splitlines()[0])
     assert "--model claude-opus-5-5 --effort medium" in typed(env, "orchestrator")
     assert typed(env, "agent1").endswith(f"--model claude-opus-5-5 --effort high --name {run.name}-agent1")
-    assert typed(env, "agent4").endswith("--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"'")
+    assert typed(env, "agent4").endswith("--model gpt-6.3-astra -c 'model_reasoning_effort=\"low\"'")
     assert typed(env, "agent7").endswith(f"--model gemini-4-hydrogen-low --add-dir {HOOKS}/antigravity")
     roster = json.loads((run / "agents.json").read_text())["agents"]
     assert (roster["agent1"]["reasoning"], roster["agent7"]["model"]) == (
