@@ -106,4 +106,4 @@ Optional. If you run a proxy that answers with your CLI logins, such as [CLIProx
    LANE_TAILSCALE_KEY=tskey-auth-...
    ```
 
-Every new lane uses them. To stop, empty `LANE_PROXY`. A lane that is already running keeps its access until you end it. An image from before this needs a new `./build && ./lane upload`.
+Every new lane uses them. `lane-join` puts the lane on the network, and `lane-tailscaled` starts Tailscale again whenever it stops. Its state is kept in `/run/tailscale/tailscaled.state` in the lane, so it joins again with no key; the key being Ephemeral is what makes Tailscale forget a lane that is gone. To stop, empty `LANE_PROXY`. A lane that is already running keeps its access until you end it. An image from before this needs a new `./build && ./lane upload`.
