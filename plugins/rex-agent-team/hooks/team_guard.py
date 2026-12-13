@@ -10,7 +10,8 @@ There it refuses:
     `grok -p`, `gemini -p`, `pi -p`): the one local review per ticket runs through
     scripts/review.py, which this check lets pass. It reads the command line (shell_commands.py),
     so a script file that starts one is not seen;
-  - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
+  - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`), or
+    one `board ran` or `board bg` runs for that ticket,
     until the orchestrator records `board.py ruling <id> redesign`;
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
   - deleting a folder that is not in a git worktree or a ticket's $HOME/.cache/<ticket id>, a main checkout's
@@ -41,7 +42,7 @@ import calls
 import board
 import holds
 import pg
-from shell_commands import Scope, prefixed_commands, simple_commands
+from shell_commands import Scope, board_runs, prefixed_commands, simple_commands
 
 # calls.py names each CLI's subagent tool Agent; Codex's thread tools stay on with its subagents off
 SUBAGENT_TOOLS = {
@@ -534,6 +535,17 @@ def stopped_branch(run: Path, cwd: str) -> str | None:
     return None
 
 
+def stopped_by_board(run: Path, text: str, cwd: str) -> str | None:
+    """The board's refusal when `board ran|bg ID` would push for a stopped ticket: the push runs in
+    that ticket's worktree, wherever this line is typed."""
+    for w, _ in simple_commands(text):
+        tid, line = board_runs(w)
+        t = board.tickets_now(run).get(tid) if tid and push_dirs(line, cwd) else None
+        if t and t["stop"]:
+            return board.stopped(t)
+    return None
+
+
 def main() -> int:
     call = calls.read()
     if call is None:
@@ -587,6 +599,8 @@ def main() -> int:
         for where in push_dirs(text, call.cwd):
             held_by = stopped_branch(Path(run), where)
             why = why or (f"push refused: {held_by}" if held_by else None)
+        held_by = stopped_by_board(Path(run), text, call.cwd)
+        why = why or (f"push refused: {held_by}" if held_by else None)
     except UNREADABLE:  # what it refused before that still is
         pass
     return calls.deny(call, why) if why else 0

@@ -2086,6 +2086,8 @@ def test_a_long_note_keeps_its_full_text_in_a_file_and_a_short_head_on_the_row(r
     head, path = row.split(" … full text: ")
     assert head == "x" * 240 and Path(path).parent == run / "notes" and Path(path).read_text() == text + "\n"
     assert b(run, "--seat", "user", "drop", "T1", "z" * 301) == 2  # a why keeps its limit
+    assert b(run, "--seat", "agent1", "note", "../../away", text) != 0
+    assert not list(run.parent.glob("away-*")) and len(list((run / "notes").iterdir())) == 1
 
 
 def test_take_refuses_a_carried_ticket_whose_spec_is_gone(run, tmp_path, monkeypatch, capsys):

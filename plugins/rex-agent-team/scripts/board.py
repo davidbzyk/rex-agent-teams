@@ -990,6 +990,8 @@ def kept(run: Path, text: str | None, what: str, tid: str) -> str:
     text = one_line(text, what, sys.maxsize)
     if len(text) <= LONG:
         return text
+    if not TICKET_ID.match(tid):  # it names the file: before the ticket is looked up, it is only what was typed
+        raise BoardError(f"no such ticket: {tid}")
     notes = run / "notes"
     try:
         notes.mkdir(parents=True, exist_ok=True)
