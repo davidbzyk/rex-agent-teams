@@ -25,18 +25,20 @@ Each item here cost a seat a turn or more in an earlier run.
    started listens in the ticket's worktree, so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
 
-## Eight more
+## Nine more
 
-- Board text stops at 300 characters: put the detail in a file and name the file;
-  don't reword and retry: write the detail to a file in your scratch and name it. Single-quote a value
-  that contains `$`.
+- Board text past 300 characters, 600 for a handoff or an answer, is cut on its row and kept whole in the run
+  folder, which is deleted with the lane: put what was found and what is left first, never a file named in its
+  place. Single-quote a value that contains `$`.
 - No push before the orchestrator's Stop 2 "approved".
 - Before you push, run the pre-push hook's own test selection locally (the run's `team.toml` names the
   command `push_check`; `board take` prints it).
 - List environment variable names only, never values (`env | cut -d= -f1`).
-- End your turn to wait on anything; never sleep, poll a task's status or hold a turn open. Start a push, tests
-  or a review with `board bg <id> -- <command>`, and the real run with `board ran --bg <id> <command>`: each
-  messages you when it ends.
+- End your turn to wait on anything: a push, a test run, a bot, an approval; never sleep, poll a task's status or
+  hold a turn open. Start a push, tests or a review with `board bg <id> -- <command>`, and the real run with
+  `board ran --bg <id> <command>`: each messages you when it ends. `board ran` records the ticket's real run,
+  so a push or a unit test suite never goes through it.
+- Never run `board show` again to wait for another seat. End your turn; its message wakes you.
 - Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
   `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
   variable (its `--help` names it), never into `$HOME/.config`.
@@ -75,6 +77,11 @@ Each item here cost a seat a turn or more in an earlier run.
 - 'Read in full' only after every line was read; otherwise name the ranges.
 - A rebase, amend, merge or formatter run is an edit: rerun the checks after it and name the head they ran on.
 - Never quote a background task's result before it has ended and you have read its output.
+- A real run's result names the commit it ran on. After a rebase, the old result is not a pass for the
+  new head.
+- `board ran` is the proof run. Fix and test locally, and record a real run only when you expect it to pass.
+- A tool's 'truncated output' warning means you have not read it. Read the saved file or the rest in
+  slices before writing 'read', 'all', 'none' or a cause.
 - Join a check to the commit with `&&`, never `;`.
 - A grep cut by `head`/`tail`, or truncated output, proves nothing about what was cut: rerun it uncut
   before writing 'only', 'none' or 'all'.

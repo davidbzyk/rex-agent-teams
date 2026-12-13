@@ -324,7 +324,7 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "is deleted: no longer copying" in out
 
 
-def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent=""):
+def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000"):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in.
     A lane command holding `sent` has its input kept in tmp/sent instead."""
     lane_in(tmp)
@@ -337,12 +337,21 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent=""):
     env = fake(
         tmp,
         sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
-            *"template ls"*) echo '{templates}' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
+            *"template ls"*) echo '{templates}' ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
         psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
         date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "up", "x", *args], check=False, env=env | (given or {}), capture_output=True, text=True)
     return (log.read_text() if log.exists() else ""), run
+
+
+def test_up_warns_of_a_lane_smaller_than_it_asked_for_and_starts_it(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=owner/mine\n", size="4\\n7971")
+    assert "got 4 CPUs and 7971 MiB, not the 8/16384 asked for" in run.stderr
+    assert "lane-start" in did
+    (tmp_path / "full").mkdir()
+    _, full = up(tmp_path / "full", "LANE_REPO=owner/mine\n")
+    assert "asked for" not in full.stderr
 
 
 @pytest.mark.parametrize(
@@ -742,6 +751,27 @@ def test_the_usage_sampler_writes_the_vms_readings_and_the_kills_since_it_starte
         when, load, cpus, *rest = row.split("\t")
         assert datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ") and load == "3.50" and int(cpus) > 0
         assert rest == ["2048", "8192", "512", kills, "1.25"]
+
+
+def test_the_usage_sampler_tells_the_orchestrator_once_when_processes_are_killed_for_memory(tmp_path):
+    root = usage_root(tmp_path)
+    (root / "opt/lane/plugin/bin").mkdir(parents=True)
+    team = root / "opt/lane/plugin/bin/team"
+    team.write_text(f'#!/bin/bash\nprintf "%s|" "$@" >> {tmp_path}/sent; echo >> {tmp_path}/sent\n')
+    team.chmod(0o755)
+    run_dir = tmp_path / ".local/state/rex-agent-team/mac/runs/r1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "lineup.json").write_text("{}")
+    # Kills go 2, 5, 7 over three lines: the second kill comes inside ten minutes of the first line sent.
+    sleep = (
+        f'n=$(cat {tmp_path}/n 2>/dev/null || echo 0); echo $((n + 1)) > {tmp_path}/n; ((n < 2)) || kill $PPID; '
+        f'echo "oom_kill $((n ? 7 : 5))" > {root}/proc/vmstat'
+    )
+    env = fake(tmp_path, sleep=sleep) | {"LANE_ROOT": str(root)}
+    subprocess.run([HERE / "bin" / "lane-usage"], env=env, capture_output=True, text=True, timeout=5)
+    (sent,) = (tmp_path / "sent").read_text().splitlines()
+    assert sent.startswith(f"--run|{run_dir}|send|orchestrator|VM killed 3 process(es) for memory (total 3, 2048 MiB free")
+    assert sent.endswith("|--from|minder|--when-idle|")
 
 
 def test_one_usage_sampler_runs_and_the_save_stops_it_and_nothing_else(tmp_path):

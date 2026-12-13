@@ -62,7 +62,7 @@
       "model": "grok-4.7-{reasoning}",
       "reasoning": "high",
       "model_window": "grok",
-      "command": "cursor-agent --yolo --trust --approve-mcps --model {model}"
+      "command": "cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model {model}"
     },
     {
       "cli": "agy",

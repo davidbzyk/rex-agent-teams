@@ -368,3 +368,24 @@ def test_assign_sends_nothing_when_the_seat_may_not_take_it_or_is_busy(env, caps
     status(env, B["opus1"], "working")
     assert team(env, "assign", "opus1", "T1") == 1
     assert typed(env) == [] and inbox.claim(env.run, "opus1") == []
+
+
+def test_assign_delivers_a_ticket_reassigned_to_the_seat_with_no_take(env, capsys, ticket):
+    assert ticket("--seat", "orchestrator", "reassign", "T1", "opus1", "codex1 is stuck") == 0
+    status(env, B["opus1"], "idle")
+    took = []
+    assert team(env, "assign", "opus1", "T1", sleep=lambda _: took.extend(inbox.claim(env.run, "opus1"))) == 0
+    (message,) = took
+    text = message["body"]
+    if "msgs/" in text:
+        (file,) = (env.run / "msgs").iterdir()
+        text = file.read_text()
+    assert "already yours (reassigned)" in text and "`board show T1`" in text
+    assert "board take" not in text
+
+
+def test_assign_still_refuses_a_ticket_the_seat_took_itself(env, capsys, ticket):
+    ticket("--seat", "opus1", "take", "T1")
+    status(env, B["opus1"], "idle")
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert typed(env) == [] and inbox.claim(env.run, "opus1") == []

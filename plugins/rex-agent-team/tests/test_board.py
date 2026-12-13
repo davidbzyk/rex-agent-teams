@@ -2106,3 +2106,18 @@ def test_take_refuses_a_carried_ticket_whose_spec_is_gone(run, tmp_path, monkeyp
     capsys.readouterr()
     assert b(run, "take", "T1", "--seat", "agent1") == 1
     assert "T1 was carried from an earlier run and its spec/worktree is gone" in capsys.readouterr().err
+
+
+def test_a_handoff_keeps_600_characters_on_its_row_and_a_note_300(run, capsys):
+    long = "found " * 75  # 449 characters once stripped
+    b(run, "add", "work", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "handoff", "T1", long, "--seat", "agent1") == 0
+    assert b(run, "note", "T1", long, "--seat", "agent1") == 0
+    rows = {e["op"]: e["text"] for e in board.read_events(run)[0] if e["op"] in ("handoff", "note")}
+    assert rows["handoff"] == long.strip() and " … full text: " in rows["note"]  # the row outlives the lane
+    assert b(run, "handoff", "T1", "y" * 700, "--seat", "agent1") == 0  # past 600 it is kept, never refused
+    capsys.readouterr()
+    assert b(run, "--seat", "user", "drop", "T1", "z" * 301) == 2
+    err = capsys.readouterr().err
+    assert "shorten it to what was found" in err and "put the detail in a file" not in err

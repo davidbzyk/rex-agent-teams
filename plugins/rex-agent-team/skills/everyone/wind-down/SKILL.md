@@ -25,7 +25,8 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
 Update `board handoff` at every stop and at PR open, not only at the end. Before saying nothing runs,
 check processes with `pgrep -u $(id -un)`, not only the background-task list.
 
-A file in the run folder (`handoffs/<seat>.md`) is optional, for what doesn't fit on a line.
+The handoff holds what you found and what is left, in words. A file in the run folder may hold more
+detail, but it is deleted with the lane, so the handoff never points at it in place of the finding.
 
 ## The orchestrator
 
@@ -44,7 +45,8 @@ or script found, never only its path.
 first person: what happened, why, and the fix that stops it happening again, marked as in place, in a PR,
 or not built. One written only when the user asks is a deduction on your own card (`late-rca`).
 
-**Before the end:**
+**Before the end:** a seat whose session died (a model or network error as its last event) gets its
+handoff written by you from its board notes.
 
 1. `board cards` lists no PR with rounds missing, and `board handoff` names no ticket without a line.
 2. Every ticket is graded, failed and reassigned ones too, with an event for each deduction.

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -1174,3 +1175,25 @@ def test_a_minder_message_that_went_but_was_not_logged_counts_as_sent(run, monke
     went = type("R", (), {"returncode": minder.team.UNLOGGED, "stdout": "", "stderr": "sent, but cannot log"})
     monkeypatch.setattr(minder.subprocess, "run", lambda *a, **kw: went)
     assert minder.send(run, "orchestrator", "PR 7 is clear") is True  # its board row is written: no resend
+
+
+def test_a_seat_is_not_sent_to_threads_the_orchestrator_said_to_leave(run, monkeypatch):
+    started(run, pr=7)
+    started(run, n=2, seat="agent1", pr=8)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads, a conflict with its base")
+    assert b(run, "ruling", "T1", "redesign", "the threads wait for the redesign", *ORCH) == 0
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
+    assert team_stop.unfinished(run, "agent1") == "PR 8 (T2) has 2 open review threads, a conflict with its base"
+
+
+def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
+    started(run)
+    second(wrong())
+    minder.tell(run)
+    logs = run / "ran"
+    logs.mkdir()
+    (logs / f"T1-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log").write_text("")
+    assert team_stop.unfinished(run, "agent2") is None
+    board.change(run, lambda _: [board.event("agent2", "ran", "T1", text="tests", code=1)])
+    said = team_stop.unfinished(run, "agent2")
+    assert "mistake 1 has no answer" in said and "an answer of what you are waiting on is enough" in said
