@@ -14,8 +14,9 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    redesign stops, one clause each. `board outcome` is the orchestrator's: ask for it.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
-   on the list until it's down. Remove a worktree from the root checkout in one command:
-   `cd <root checkout> && git worktree remove <path>`. Never from inside it.
+   on the list until it's down. A worktree stays until its PR merges, since its gitignored run output
+   stays with it. Then remove it from the root checkout in one command:
+   `cd <root checkout> && git worktree remove --force <path>`. Never from inside it.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
    first. Leaving it out is a deduction (`no-what-went-wrong`). It lists your own mistakes first, each
