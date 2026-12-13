@@ -310,7 +310,8 @@ def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, chec
     wt = checkout / ".worktrees" / "wt"
     board.main(["--run", str(run), "add", "one", "--worktree", str(wt), "--seat", "orchestrator"])
     for wrapped in ("board bg T1 -- git push --force origin main", "board ran T1 'gh pr merge 7 --squash'",
-                    "board bg --seat agent1 T1 -- claude -p review", "board bg T1 -- rm -rf ../../src"):  # fmt: skip
+                    "board bg --seat agent1 T1 -- claude -p review", "board bg T1 -- rm -rf ../../src",
+                    "board ran T1 'board ran T1 \"git push --force origin main\"'"):  # fmt: skip
         got = guard(bash(wrapped, str(checkout / "src")), run)
         assert got and got["permissionDecision"] == "deny", wrapped
     for fine in ("board bg T1 -- rm -rf src", "board ran --bg T1 'find . -name x -delete'"):
