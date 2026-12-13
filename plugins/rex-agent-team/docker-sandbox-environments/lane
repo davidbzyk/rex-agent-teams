@@ -217,7 +217,7 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
         fi
         lost=0
         [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
-        if copy "$1" "$2" && new=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(copied) from record where vm = :'vm'") &&
+        if copy "$1" "$2" && new=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(copied) from record where vm = :'vm' and coalesce(row->'body'->>'by', row->'body'->>'from', row->>'seat', '') not in ('minder', 'checker', 'pr-queue')") &&
             said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
             bad=0
             [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
@@ -335,6 +335,10 @@ case "${1-}" in
         lane=$2 ready=
         trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running and billing; ./lane rm $lane ends it" >&2' EXIT
         sbx --cloud create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} --ttl "${LANE_TTL:-23h50m}" --on-timeout stop
+        # The size is fixed when the template is uploaded: one uploaded smaller once gave every lane half a machine (2026-12-13).
+        size=$(sbx --cloud exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
+        ((${cpus:-0} >= ${LANE_CPUS:-8} && ${mib:-0} * 100 >= ${LANE_MEMORY:-16384} * 95)) ||
+            echo "lane: $2 got ${cpus:-?} CPUs and ${mib:-?} MiB, not the ${LANE_CPUS:-8}/${LANE_MEMORY:-16384} asked for; the size comes from the uploaded template: ./lane upload makes the next lanes full size" >&2
         # Rex's server first, so a lane can be opened at once: one that a connection starts quits when it has no sessions.
         sbx --cloud exec "$2" bash -lc 'rex server start && rex server status | grep -E "^(version|started)"'
         show "$2"
@@ -346,7 +350,7 @@ case "${1-}" in
             sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
         # Your browser sign-ins, for every seat's lane-browser (sandbox.md): a fresh one for this lane from your own
         # local/sign-in, or else the one saved in local/; each on a pipe, readable by the lane's user alone, never in the image.
-        for f in auth-admin auth-user; do
+        for f in auth-admin auth-owner auth-user; do
             state=$([[ -x $here/local/sign-in ]] && "$here/local/sign-in" "$f") || state=$(cat "$here/local/$f.json" 2>/dev/null) || continue
             printf '%s\n' "$state" |
                 sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json && echo "$0.json is in, for lane-browser"' "$f"

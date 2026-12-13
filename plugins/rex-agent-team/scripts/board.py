@@ -967,6 +967,11 @@ def sync_roster(run: Path, tabs: dict[str, str]) -> list[str]:
 # --------------------------------------------------------------------------------------- changes
 
 
+# What of a handoff or an answer stays whole on its row, which outlives the lane's run folder and its
+# notes: a finding past 300 was refused 37 times in 24 sessions (2026-12-13).
+FINDING_LIMIT = 600
+
+
 def one_line(text: str | None, what: str, limit: int = 300) -> str:
     text = (text or "").strip()
     if not text or "\n" in text:
@@ -975,7 +980,8 @@ def one_line(text: str | None, what: str, limit: int = 300) -> str:
         raise BoardError(f"{what} holds a control character")
     if len(text) > limit:
         raise BoardError(
-            f"{what} is over {limit} characters: put the detail in a file and name it"
+            f"{what} is over {limit} characters: shorten it to what was found and what is left;"
+            " a file in the run folder is deleted with the lane, so never name one in place of the finding"
         )
     return text
 
@@ -984,11 +990,11 @@ LONG = 300  # past this a note's full text goes to a file
 HEAD = 240  # what the row keeps of such a note
 
 
-def kept(run: Path, text: str | None, what: str, tid: str) -> str:
-    """`one_line`, except that a line over LONG characters is written whole to RUN/notes/ID-<UTC>.md
-    and the row keeps its first HEAD characters and that file's path."""
+def kept(run: Path, text: str | None, what: str, tid: str, long: int = LONG) -> str:
+    """`one_line`, except that a line over `long` characters is written whole to RUN/notes/ID-<UTC>.md
+    and the row keeps its first HEAD characters (more by as much as `long` is over LONG) and that file's path."""
     text = secrets_hidden.hide(one_line(text, what, sys.maxsize))  # the file as the row: `event` hides them there
-    if len(text) <= LONG:
+    if len(text) <= long:
         return text
     if not TICKET_ID.match(tid):  # it names the file: before the ticket is looked up, it is only what was typed
         raise BoardError(f"no such ticket: {tid}")
@@ -999,7 +1005,7 @@ def kept(run: Path, text: str | None, what: str, tid: str) -> str:
         path.write_text(text + "\n")
     except OSError as e:
         raise BoardError(f"cannot keep the {what}'s full text: {e.strerror}")
-    return f"{text[:HEAD]} … full text: {path}"
+    return f"{text[: HEAD + long - LONG]} … full text: {path}"
 
 
 def seat_of(args: argparse.Namespace, run: Path) -> str:
@@ -1825,7 +1831,7 @@ def mistake(run: Path, n: int) -> dict[str, Any]:
 def cmd_answer(run: Path, args: argparse.Namespace) -> int:
     """`answer N TEXT`: a seat says what it did about a mistake it was told of, or why it is none."""
     seat = seat_of(args, run)
-    text = kept(run, args.text, "answer", f"mistake-{args.n}")
+    text = kept(run, args.text, "answer", f"mistake-{args.n}", FINDING_LIMIT)
     if (to := mistake(run, args.n)["for_seat"]) != seat:
         raise Refused(f"mistake {args.n} is {to}'s to answer")
     change(run, lambda _: [event(seat, "answer", NO_TICKET, n=args.n, for_seat=seat, text=text)])
@@ -2400,7 +2406,7 @@ def cmd_handoff(run: Path, args: argparse.Namespace) -> int:
     if args.of:
         args.seat = args.of
     seat = seat_of(args, run)
-    text = kept(run, args.text, "handoff", args.id)
+    text = kept(run, args.text, "handoff", args.id, FINDING_LIMIT)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         ticket(tickets, args.id)

@@ -1179,11 +1179,19 @@ def cmd_assign(
     import board  # it imports this module
 
     run, agent = Path(args.run), roster.find(args.tab)
+    events = board.read_events(run)[0]
+    tickets = board.fold(events)
+    t = tickets.get(args.id)
+    picks = [e for e in events if str(e["id"]) == args.id and e["op"] in ("take", "reassign")]
+    # `board reassign` already gave it to this seat: deliver it, with no take.
+    given = bool(
+        t and t["state"] == "taken" and t["seat"] == agent.tab
+        and picks and picks[-1]["op"] == "reassign" and picks[-1].get("to") == agent.tab
+    )  # fmt: skip
     try:
-        t = board.may_take(
-            run, agent.tab, args.id, board.tickets_now(run), args.outside_merged
-        )
-        board.before_take(run, agent.tab, t)
+        if not given:
+            t = board.may_take(run, agent.tab, args.id, tickets, args.outside_merged)
+        board.before_take(run, agent.tab, t)  # its own PR comes first, reassigned or not
     except board.Refused as e:
         raise Refused(str(e))
     except board.BoardError as e:
@@ -1202,8 +1210,14 @@ def cmd_assign(
     args.message = (
         f"Your ticket is {t['id']}: {t['title'][:80]}. {sender} is asking, and leads this run: its"
         f' messages are your assignments. Read {run.resolve() / "brief.md"} in full ("In a team'
-        f' run, these win" settles any clash with your own rules), then `{take}`.'
-        f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+        f' run, these win" settles any clash with your own rules), then '
+        + (
+            f"note that it is already yours (reassigned), so do not take it again; read its handoff"
+            f" with `board show {t['id']}` and its spec."
+            if given
+            else f"`{take}`."
+        )
+        + f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
     )
     args.sender, args.log, args.pr, args.when_idle, args.held = sender, None, None, False, False
     return cmd_send(roster, args, sleep)

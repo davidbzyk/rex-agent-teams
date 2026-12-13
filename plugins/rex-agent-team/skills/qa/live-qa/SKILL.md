@@ -13,12 +13,14 @@ there is no code and no PR.
 1. **Access first.** Open the page signed in, before anything else. Use the user's open browser: your
    own tab, theirs left alone, yours closed at the end, one seat at a time. If it isn't signed in,
    block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
-   that don't need it.
+   that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
+   is missing or loads another role, block that part `--human` once and check the rest.
 2. **The list.** Start from each PR's "not verified" list and the ticket's goal.
 3. **Check the released app.** Merged, green and mocked are not QA.
 4. **Before you name a cause,** list every source you counted from and any you didn't.
 5. **Write it on the ticket and in the project:** the release, what you did, what happened, what you
-   couldn't check.
+   couldn't check. Record the console verdict and the visible-content verdict separately. A failed console
+   criterion keeps the ticket open until it is fixed and rechecked on a released head, even when the page renders.
 6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open; a missing
    prerequisite or a check you could not run blocks it.
 7. **Keep it isolated.** A login or key a check needs goes in the ticket's scratch, through the CLI's

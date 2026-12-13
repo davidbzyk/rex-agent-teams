@@ -12,6 +12,7 @@ import os
 import re
 import signal
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import calls
@@ -32,20 +33,63 @@ def late(*_: object) -> None:
     raise Late
 
 
+# A seat was held 8 times on a mistake whose answer waited on its own real run (2026-12-13).
+FRESH = timedelta(minutes=10)
+
+
+def when(ts: object) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(ts))
+    except ValueError:
+        return None
+
+
+def running(run: Path, mine: set[str], events: list[dict]) -> bool:
+    """Whether a `board ran --bg` on one of `mine` has no `ran` recorded since it started."""
+    for log in (run / "ran").glob("*.log"):
+        tid, _, stamp = log.stem.rpartition("-")
+        try:
+            began = datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=UTC, microsecond=0)
+        except ValueError:
+            continue
+        if tid in mine and not any(
+            e["op"] == "ran" and str(e["id"]) == tid and (at := when(e.get("ts"))) and at >= began for e in events
+        ):
+            return True
+    return False
+
+
 def unfinished(run: Path, seat: str) -> str | None:
     """What `seat` still has to do before it stops; None when it may."""
     events = board.read_events(run)[0]
     if seat in board.holds_now(run, events):
         return None
+    tickets = board.fold(events)
+    told = {
+        (e.get("run_id"), e.get("n")): when(e.get("ts"))
+        for e in events
+        if e["op"] == "told" and e["for_seat"] == seat
+    }
+    waiting = running(run, {t["id"] for t in tickets.values() if (t["seat"] or t["owner"]) == seat}, events)
+
+    def fresh(m: dict) -> bool:
+        at = told.get((m.get("run_id"), m["n"]))
+        return bool(at and datetime.now(UTC) - at < FRESH)
+
     todo = [
-        f'mistake {m["n"]} has no answer ({m["what"]} {m["fix"]} Then `board answer {m["n"]} "<what you did>"`)'
+        f'mistake {m["n"]} has no answer ({m["what"]} {m["fix"]} Then `board answer {m["n"]} "<what you did>"`;'
+        " an answer of what you are waiting on is enough for now)"
         for m in board.mistakes(run, events)
-        if m["for_seat"] == seat and m["told"] and not m["answer"]
+        if m["for_seat"] == seat and m["told"] and not m["answer"] and not (waiting and fresh(m))
     ]
-    for t in board.fold(events).values():
+    for t in tickets.values():
         if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
             continue
-        if t["pr"] and board.unmerged(t) and (needs := board.pr_checked(run, t)):
+        needs = board.pr_checked(run, t) if t["pr"] and board.unmerged(t) else None
+        lead = [e for e in events if str(e["id"]) == t["id"] and e.get("by") == "orchestrator"]
+        if needs and lead and lead[-1]["op"] in ("block", "ruling"):  # the orchestrator said to leave its threads
+            needs = ", ".join(n for n in needs.split(", ") if "open review thread" not in n)
+        if needs:
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
         up = holds.left_running(t["worktree"], seat, run) if t["state"] == "review" and board.workdir(t) else []
         if up:

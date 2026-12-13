@@ -51,7 +51,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
 3. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
-   on it before the rest.
+   on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
+   runs until it recovers, then let them go one at a time.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work.
@@ -59,8 +60,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 7. **What's still running.** Get a seat's servers stopped before you clear it.
 
 Then the seats that went quiet: one idle past 30 minutes with an open ticket, or whose last send did not
-arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"`, never
-a second assignment of a ticket someone still holds.
+arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"` and then
+`team assign <seat> <ticket>`, which sends it the spec.
 
 ## Claims
 
@@ -77,7 +78,8 @@ board? Call a test a flake only after measured repeat runs on main.
 ## Board usage
 
 - `board show` prints the board, `board show <id>` one ticket.
-- Board text stops at 300 characters: put the detail in a file and name it.
+- Board text past 300 characters, 600 for a handoff or an answer, is cut on its row and kept whole in the run
+  folder, which goes with the lane: put the finding first, never a file named in its place.
 - A 'seat is held' notice needs no reply.
 
 ## Assigning
@@ -91,6 +93,7 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - A LOW or weak seat's ruling is numbered steps, each naming the file it changes.
 - Give spec paths as absolute paths.
 - A release trace, tracker read or other lookup that opens no PR gets `--class trace`.
+- Viewer privacy, permission pools, shared-reader visibility and races are `hard` class (XHIGH), whatever their size.
 - Tickets that share code get `board add --needs` and merge in that order.
 - If `team assign` refuses, do not send the assignment text.
 
@@ -102,7 +105,9 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   plan that touches many files is split too). Name what will be checked after release, and ask the user now for any
   sign-in, account or test data QA will need.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
-  diff. Approve, and the seat opens the PR.
+  diff. Approve, and the seat opens the PR. Read a Stop 2 diff one file at a time
+  (`git -C <worktree> diff origin/main... -- <file>`), each read short enough that your CLI does not truncate
+  it. A 'truncated output' warning means that part is unread.
 
 A Stop 1 approval never says push. Approve Stop 2 only after reading the code diff in the seat's worktree and
 checking every 'invalid' local verdict against every site it names, never from the seat's summary. One ruling per
