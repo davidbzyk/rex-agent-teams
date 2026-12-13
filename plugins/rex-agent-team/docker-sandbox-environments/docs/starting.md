@@ -84,7 +84,7 @@ Start with [`.env.example`](../.env.example), which lists every setting. For wha
 | `local/bin/lane-setup` | Runs in the freshly cloned repo, if `LANE_SETUP` is not set |
 | `local/bin/lane-review` | Reviews a ticket before its first push, if `LANE_REVIEW` is not set |
 | `local/home/`, `local/etc/` | Copied over the image's own settings for each CLI |
-| `local/sign-in` | Run on your Mac by `./lane up` with `auth-admin`, `auth-owner` or `auth-user`, once for each lane: prints a fresh browser sign-in (a Playwright storage state) that goes in place of the saved `local/<name>.json`, or exits non-zero to send the saved one |
+| `local/sign-in` | Run on your Mac by `./lane up` with `auth-admin` or `auth-user`, once for each lane: prints a fresh browser sign-in (a Playwright storage state) that goes in place of the saved `local/<name>.json`, or exits non-zero to send the saved one |
 | `local/secrets` | Runs in place of `./secrets`, with `--cloud` (send to Docker) or `--lane` (print shell exports for the lane) |
 
 Make the `bin` files, `sign-in` and `secrets` executable. Keep logins out of `bin`, `home` and `etc`, which go into the image.

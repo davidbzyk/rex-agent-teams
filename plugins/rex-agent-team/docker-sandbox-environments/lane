@@ -350,7 +350,7 @@ case "${1-}" in
             sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
         # Your browser sign-ins, for every seat's lane-browser (sandbox.md): a fresh one for this lane from your own
         # local/sign-in, or else the one saved in local/; each on a pipe, readable by the lane's user alone, never in the image.
-        for f in auth-admin auth-owner auth-user; do
+        for f in auth-admin auth-user; do
             state=$([[ -x $here/local/sign-in ]] && "$here/local/sign-in" "$f") || state=$(cat "$here/local/$f.json" 2>/dev/null) || continue
             printf '%s\n' "$state" |
                 sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json && echo "$0.json is in, for lane-browser"' "$f"

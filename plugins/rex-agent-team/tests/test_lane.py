@@ -642,6 +642,17 @@ def test_a_local_sign_in_gives_each_lane_a_fresh_session_and_the_saved_one_stand
     assert '"session": "fresh auth-user"' in went[1] and "saved" not in went[1]
 
 
+def test_a_lane_gets_the_admin_sign_in_for_owner_pages_and_no_separate_owner_one(tmp_path):
+    (tmp_path / "local").mkdir()
+    sign_in = tmp_path / "local" / "sign-in"
+    sign_in.write_text('#!/bin/sh\necho \'{"session": "fresh\' "$1\\"}"\n')
+    sign_in.chmod(0o755)
+    did, run = up(tmp_path, "LANE_REPO=o/r\n")
+    assert run.returncode == 0, run.stderr
+    went = [c for c in did.split("\n> ") if 'cat > ~/"$0".json' in c]
+    assert [c.split("\n", 1)[0].rsplit(" ", 1)[1] for c in went] == ["auth-admin", "auth-user"]
+
+
 def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
     (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
     env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql', board="exit 0")

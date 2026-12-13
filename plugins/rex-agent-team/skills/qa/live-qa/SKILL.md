@@ -13,7 +13,7 @@ there is no code and no PR.
 1. **Access first.** Open the page signed in, before anything else. Use the user's open browser: your
    own tab, theirs left alone, yours closed at the end, one seat at a time. If it isn't signed in,
    block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
-   that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
+   that don't need it. Owner-only pages use the admin sign-in, the site's owner (`auth-admin.json` in a cloud lane). When it
    is missing or loads another role, block that part `--human` once and check the rest.
 2. **The list.** Start from each PR's "not verified" list and the ticket's goal.
 3. **Check the released app.** Merged, green and mocked are not QA.
