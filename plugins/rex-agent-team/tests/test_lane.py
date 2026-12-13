@@ -406,6 +406,17 @@ def test_deleting_a_lane_takes_its_key_off_each_host_and_no_other(tmp_path):
     assert keys.read_text() == "ssh-ed25519 AAAA mine\nssh-ed25519 CCCC rex-lane-sbx_12\n"
 
 
+def test_tailscale_starts_again_whenever_it_stops_and_rejoins_with_no_key(tmp_path):
+    starts = tmp_path / "starts"
+    # The third start ends the loop, as nothing else would.
+    env = fake(tmp_path, tailscaled=f'echo "$*" >> {starts}; (( $(wc -l < {starts}) < 3 )) || kill $PPID; exit 2', sleep="")
+    subprocess.run([HERE / "bin/lane-tailscaled"], env=env, capture_output=True, text=True, timeout=5)
+    started = starts.read_text().splitlines()
+    assert len(started) == 3
+    # A state in memory is lost with the daemon, and the lane would need its key again.
+    assert all("--state=/run/tailscale/" in s and "mem:" not in s for s in started)
+
+
 def test_a_lane_joins_the_network_of_your_own_proxy(tmp_path):
     did, run = up(tmp_path, PROXY + "LANE_TAILSCALE_KEY=tskey-auth-x\n")
     assert run.returncode == 0, run.stderr

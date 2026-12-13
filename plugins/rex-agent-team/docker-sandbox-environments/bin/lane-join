@@ -7,8 +7,8 @@ umask 077
 key=$(mktemp /dev/shm/key.XXXXXX)
 trap 'rm -f -- "$key"' EXIT
 cat > "$key"
-# Its state is in memory, so Tailscale forgets a lane that is gone.
-sudo sh -c 'mkdir -p /run/tailscale && nohup tailscaled --state=mem: --socket=/run/tailscale/tailscaled.sock >/tmp/tailscaled.log 2>&1 &'
+# lane-tailscaled starts the daemon again whenever it stops.
+sudo sh -c 'mkdir -p /run/tailscale && nohup "$0" >>/tmp/tailscaled.log 2>&1 &' "$(command -v lane-tailscaled)"
 for _ in {1..50}; do ! sudo tailscale status --json >/dev/null 2>&1 || break; sleep 0.2; done
 # Nothing on the network can call the lane. This VM's kernel lacks the firewall rules Tailscale would add.
 sudo tailscale up --auth-key="file:$key" --hostname="lane-$lane" --shields-up --accept-dns=false --netfilter-mode=off --timeout=60s
