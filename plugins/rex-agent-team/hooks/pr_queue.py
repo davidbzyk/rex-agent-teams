@@ -9,8 +9,8 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
   1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
      conflicts with its base, or a check failed, or every check has finished and every review bot has
-     reviewed the head. A bot that never reviews holds it up for ROUND after the head was committed at
-     most, and a repo with no checks for NO_CHECKS. Each clear PR is written to the board's "Clear on
+     reviewed the head. A bot still reviewing after ROUND makes it a `reviewing` row, which says to wait
+     (`board ready` waits for it too), and a repo with no checks holds it up for NO_CHECKS. Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
@@ -105,9 +105,14 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
         return None
     if pr["mergeable"] == "UNKNOWN":
         return None
+    going = minder.unfinished(pr["number"], None)  # `board ready` waits on these however long ago the push was
+    if going and pushed < minder.ROUND:
+        return None
+    if going:
+        bots = sorted({w.split(" ")[0] for w in going if w != board.NO_REVIEWER})
+        who = f"{', '.join(bots)} still reviewing" if bots else "no review bot has reported"
+        return "reviewing", f"{who} {int(pushed // 60)}m after the push: board ready waits for them; nothing to do yet"
     if pushed < minder.ROUND:
-        if not minder.reviewed(pr["number"], None):
-            return None
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:
         return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"

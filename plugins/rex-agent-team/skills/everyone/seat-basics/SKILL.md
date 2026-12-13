@@ -34,11 +34,12 @@ Each item here cost a seat a turn or more in an earlier run.
 - Before you push, run the pre-push hook's own test selection locally (the run's `team.toml` names the
   command `push_check`; `board take` prints it).
 - List environment variable names only, never values (`env | cut -d= -f1`).
-- End your turn to wait on anything: a push, a test run, a bot, an approval; never sleep, poll a task's status or
-  hold a turn open. A long real run goes through `board ran --bg <id> <command>` and you end your turn: it is
-  recorded as the ticket's real run, so a push or a unit test suite never goes through it.
-- Scratch goes under `$HOME/.cache/<ticket id>/`, deleted by its typed path (`rm -rf $HOME/.cache/<ticket id>`),
-  never through a variable.
+- End your turn to wait on anything; never sleep, poll a task's status or hold a turn open. Start a push, tests
+  or a review with `board bg <id> -- <command>`, and the real run with `board ran --bg <id> <command>`: each
+  messages you when it ends.
+- Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
+  `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
+  variable (its `--help` names it), never into `$HOME/.config`.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,

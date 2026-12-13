@@ -21,20 +21,25 @@ There it refuses:
     merged, a ticket assigned. A seat is held until it has opened the skills for its ticket in this
     session, which this hook sees it do, and while the orchestrator or the person has it stopped.
 
-Anything else, and anything outside a team run, passes. Every CLI a seat runs calls this hook;
+What `board ran` or `board bg` runs is judged as if it were typed in its ticket's worktree, where board
+runs it. Anything else, and anything outside a team run, passes. Every CLI a seat runs calls this hook;
 calls.py reads the call and answers it. A board it cannot read lets the call pass: the board's own
 commands still refuse the ticket.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import shlex
 import subprocess
 import sys
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
 from itertools import takewhile
 from pathlib import Path
+from typing import Any
 
 import calls
 import board
@@ -319,19 +324,40 @@ def too_wide(path: Path, copies: bool) -> bool:
     return copies and any((path / d).is_dir() or path.match(d) for d in trees)
 
 
-DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id>, may be deleted."
+DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id> or inside it, may be deleted."
 
 
 def scratch(path: Path, run: str | None) -> bool:
-    """Whether `path` is a ticket's scratch folder, $HOME/.cache/<ticket id>: on a Mac the rest of
-    ~/.cache is the user's own caches."""
-    if not run or path.resolve().parent != (Path.home() / ".cache").resolve():
-        return False
+    """Whether `path` is a ticket's scratch folder, $HOME/.cache/<ticket id>, or inside one: on a Mac
+    the rest of $HOME/.cache is the user's own caches."""
+    first = under_cache(path)
+    return bool(first) and first in tickets_of(run)  # ids match exactly, as on the board
+
+
+def under_cache(path: Path) -> str | None:
+    """The first part of `path` below $HOME/.cache, or None when it is not below it."""
     try:
-        tickets = board.fold(board.read_events(Path(run))[0])
-    except UNREADABLE:  # a board it cannot read names no ticket: the delete is refused, nothing else
-        return False
-    return path.name in tickets  # ids match exactly, as on the board
+        parts = path.resolve().relative_to((Path.home() / ".cache").resolve()).parts
+    except ValueError:
+        return None
+    return parts[0] if parts else None
+
+
+def tickets_of(run: str | None) -> dict[str, Any]:
+    """The run's tickets; none when there is no run, or a board it cannot read (the delete is refused, nothing else)."""
+    if not run:
+        return {}
+    try:
+        return board.fold(board.read_events(Path(run))[0])
+    except UNREADABLE:
+        return {}
+
+
+def scratch_hint(path: Path, run: str | None) -> str:
+    """For a path below $HOME/.cache whose first part is a ticket id in another case, the folder to use."""
+    first = under_cache(path) or ""
+    same = [t for t in tickets_of(run) if t.lower() == first.lower() and t != first]
+    return f" The scratch for this ticket is $HOME/.cache/{same[0]} (exact case)." if same else ""
 
 
 def never(text: str, cwd: str, run: str | None = None) -> str | None:
@@ -345,7 +371,7 @@ def never(text: str, cwd: str, run: str | None = None) -> str | None:
             if scratch(path, run) and name != "find":  # find -exec rm names a target of its own
                 continue
             if not in_worktree(path):
-                return f"deleting {path} is refused in a team run. {DELETABLE} Leave it"
+                return f"deleting {path} is refused in a team run. {DELETABLE}{scratch_hint(path, run)} Leave it"
         for path in searched(w, at):
             if too_wide(path, name not in SEARCHES):
                 return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name"
@@ -512,6 +538,47 @@ def stopped_branch(run: Path, cwd: str) -> str | None:
     return None
 
 
+def board_runs(cmd: list[str], run: str) -> tuple[str, str, str] | None:
+    """The run, ticket and shell line of a `board ran` or `board bg` command (board, board.py, or a
+    python running board.py), read by board's own parser, so it reads them as board will."""
+    name = Path(cmd[0]).name
+    at = 1 if name in ("board", "board.py") else 0
+    if name.startswith("python"):
+        at = next((i + 1 for i, w in enumerate(cmd[1:], 1) if Path(w).name == "board.py"), 0)
+    if not at:
+        return None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            a = board.build_parser().parse_args(cmd[at:])
+    except SystemExit:  # board refuses it too, and runs nothing
+        return None
+    if a.cmd not in ("ran", "bg"):
+        return None
+    words = a.command[1:] if a.command[:1] == ["--"] else a.command
+    if not words:
+        return None
+    given = a.run if a.run and not set("$`") & set(a.run) else run  # `--run "$TEAM_RUN"` is this run
+    return given, a.id, words[0] if len(words) == 1 else shlex.join(words)
+
+
+def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
+    """`text` with the folder it runs in, then each line a `board ran` or `board bg` in it runs, with
+    the folder board runs that in: its ticket's worktree (the caller's when the board cannot say)."""
+    out = [(text, cwd)]
+    for outer, at in out:  # grows as it goes: a `board ran` inside what one runs is read too
+        for w, here in located(outer, at):  # a `cd` before it moves where a relative --run is from
+            got = board_runs(w, run)
+            if not got:
+                continue
+            in_run, tid, line = got
+            try:
+                t = board.tickets_now((here / Path(in_run).expanduser()).resolve()).get(tid)
+            except UNREADABLE:
+                t = None
+            out.append((line, (board.workdir(t) if t else None) or at))  # board refuses a ticket with none
+    return out
+
+
 def main() -> int:
     call = calls.read()
     if call is None:
@@ -526,7 +593,8 @@ def main() -> int:
     if tool == "AskUserQuestion" and os.environ.get("TEAM_SEAT") == "orchestrator":
         return calls.deny(call, "put it on the board: board block --human, then keep working")
     text = str(call.given.get("command") or "") if tool == "Bash" else ""
-    why = never(text, call.cwd, run)
+    lines = judged(text, call.cwd, run)  # each is judged as if typed where it runs
+    why = next((w for t, at in lines if (w := never(t, at, run))), None)
     if tool in EDIT_TOOLS or tool == "Read":
         path = place(str(call.given.get("file_path") or ""), Path(call.cwd))
         why = f"opening {path} is refused in a team run" if secret(path) else None
@@ -544,7 +612,7 @@ def main() -> int:
             if skills:
                 saw(Path(run), seat, session, skills)
             why = None
-            if tool in EDIT_TOOLS or ships(text):
+            if tool in EDIT_TOOLS or any(ships(t) for t, _ in lines):
                 why = held(Path(run), seat, session)
         except UNREADABLE:
             why = None
@@ -552,7 +620,7 @@ def main() -> int:
             return calls.deny(call, f"you are held: {why}")
     if tool != "Bash":
         return 0
-    cli = headless(text)
+    cli = next((c for t, _ in lines if (c := headless(t))), None)
     if cli:
         return calls.deny(
             call,
@@ -561,10 +629,11 @@ def main() -> int:
         )
     why = None
     try:
-        why = not_ready(Path(run), text, call.cwd)
-        for where in push_dirs(text, call.cwd):
-            held_by = stopped_branch(Path(run), where)
-            why = why or (f"push refused: {held_by}" if held_by else None)
+        for t, at in lines:
+            why = why or not_ready(Path(run), t, at)
+            for where in push_dirs(t, at):
+                held_by = stopped_branch(Path(run), where)
+                why = why or (f"push refused: {held_by}" if held_by else None)
     except UNREADABLE:  # what it refused before that still is
         pass
     return calls.deny(call, why) if why else 0

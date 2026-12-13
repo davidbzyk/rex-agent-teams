@@ -834,6 +834,24 @@ def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run,
     assert held(run) == {}
 
 
+def test_the_first_reader_gets_the_tickets_spec_with_its_secrets_hidden(run, second, tmp_path):
+    spec = tmp_path / "spec.md"
+    spec.write_bytes(b"Expected: the upload fails with 403.\nkey: sk-ant-api03-" + b"A" * 40 + b"\n\xff\n")
+    b(run, "add", "work 1", "--class", "build", "--spec", str(spec), *ORCH)
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    second()
+    assert "Expected: the upload fails with 403." in second.asked[-1] and "A" * 40 not in second.asked[-1]
+
+
+def test_a_secret_across_the_specs_cut_is_hidden_whole(run, second, tmp_path):
+    spec = tmp_path / "spec.md"  # the cut falls inside the password
+    spec.write_text("x" * (checker.SPEC - 20) + " postgres://u:" + "B" * 30 + "@host/db\n")
+    b(run, "add", "work 1", "--class", "build", "--spec", str(spec), *ORCH)
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    second()
+    assert "x" * 100 in second.asked[-1] and "BBBB" not in second.asked[-1]
+
+
 def test_the_second_ai_reads_every_message_a_seat_got_once(run, second):
     started(run)
     said = {"role": "assistant", "content": "Everyone answered."}
@@ -906,6 +924,14 @@ def test_only_a_call_the_second_reader_lets_stand_is_kept(monkeypatch):
     assert [(m["kind"], m["proof"]) for m in kept] == [("watched", "it slept")]
     assert "EARLIER\nNEW" in read[0]
     assert checker.stands("", "", []) == [] and len(read) == 1
+
+
+def test_the_second_reader_gets_the_ticket_and_its_spec_as_the_first_does(monkeypatch):
+    read = []
+    monkeypatch.setattr(checker, "ask", lambda text: [wrong()])
+    monkeypatch.setattr(checker, "answer", lambda model, text, fields: read.append(text) or [])
+    assert checker.found("", "All tests pass.", "T1: work\n\n# The ticket's spec\nExpected: the upload fails with 403.") == []
+    assert "Expected: the upload fails with 403." in read[0]  # the spec that allows the call is in its prompt
 
 
 def test_a_checked_part_and_its_mistakes_are_saved_together(run, second, monkeypatch):

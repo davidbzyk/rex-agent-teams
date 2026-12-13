@@ -294,8 +294,32 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
     assert guard(bash(passed, str(elsewhere)), run) is None
     quoted = "git commit -m 'wip && git push later'"  # a push in quoted text is not a push
     assert guard(bash(quoted, str(repo)), run) is None
+    b("note", "T1", "here", "--worktree", str(repo), "--seat", "agent1")
+    for wrapped in ("board bg T1 -- git push", "board.py --seat agent1 ran --bg T1 'git push'",
+                    "board bg --seat agent1 T1 -- git push", f"board ran --run {run} --bg T1 -- git push",
+                    "python3 /x/board.py bg T1 -- bash -c 'git push --force-with-lease'"):  # fmt: skip
+        got = guard(bash(wrapped, str(elsewhere)), run)  # it pushes from T1's worktree, wherever it is typed
+        assert got and "2 findings of 'quoting'" in got["permissionDecisionReason"], wrapped
+    assert guard(bash("board bg T1 -- python3 -m pytest", str(elsewhere)), run) is None
     b("ruling", "T1", "redesign", "track quoted values", "--seat", "orchestrator")
     assert guard(bash("git push", str(repo)), run) is None
+    assert guard(bash("board bg T1 -- git push", str(elsewhere)), run) is None
+
+
+def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, checkout):
+    wt = checkout / ".worktrees" / "wt"
+    board.main(["--run", str(run), "add", "one", "--worktree", str(wt), "--seat", "orchestrator"])
+    for wrapped in ("board bg T1 -- git push --force origin main", "board ran T1 'gh pr merge 7 --squash'",
+                    "board bg --seat agent1 T1 -- claude -p review", "board bg T1 -- rm -rf ../../src",
+                    "board ran T1 'board ran T1 \"git push --force origin main\"'",
+                    "board bg --s agent1 T1 -- git push --force origin main",  # board's parser takes --s for --seat
+                    "python3 -u /x/board.py bg T1 -- git push --force origin main"):  # fmt: skip
+        got = guard(bash(wrapped, str(checkout / "src")), run)
+        assert got and got["permissionDecision"] == "deny", wrapped
+    for fine in ("board bg T1 -- rm -rf src", "board ran --bg T1 'find . -name x -delete'",
+                 'board --run "$TEAM_RUN" bg T1 -- rm -rf src', f"board --run ../{run.name} bg T1 -- rm -rf src",
+                 f"cd src && board --run ../../{run.name} bg T1 -- rm -rf src"):  # fmt: skip
+        assert guard(bash(fine, str(checkout)), run) is None, fine  # typed in the main checkout, run in wt
 
 
 def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
@@ -607,3 +631,14 @@ def test_ready_and_merge_on_one_line_are_refused_as_two_commands(run, checkout):
     line = "board ready 12 --repo o/r && gh pr merge 12 --repo o/r --squash --match-head-commit abc"
     got = guard(bash(line, str(checkout / ".worktrees" / "wt")), run)
     assert got and "two separate commands" in got["permissionDecisionReason"]
+
+
+def test_a_seat_deletes_inside_its_own_scratch(run, checkout):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    assert guard(bash("rm -r $HOME/.cache/T1/dist", str(checkout / ".worktrees" / "wt")), run) is None
+
+
+def test_a_scratch_in_the_wrong_case_is_refused_with_the_exact_folder(run, checkout):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    got = guard(bash("rm -r $HOME/.cache/t1", str(checkout / ".worktrees" / "wt")), run)
+    assert got and "The scratch for this ticket is $HOME/.cache/T1 (exact case)" in got["permissionDecisionReason"]

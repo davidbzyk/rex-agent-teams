@@ -112,6 +112,8 @@ same way, without asking, while the run's minder runs. --held, the minder's deli
 message, is refused (exit 1) at a blocked or busy pi pane and stays held; at any other busy pane it
 is sent, so a message an earlier version held for a busy pane still goes. --force on a busy pane
 that is not pi is no longer needed.
+An idle claude or agy pane whose prompt holds a draft (text on its `>` row) is never typed into,
+--force or not: the message is held the same way, and --held is refused there (exit 1).
 
 tally reads RUN_DIR/ledger.jsonl, one row per assignment: round, dataset, step, tab, model, started,
 ended, outcome (pass|fail|escalated|abandoned; empty means still open), rework_rounds,
@@ -207,6 +209,8 @@ CLEAR_MENU = {
 EMPTY_AGY = re.compile(
     r"─{3,}\n\s*>\n\s*─{3,}(?:\n\s*(?:● |─{3,}|esc to cancel|\? for shortcuts)[^\n]*)*\Z"
 )
+# The prompt row of a claude or agy input box, and what is typed in it: text there is someone's draft.
+PROMPT_ROW = re.compile(r"^\s*[>❯]\s?(.*)$")
 # A character that must never reach a pane: C0 controls except tab and newline, DEL, C1, LS and PS.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")
 LOCK_WAIT = 60  # seconds to wait for another sender to finish in the same pane
@@ -856,6 +860,18 @@ def nonblank(text: str) -> list[str]:
     return [ln.rstrip() for ln in text.splitlines() if ln.strip()]
 
 
+def draft(term: Tmux | Cmux | Rex, agent: Agent) -> bool:
+    """Whether the input box of a claude or agy seat holds text someone is typing: a line typed
+    there would join it. Its last prompt row near the bottom of the screen; Claude's `Try "…"` hint is no draft."""
+    if agent.harness not in ("claude", "agy"):
+        return False
+    for ln in reversed(nonblank(term.capture(agent.target, 60) or "")[-BUSY_TAIL:]):
+        if m := PROMPT_ROW.match(ln):
+            text = m.group(1).strip()
+            return bool(text) and not (agent.harness == "claude" and text.startswith('Try "'))
+    return False
+
+
 def pane_state(tmux: Tmux | Cmux | Rex, agent: Agent) -> str:
     text = tmux.capture(agent.target, 60)
     if text is None:
@@ -1076,6 +1092,13 @@ def cmd_send(
             row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}
             until = "its open prompt is gone" if state == "blocked" else "its pane is idle"
             print(f"held for {agent.tab}, {state}: sent once {until} ({hold(run, row)})")
+            return 0
+        if not untyped and state == "idle" and draft(tmux, agent):  # never typed onto someone's draft, forced or not
+            if args.held:
+                raise Refused(f"{agent.tab}: its prompt holds a draft")
+            row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}
+            hold(run, row)
+            print(f"held: {agent.tab} has a draft in its prompt; delivered when it is empty")
             return 0
         try:
             if to_file:

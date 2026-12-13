@@ -74,10 +74,10 @@ def since(when: str) -> float:
     return (datetime.now(UTC) - datetime.fromisoformat(when)).total_seconds()
 
 
-def reviewed(number: int, cwd: str) -> bool:
-    """Whether every review bot has finished at PR `number`'s head."""
+def unfinished(number: int, cwd: str | None) -> list[str]:
+    """Why PR `number`'s head is not reviewed yet, one reason per review bot: empty once every bot finished."""
     _, p, _ = board.whole_pr(number, cwd, None)
-    return not board.unreviewed(p, lambda oid: board.commit_suites(oid, cwd, None))[0]
+    return board.unreviewed(p, lambda oid: board.commit_suites(oid, cwd, None))[0]
 
 
 def words(key: str, cwd: str) -> str:
