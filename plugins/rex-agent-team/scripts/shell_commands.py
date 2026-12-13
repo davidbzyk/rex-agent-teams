@@ -3,8 +3,7 @@
 Quoted text, comments, redirections, arithmetic and here-document bodies are not commands, except that
 a file redirected from or to is one of its own: `<` or `>`, and the file. What is inside `$(...)`, backticks, `<(...)` or a subshell is, and so is text the line hands to a shell:
 `bash -c '...'`, `eval '...'`, a here-document or a here-string. A wrapper (`env`, `timeout 60`,
-`xargs`) is read as the command it starts, and so is what follows `rex ... --`. What `board ran` or `board bg`
-runs is not: it runs in its ticket's worktree, so `board_runs` gives it to the caller to read there.
+`xargs`) is read as the command it starts, and so is what follows `rex ... --`.
 
 Nothing is expanded or run: a variable stays as written, and a substitution's output reads as "".
 So a script file's contents, a variable's value and what a pipe feeds a shell are not seen.
@@ -75,26 +74,6 @@ def followed(text: str, scope: Scope, ids: Iterator[int]) -> Iterator[tuple[list
             flags, rest = shell_args(cmd[1:])
             if "c" in flags and rest:
                 yield from followed(rest[0], (*at, next(ids)), ids)
-
-
-BOARD_VALUED = ("--run", "--seat")  # board's own options that take a value, before or after its verb
-
-
-def board_runs(cmd: list[str]) -> tuple[str, str]:
-    """The ticket and the shell line of a `board ran ID ...` or `board bg ID ...` command (board,
-    board.py, or python running board.py); ("", "") for any other command."""
-    names = [Path(w).name for w in cmd[:2]]
-    i = 1 if names[0] in ("board", "board.py") else 2 if names[1:] == ["board.py"] else 0
-    while 0 < i < len(cmd) and cmd[i].startswith("-"):
-        i += 2 if cmd[i] in BOARD_VALUED else 1
-    if not i or cmd[i : i + 1] not in (["ran"], ["bg"]):
-        return "", ""
-    i += 1
-    while i < len(cmd) and cmd[i].startswith("-") and cmd[i] != "--":  # ran's --bg, and those above
-        i += 2 if cmd[i] in BOARD_VALUED else 1
-    tid, rest = cmd[i : i + 1], cmd[i + 1 :]
-    rest = rest[1:] if rest[:1] == ["--"] else rest
-    return (tid[0], rest[0] if len(rest) == 1 else shlex.join(rest)) if tid and rest else ("", "")
 
 
 def program(words: list[str]) -> list[str]:

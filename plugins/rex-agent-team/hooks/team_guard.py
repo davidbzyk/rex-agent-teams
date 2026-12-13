@@ -29,7 +29,10 @@ commands still refuse the ticket.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import shlex
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -42,7 +45,7 @@ import calls
 import board
 import holds
 import pg
-from shell_commands import Scope, board_runs, prefixed_commands, simple_commands
+from shell_commands import Scope, prefixed_commands, simple_commands
 
 # calls.py names each CLI's subagent tool Agent; Codex's thread tools stay on with its subagents off
 SUBAGENT_TOOLS = {
@@ -535,17 +538,40 @@ def stopped_branch(run: Path, cwd: str) -> str | None:
     return None
 
 
+def board_runs(cmd: list[str], run: str) -> tuple[str, str, str] | None:
+    """The run, ticket and shell line of a `board ran` or `board bg` command (board, board.py, or a
+    python running board.py), read by board's own parser, so it reads them as board will."""
+    name = Path(cmd[0]).name
+    at = 1 if name in ("board", "board.py") else 0
+    if name.startswith("python"):
+        at = next((i + 1 for i, w in enumerate(cmd[1:], 1) if Path(w).name == "board.py"), 0)
+    if not at:
+        return None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            a = board.build_parser().parse_args(cmd[at:])
+    except SystemExit:  # board refuses it too, and runs nothing
+        return None
+    if a.cmd not in ("ran", "bg"):
+        return None
+    words = a.command[1:] if a.command[:1] == ["--"] else a.command
+    if not words:
+        return None
+    return a.run or run, a.id, words[0] if len(words) == 1 else shlex.join(words)
+
+
 def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
     """`text` with the folder it runs in, then each line a `board ran` or `board bg` in it runs, with
     the folder board runs that in: its ticket's worktree (the caller's when the board cannot say)."""
     out = [(text, cwd)]
     for outer, at in out:  # grows as it goes: a `board ran` inside what one runs is read too
         for w, _ in simple_commands(outer):
-            tid, line = board_runs(w)
-            if not line:
+            got = board_runs(w, run)
+            if not got:
                 continue
+            in_run, tid, line = got
             try:
-                t = board.tickets_now(Path(run)).get(tid)
+                t = board.tickets_now(Path(in_run).expanduser().resolve()).get(tid)
             except UNREADABLE:
                 t = None
             out.append((line, (board.workdir(t) if t else None) or at))  # board refuses a ticket with none
