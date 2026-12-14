@@ -94,7 +94,7 @@ Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "pla
 - If the orchestrator gives you a CPU share, keep heavy jobs (builds, renders, test suites, trials) within it. If the orchestrator has sent `hold builds` and not yet `builds resume`, start no build until it does.
 - Never merge. Never deploy. Never delete a worktree, branch, database or bucket object you did not create in this task. Never read or print `.env`.
 - A scratch database or a local server for checking your own work is allowed (`team.toml`); don't ask. No new test may need a database. A server takes its own ports, runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
-- A fixture, config or script a real run (`board ran`) needs goes in `$HOME/.cache/<ID>/`, never in the worktree: `board ready` refuses a run made on uncommitted changes.
+- A temporary fixture, config or script a real run (`board ran`) needs, one you will not commit, goes in `$HOME/.cache/<ID>/`, never in the worktree: `board ready` refuses a run made on uncommitted changes. Committed inputs stay in the worktree.
 
 ## Tests and the push
 

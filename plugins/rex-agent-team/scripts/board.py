@@ -1780,8 +1780,9 @@ def cmd_release(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
-def every_mistake(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The mistakes the second AI (checker.py) called out in all the team's runs and nobody struck.
+def every_mistake(events: list[dict[str, Any]], struck: bool = False) -> list[dict[str, Any]]:
+    """The mistakes the second AI (checker.py) called out in all the team's runs and nobody struck, or
+    with `struck` the struck ones too, each with its `struck` reason.
     Each one's `n` is its place among its run's, so striking one renumbers none; `told` is whether its
     seat has heard of it, `lead` whether the orchestrator has, `answer` what the seat said, and `times`
     how often it had then made one of the kind in that run."""
@@ -1789,23 +1790,25 @@ def every_mistake(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def at(op: str) -> dict[tuple[Any, Any], Any]:
         return {(e.get("run_id"), e.get("n")): e["text"] for e in events if e["op"] == op}
 
-    struck, answers = at("wrong"), at("answer")
+    gone, answers = at("wrong"), at("answer")
     told = {(e.get("run_id"), e.get("n"), e["for_seat"]) for e in events if e["op"] == "told"}
     out, count, made = [], Counter(), Counter()
     for e in (e for e in events if e["op"] == "mistake"):
         of = e.get("run_id")
         count[of] += 1
         key = (of, n := count[of])
-        if key not in struck:
+        if key not in gone:
             made[kind := (of, e["for_seat"], e["kind"])] += 1
             heard = {"told": (*key, e["for_seat"]) in told, "lead": (*key, "orchestrator") in told}
             out.append(e | heard | {"n": n, "answer": answers.get(key), "times": made[kind]})
+        elif struck:
+            out.append(e | {"n": n, "answer": answers.get(key), "struck": gone[key]})
     return out
 
 
-def mistakes(run: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def mistakes(run: Path, events: list[dict[str, Any]], struck: bool = False) -> list[dict[str, Any]]:
     """Those of one run."""
-    return [m for m in every_mistake(events) if ours(m, store.store_for(run).run_id)]
+    return [m for m in every_mistake(events, struck) if ours(m, store.store_for(run).run_id)]
 
 
 def lessons(events: list[dict[str, Any]], seat: str) -> list[str]:
@@ -2461,11 +2464,11 @@ def pick_up_here(run: Path) -> str:
     wrong += [
         " ".join(
             f"- mistake {m['n']}, {m['for_seat']} ({m['kind']}): {m['what']}"
-            f" {'It answered: ' + m['answer'] if m['answer'] else 'No answer.'}".split()
+            f" {'It answered: ' + m['answer'] if m['answer'] else 'No answer.'}"
+            f"{' Struck: ' + (m['struck'].partition('struck: ')[2] or m['struck']) if m.get('struck') else ''}".split()
         )
-        for m in mistakes(run, events)
+        for m in mistakes(run, events, struck=True)
     ]
-    wrong += [f"- {e.get('for_seat')}: {e.get('text')}" for e in events if e["op"] == "wrong" and ours(e, mine)]
     out += ["", "## What went wrong"] + (wrong or ["(nothing recorded)"])
     out += ["", "## Not verified", "(the orchestrator's: what nobody has run)"]
     bare = [t["id"] for t in started if not t["handoff"]]

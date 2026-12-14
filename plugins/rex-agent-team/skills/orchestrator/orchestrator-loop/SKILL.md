@@ -175,7 +175,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    `board note <qa ticket> "release from <sha>" --worktree <root checkout>` gives the ticket a folder
    (the tag goes in a second note once the release is cut). It messages
    you the exit code when the run ends: end your turn. Never set a timer or `schedule` call on a CI run. Add
-   the QA ticket when you pick the batch's commit, not after the build.
+   the QA ticket when you pick the batch's commit, not after the build. A release with nothing for QA to check
+   (docs, rules or tests only) gets one too, for the watch: close it with that reason once Deploy succeeds.
 
 **Releases.** The app ships when a release is published, not when a PR merges. Merged PRs are batched,
 about 5 to 10 at a time, by your judgment.

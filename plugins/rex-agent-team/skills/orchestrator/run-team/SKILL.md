@@ -37,7 +37,7 @@ Rex has no agent messages, so this plugin brings its own: a message is a file in
 | Claude, busy | At its next tool call (a PreToolUse hook) or next prompt. |
 | Claude, waiting on a permission, question or plan prompt | Only after that prompt is answered. `team status` shows the seat `blocked`. |
 | Codex, Antigravity (agy), Cursor, Grok, Pi, idle | `team send` types the line. |
-| Codex, Antigravity (agy), Cursor, Grok, Pi, busy | An inbox message, taken at its next tool call or before its turn ends (`team_after.py`/`team_stop.py`). `team send` says `delivered`, or `queued: it takes it at its next tool call`. |
+| Codex, Antigravity (agy), Cursor, Grok, Pi, busy | An inbox message, taken at its next tool call or before its turn ends (`team_after.py`/`team_stop.py`). `team send` says `delivered`, or `queued: it takes it at its next tool call`. This needs the plugin's hooks for that CLI, with `TEAM_RUN` set, as every launcher starts a seat; the minder types a message still queued once the seat is idle. |
 
 Headless `claude -p` and `codex exec` never receive messages. `--when-idle` and `--force` are still accepted: `--when-idle` only holds a message for a seat with an open prompt, and `--force` types into one (over cmux, only into an agy seat).
 

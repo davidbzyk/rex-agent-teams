@@ -233,6 +233,7 @@ def test_a_background_run_tells_the_seat_whose_pane_started_it(env, monkeypatch)
     (env.state / "screens" / (B["codex1"] + ".txt")).write_text(CODEX_BUSY)
     assert team(env, "send", "codex1", "T1: exit 0", "--from", "board") == 0
     assert [m["body"] for m in inbox.listing(env.run, "codex1")] == ["[from board] T1: exit 0"]  # busy: its inbox
+    assert typed(env) == []
 
 
 # ---------------------------------------------------------------------------------------- roster

@@ -198,6 +198,17 @@ def test_post_refuses_a_seat_whose_cli_never_reads_the_inbox(tmp_path):
         assert r.returncode == 0 and len(inbox.listing(tmp_path, tab)) == 1
 
 
+def test_post_hides_a_secret_from_a_seat_that_is_not_claude(tmp_path):
+    key = "sk-ant-" + "a1" * 20
+    seats = {"agents": {"agent4": {"tab_title": "agent4", "command": "codex -m x"}}}
+    (tmp_path / "agents.json").write_text(json.dumps(seats))
+    r = subprocess.run([*HOOK, "post", str(tmp_path), "agent4", "orchestrator", f"use {key}"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    [m] = inbox.listing(tmp_path, "agent4")
+    assert m["body"] == "use [secret hidden]"
+    assert key not in (tmp_path / "messages.jsonl").read_text()
+
+
 def test_take_hands_over_every_queued_message_once(tmp_path):
     inbox.post(tmp_path, "agent4", "orchestrator", "one")
     inbox.post(tmp_path, "agent4", "agent2", "two")

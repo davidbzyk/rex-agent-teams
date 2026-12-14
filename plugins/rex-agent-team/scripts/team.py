@@ -811,7 +811,7 @@ class Rex:
         """A Claude seat, or a busy one whose hooks take the inbox, gets an inbox message; anything
         else gets the line typed. Returns the note for the output line, and whether it shows a problem."""
         wait = float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0)
-        claude = agent.harness == "claude"
+        claude, typed = agent.harness == "claude", ""
         if run is not None and (claude or (state == "busy" and self.takes(agent, run))):
             mid = inbox.post(run, agent.tab, sender, line if claude else secrets_hidden.hide(line))
             sleep(wait)
@@ -824,12 +824,21 @@ class Rex:
                 raise Refused(f"{agent.tab}: message {short} failed: {why}")
             if claude:
                 return self.unseen(agent, run, state, got, short, wait)
-            if pane_state(self, agent) != "idle" or not inbox.withdraw(run, agent.tab, mid):
+            # its turn ended before a hook took it, and only a typed line wakes it; not into a draft,
+            # where the minder types it once the draft is gone
+            if pane_state(self, agent) != "idle" or draft(self, agent) or not inbox.withdraw(run, agent.tab, mid):
                 return f" (message {short}, {got}: it takes it at its next tool call)", False
-            state = "idle"  # its turn ended before a hook took it, and only a typed line wakes it
+            state, typed = "idle", mid
         empty_input(self, agent)
-        r = self.type_line(agent.target, line, sleep)
+        try:
+            r = self.type_line(agent.target, line, sleep)
+        except TeamError:
+            if run is not None and typed:
+                inbox.requeue(run, agent.tab, typed)
+            raise
         if r.returncode != 0:
+            if run is not None and typed:
+                inbox.requeue(run, agent.tab, typed)
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: rex would not type into its block: {tail}")
         if state == "busy":

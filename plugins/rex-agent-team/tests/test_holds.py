@@ -1114,10 +1114,19 @@ def test_the_handoff_lists_every_mistake_with_its_answer_and_the_struck_ones(run
     second(wrong())
     second(wrong(quote="Still passing."), rows=says("Still passing."))
     assert b(run, "answer", "1", "ran them, 40 passed", "--seat", "agent2") == 0
+    assert b(run, "answer", "2", "the log has them", "--seat", "agent2") == 0
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
     went = board.pick_up_here(run).split("## What went wrong")[1]
-    assert "- mistake 1, agent2 (untested-claim): It ran no tests. It answered: ran them, 40 passed" in went
-    assert "- agent2: mistake 2 struck: it had run them" in went
+    assert "- mistake 1, agent2 (untested-claim): It ran no tests. It answered: ran them, 40 passed\n" in went
+    assert "- mistake 2, agent2 (untested-claim): It ran no tests. It answered: the log has them Struck: it had run them" in went
+
+
+def test_a_struck_call_is_not_filed_again(run, second):
+    started(run)
+    second(wrong())
+    assert b(run, "wrong", "1", "it had run them", *ORCH) == 0
+    checker.save(run, "agent2", "s1", 99, None, [wrong()])
+    assert [e["op"] for e in board.read_events(run)[0] if e["op"] == "mistake"] == ["mistake"]
 
 
 def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, monkeypatch, capsys):

@@ -182,6 +182,16 @@ def withdraw(run: Path, tab: str, mid: str) -> bool:
     return False
 
 
+def requeue(run: Path, tab: str, mid: str) -> None:
+    """Queue message `mid` again after `withdraw` when typing it failed, so a hook or the minder hands it over."""
+    with locked(run, tab):
+        for path, m in messages(run, tab):
+            if m.get("id") == mid and m.pop("typed", False):
+                m["state"] = "queued"
+                m.pop("delivered_at", None), m.pop("read_at", None)
+                write(path, m)
+
+
 def mark_read(run: Path, tab: str) -> None:
     with locked(run, tab):
         for path, m in messages(run, tab):
@@ -344,6 +354,7 @@ def main(argv: list[str]) -> int:
         import store  # here, as the hooks run this file on every step and need none of it
 
         import board
+        import secrets_hidden
         import team
 
         run, tab, sender, body = Path(argv[1]), argv[2], argv[3], argv[4]
@@ -356,6 +367,8 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 2
+        if cli != "claude":  # as team.py send keeps it for these seats: the file and the log hold no secret
+            body = secrets_hidden.hide(body)
         mid = post(run, tab, sender, body)
         print(mid)
         store.store_for(run).append_message({

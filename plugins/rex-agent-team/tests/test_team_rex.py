@@ -15,6 +15,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import inbox  # noqa: E402
+import minder  # noqa: E402
 import team as ht  # noqa: E402
 
 # Records every call to calls.jsonl. capture serves screens/<block>.txt (exit 1 for blocks in
@@ -332,6 +333,51 @@ def test_a_seat_that_goes_idle_before_its_hooks_take_the_message_gets_it_typed(e
     assert "(typed, started)" in capsys.readouterr().out
     [msg] = inbox.listing(env.run, "codex1")
     assert msg["state"] == "delivered"  # its hooks will not hand it over a second time
+
+
+def test_a_message_whose_typed_fallback_fails_is_queued_again(env, monkeypatch):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+    screen.write_text(CODEX_BUSY)
+
+    def refused(self, target, text, sleep):
+        raise ht.TeamError(f"rex send-key enter failed for {target}")
+
+    monkeypatch.setattr(ht.Rex, "type_line", refused)
+    assert team(env, "send", "codex1", "take T5", "--from", "agent9", sleep=lambda _: screen.write_text(IDLE)) != 0
+    assert [m["state"] for m in inbox.listing(env.run, "codex1")] == ["queued"]  # its hooks or the minder hand it over
+
+
+def test_a_seat_that_went_idle_with_a_draft_keeps_the_message_queued(env, capsys):
+    with_agy(env)
+    screen = env.state / "screens" / "block:0000-agy1.txt"
+    screen.write_text("⣾  Reading file...\n" + AGY_PROMPT)
+    drafting = AGY_PROMPT.replace("\n>\n", "\n> half a thought\n")
+    assert team(env, "send", "agy1", "take T5", "--from", "agent9", sleep=lambda _: screen.write_text(drafting)) == 0
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in capsys.readouterr().out
+    assert [m["state"] for m in inbox.listing(env.run, "agy1")] == ["queued"]
+
+
+def test_the_minder_types_a_message_still_queued_for_an_idle_seat_once(env, monkeypatch):
+    for var in ("TEAM_VERIFY_WAIT", "TEAM_PAUSE"):
+        monkeypatch.setenv(var, "0")
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(IDLE)
+    (env.state / "starts").write_text(B["codex1"])
+    mid = inbox.post(env.run, "codex1", "agent9", "[from agent9] take T5")  # an inbox.py post, or a send that raced a Stop
+    minder.wake(env.run)
+    minder.wake(env.run)
+    assert [c[-1] for c in typed(env)] == ["[from agent9] take T5", "enter"]
+    assert inbox.state_of(env.run, "codex1", mid)["state"] == "delivered"
+
+
+def test_the_minder_leaves_a_busy_or_drafting_seat_to_its_hooks(env):
+    with_agy(env)
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(CODEX_BUSY)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT.replace("\n>\n", "\n> half a thought\n"))
+    for seat in ("codex1", "agy1"):
+        inbox.post(env.run, seat, "agent9", "take T5")
+    minder.wake(env.run)
+    assert typed(env) == []
+    assert {m["state"] for s in ("codex1", "agy1") for m in inbox.listing(env.run, s)} == {"queued"}
 
 
 @pytest.mark.parametrize("order", ORDERS)

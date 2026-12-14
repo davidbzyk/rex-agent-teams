@@ -39,7 +39,7 @@ there is no code and no PR.
 ## The orchestrator
 
 - **At merge,** close the build ticket as usual. A merge does not ship, so it does not start QA.
-- **When you cut a release,** add one QA ticket for it:
+- **When you pick a release's commit,** before its image build, add one QA ticket for it:
   `board add "QA: <release>" --class qa --needs <the build tickets in it, comma separated>`
   (a QA fix reuses the QA ticket it came from). It is an internal ticket for the same tracker issues,
   which stay open.
