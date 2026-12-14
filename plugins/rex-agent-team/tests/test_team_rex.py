@@ -318,6 +318,22 @@ def test_a_busy_seat_on_another_cli_gets_an_inbox_message_not_a_typed_line(env, 
     assert json.loads((env.run / "messages.jsonl").read_text().splitlines()[-1])["to"] == seat
 
 
+def test_a_seat_that_goes_idle_before_its_hooks_take_the_message_gets_it_typed(env, capsys):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+    screen.write_text(CODEX_BUSY)
+    (env.state / "starts").write_text(B["codex1"])
+
+    def gone_idle(_: float) -> None:  # its last Stop ran before the post
+        if not typed(env):
+            screen.write_text(IDLE)
+
+    assert team(env, "send", "codex1", "take T5", "--from", "agent9", sleep=gone_idle) == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from agent9] take T5", "enter"]
+    assert "(typed, started)" in capsys.readouterr().out
+    [msg] = inbox.listing(env.run, "codex1")
+    assert msg["state"] == "delivered"  # its hooks will not hand it over a second time
+
+
 @pytest.mark.parametrize("order", ORDERS)
 def test_an_idle_agy_seat_is_still_typed_to(env, order):
     with_agy(env)

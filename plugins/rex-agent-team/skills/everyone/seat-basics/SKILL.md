@@ -45,9 +45,9 @@ Each item here cost a seat a turn or more in an earlier run.
   call that set it.
 - Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
   `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
-  variable (its `--help` names it), never into `$HOME/.config`. A fixture, config or script a real run
-  (`board ran`) needs is scratch too, never in the worktree: `board ready` refuses a run made on
-  uncommitted changes.
+  variable (its `--help` names it), never into `$HOME/.config`. A temporary fixture, config or script a
+  real run (`board ran`) needs, one you will not commit, is scratch too, never in the worktree: `board ready`
+  refuses a run made on uncommitted changes. Committed inputs stay in the worktree.
 - Gitignored output of a real run inside your worktree (a download, a data folder) is left in place. It goes
   with `git worktree remove --force` after the merge. Some CLIs refuse `rm -rf` outright, and
   `board scratch-rm` covers only the scratch.

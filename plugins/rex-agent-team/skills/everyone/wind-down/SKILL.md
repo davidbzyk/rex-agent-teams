@@ -72,7 +72,8 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    holds it, and what went wrong, with the "Pick up here" link. When a seat wrote the tracker handoff,
    open the comment and description it names and compare them with `board handoff`. Restore any blocker,
    missing login or owner question it dropped, or say why it was dropped, before `lane-done`. A reply a
-   seat sent after your last read is read first; on a CLI that is not Claude, your Stop hook shows it.
+   seat sent after your last read is read first: make one tool call (`board left`) after the last reply
+   and before `lane-done`. On a CLI that is not Claude, that call's result carries the reply.
 7. **In a cloud lane** (the run's `brief.md` says it is a temporary sandbox), the handoff ends with
    `lane-done`, in the same turn as step 6, once every branch is pushed and `board left` names nothing
    (no PR unmerged, no ticket taken, every started ticket handed off). Don't wait for the user to say

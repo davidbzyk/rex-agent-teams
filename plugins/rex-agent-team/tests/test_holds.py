@@ -863,6 +863,15 @@ def test_a_grok_seat_is_held_on_its_messages_by_its_roster_row(run, heard, monke
     assert heard(team_stop.main, {"session_id": "s1", "loop_count": 0})["reason"].endswith("[from orchestrator] stop T5")
 
 
+def test_a_seat_held_on_its_messages_is_told_its_unfinished_work_in_the_same_hold(run, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    monkeypatch.setattr(team_stop, "unfinished", lambda run, seat: "PR 7 (T1) has 1 failing check")
+    inbox.post(run, "agent2", "orchestrator", "[from orchestrator] stop T5")
+    got = heard(team_stop.main, {"conversationId": "s1"})["reason"]
+    assert "[from orchestrator] stop T5" in got and "Not finished: PR 7 (T1) has 1 failing check" in got
+    assert heard(team_stop.main, {"conversationId": "s1", "continuationActive": True}) == {}
+
+
 def test_claude_codes_calls_leave_its_inbox_to_its_own_hooks(run, heard, monkeypatch):
     monkeypatch.setattr(team_after, "check", lambda run, seat, call: None)
     monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
@@ -1098,6 +1107,17 @@ def test_a_struck_mistake_is_gone(run, second):
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
     second(wrong(quote="Passing again."), rows=says("Passing again."))
     assert [(m["n"], m["times"]) for m in board.mistakes(run, board.read_events(run)[0])] == [(1, 1), (3, 2)]
+
+
+def test_the_handoff_lists_every_mistake_with_its_answer_and_the_struck_ones(run, second):
+    started(run)
+    second(wrong())
+    second(wrong(quote="Still passing."), rows=says("Still passing."))
+    assert b(run, "answer", "1", "ran them, 40 passed", "--seat", "agent2") == 0
+    assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
+    went = board.pick_up_here(run).split("## What went wrong")[1]
+    assert "- mistake 1, agent2 (untested-claim): It ran no tests. It answered: ran them, 40 passed" in went
+    assert "- agent2: mistake 2 struck: it had run them" in went
 
 
 def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, monkeypatch, capsys):

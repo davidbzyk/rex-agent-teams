@@ -2458,6 +2458,14 @@ def pick_up_here(run: Path) -> str:
         and (e["op"] in ("deduct", "regression") or (e["op"] == "reopen" and e.get("cause") == "defect"))
     ]
     wrong += [f"- {e.get('for_seat')} was held: {e.get('text')}" for e in events if e["op"] == "hold" and ours(e, mine)]
+    wrong += [
+        " ".join(
+            f"- mistake {m['n']}, {m['for_seat']} ({m['kind']}): {m['what']}"
+            f" {'It answered: ' + m['answer'] if m['answer'] else 'No answer.'}".split()
+        )
+        for m in mistakes(run, events)
+    ]
+    wrong += [f"- {e.get('for_seat')}: {e.get('text')}" for e in events if e["op"] == "wrong" and ours(e, mine)]
     out += ["", "## What went wrong"] + (wrong or ["(nothing recorded)"])
     out += ["", "## Not verified", "(the orchestrator's: what nobody has run)"]
     bare = [t["id"] for t in started if not t["handoff"]]

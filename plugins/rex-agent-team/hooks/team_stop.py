@@ -111,21 +111,20 @@ def main() -> int:
     except (board.BoardError, pg.PgError, OSError, ValueError):
         takes = False
     said = messages(Path(run), seat) if takes else ""
-    if said:
-        return calls.keep_going(call, said)
-    if call.again or seat == "orchestrator":
-        return 0
-    signal.signal(signal.SIGALRM, late)
-    signal.setitimer(signal.ITIMER_REAL, LIMIT)
-    try:
-        todo = unfinished(Path(run), seat)
-    except (board.BoardError, pg.PgError, OSError, ValueError, Late):  # the board or GitHub cannot be read
-        return 0
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-    if not todo:
-        return 0
-    return calls.keep_going(call, keep_going_text(todo))
+    todo = None
+    if not call.again and seat != "orchestrator":  # checked beside the messages: the next stop is `again`
+        signal.signal(signal.SIGALRM, late)
+        signal.setitimer(signal.ITIMER_REAL, LIMIT)
+        try:
+            todo = unfinished(Path(run), seat)
+        except (board.BoardError, pg.PgError, OSError, ValueError, Late):  # the board or GitHub cannot be read
+            todo = None
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    told = [said] if said else []
+    if todo:
+        told.append(keep_going_text(todo))
+    return calls.keep_going(call, "\n\n".join(told)) if told else 0
 
 
 THREADS = re.compile(r"PR (\d+) \(\S+\) has (\d+ open review threads?)")

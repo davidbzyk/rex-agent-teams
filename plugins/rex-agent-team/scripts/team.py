@@ -69,7 +69,8 @@ $TEAM_VERIFY_WAIT and reads the state as with cmux; queued is fine at a busy sea
 blocked for a claude seat come from the program status Claude reports to Rex, other seats from
 their screen (`rex capture`). A busy codex, agy, grok, cursor-agent or pi seat gets an inbox file too,
 its secrets hidden, which its team_after.py hook hands over with its next tool result and its
-team_stop.py hook before its turn ends; send reports it delivered, or queued for its next tool call.
+team_stop.py hook before its turn ends; send reports it delivered, or queued for its next tool call,
+or types it after all when the seat went idle before a hook took it.
 An idle or blocked one gets the line typed (`rex send`, then `rex send-key enter`), since typing is
 what wakes it. Nothing is sent or cleared into the caller's own block ($REX_BLOCK). A message with a newline,
 or over 600 characters, is written to RUN_DIR/msgs/<utc>-<tab>.md and one pointer line is sent
@@ -821,21 +822,11 @@ class Rex:
             if got == "failed":
                 why = msg.get("failure_reason") or "no reason given"
                 raise Refused(f"{agent.tab}: message {short} failed: {why}")
-            if not claude:
+            if claude:
+                return self.unseen(agent, run, state, got, short, wait)
+            if pane_state(self, agent) != "idle" or not inbox.withdraw(run, agent.tab, mid):
                 return f" (message {short}, {got}: it takes it at its next tool call)", False
-            if state in ("busy", "blocked"):
-                return f" (message {short}, {got}: it takes it at its next step)", False
-            why = (
-                "no inbox waiter is running: its Claude was not started by orchestra.py with"
-                " this plugin (TEAM_TRANSPORT=rex)"
-                if not inbox.waiter_pid(run, agent.tab)
-                else "a permission or question prompt may be open"
-            )
-            return (
-                f" (message {short}, still {got} after {wait:g}s: the seat has not taken it;"
-                f" {why}; peek {agent.tab})",
-                True,
-            )
+            state = "idle"  # its turn ended before a hook took it, and only a typed line wakes it
         empty_input(self, agent)
         r = self.type_line(agent.target, line, sleep)
         if r.returncode != 0:
@@ -847,6 +838,23 @@ class Rex:
         if pane_state(self, agent) not in ("busy", "blocked"):
             return " (typed, but it still looks idle: peek to check it started)", True
         return " (typed, started)", False
+
+    @staticmethod
+    def unseen(agent: Agent, run: Path, state: str, got: str, short: str, wait: float) -> tuple[str, bool]:
+        """The note for a Claude seat's message still queued after the wait."""
+        if state in ("busy", "blocked"):
+            return f" (message {short}, {got}: it takes it at its next step)", False
+        why = (
+            "no inbox waiter is running: its Claude was not started by orchestra.py with"
+            " this plugin (TEAM_TRANSPORT=rex)"
+            if not inbox.waiter_pid(run, agent.tab)
+            else "a permission or question prompt may be open"
+        )
+        return (
+            f" (message {short}, still {got} after {wait:g}s: the seat has not taken it;"
+            f" {why}; peek {agent.tab})",
+            True,
+        )
 
 
 def empty_input(term: Tmux | Cmux | Rex, agent: Agent) -> None:

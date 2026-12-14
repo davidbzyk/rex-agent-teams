@@ -205,3 +205,11 @@ def test_take_hands_over_every_queued_message_once(tmp_path):
     assert [m["body"] for m in got] == ["one", "two"]
     assert {m["state"] for m in inbox.listing(tmp_path, "agent4")} == {"delivered"}
     assert inbox.take(tmp_path, "agent4") == []
+
+
+def test_take_marks_what_an_earlier_hook_handed_over_read(tmp_path):
+    inbox.post(tmp_path, "agent4", "orchestrator", "one")
+    inbox.take(tmp_path, "agent4")
+    inbox.post(tmp_path, "agent4", "agent2", "two")
+    assert [m["body"] for m in inbox.take(tmp_path, "agent4")] == ["two"]
+    assert [(m["body"], m["state"]) for m in inbox.listing(tmp_path, "agent4")] == [("two", "delivered"), ("one", "read")]

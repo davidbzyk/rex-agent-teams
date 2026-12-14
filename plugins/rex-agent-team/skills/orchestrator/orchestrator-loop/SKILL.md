@@ -172,7 +172,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on
    the release commit, then its Migrate database and Deploy) with
    `board bg <the release's QA ticket> -- gh run watch <run id> --exit-status`, after
-   `board note <qa ticket> "release <tag>" --worktree <root checkout>` gives the ticket a folder. It messages
+   `board note <qa ticket> "release from <sha>" --worktree <root checkout>` gives the ticket a folder
+   (the tag goes in a second note once the release is cut). It messages
    you the exit code when the run ends: end your turn. Never set a timer or `schedule` call on a CI run. Add
    the QA ticket when you pick the batch's commit, not after the build.
 

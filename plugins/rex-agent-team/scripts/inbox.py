@@ -155,16 +155,31 @@ def claim(run: Path, tab: str) -> list[dict[str, Any]]:
 
 
 def take(run: Path, tab: str) -> list[dict[str, Any]]:
-    """Mark every queued message of a seat that is not Claude delivered; returns them, oldest first.
-    Its hooks hand them over with a tool result or as its turn ends."""
+    """Mark earlier deliveries read and every queued message of a seat that is not Claude delivered;
+    returns the latter, oldest first. Its hooks hand them over with a tool result or as its turn ends."""
     got: list[dict[str, Any]] = []
     with locked(run, tab):
         for path, m in messages(run, tab):
-            if m.get("state") == "queued":
+            if m.get("state") == "delivered":
+                m["state"], m["read_at"] = "read", now()
+                write(path, m)
+            elif m.get("state") == "queued":
                 m["state"], m["delivered_at"] = "delivered", now()
                 write(path, m)
                 got.append(m)
     return got
+
+
+def withdraw(run: Path, tab: str, mid: str) -> bool:
+    """Mark message `mid` delivered when it is still queued, for a sender that types it instead;
+    returns whether it was still queued (a hook did not take it first)."""
+    with locked(run, tab):
+        for path, m in messages(run, tab):
+            if m.get("id") == mid and m.get("state") == "queued":
+                m["state"], m["delivered_at"], m["typed"] = "delivered", now(), True
+                write(path, m)
+                return True
+    return False
 
 
 def mark_read(run: Path, tab: str) -> None:
