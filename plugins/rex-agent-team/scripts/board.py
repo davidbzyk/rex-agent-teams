@@ -4584,9 +4584,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     def command(name: str, help: str, seat: bool = True) -> argparse.ArgumentParser:
         c = sub.add_parser(name, help=help)
-        if (
-            seat
-        ):  # before or after the subcommand; SUPPRESS keeps a value given before it
+        c.set_defaults(verb=c)  # main() reports what is left over with this verb's usage
+        if seat:  # before or after the subcommand; SUPPRESS keeps a value given before it. Read-only verbs ignore it
             c.add_argument("--seat", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         c.add_argument("--run", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         return c
@@ -4596,9 +4595,7 @@ def build_parser() -> argparse.ArgumentParser:
         c.add_argument("--worktree")
         c.add_argument("--pr", type=int)
 
-    c = command(
-        "watch", "keep the seats and the views in step with the open tabs", seat=False
-    )
+    c = command("watch", "keep the seats and the views in step with the open tabs")
     c.add_argument("--every", type=float, default=10)
     c.add_argument("--once", action="store_true")
     c = command("add", "put a new ticket on the board")
@@ -4694,7 +4691,7 @@ def build_parser() -> argparse.ArgumentParser:
     c = command("comment", "comment on a ticket (Postgres runs)")
     c.add_argument("id")
     c.add_argument("text", help="the comment, or - to read it from stdin")
-    c = command("comments", "print a ticket's comments (Postgres runs)", seat=False)
+    c = command("comments", "print a ticket's comments (Postgres runs)")
     c.add_argument("id")
     c.add_argument("--json", action="store_true")
     c = command(
@@ -4748,11 +4745,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="the outside PRs an open ticket needs are merged (you checked)",
     )
-    c = command("size", "a ticket's changed lines against team.toml's max_pr_lines", seat=False)
+    c = command("size", "a ticket's changed lines against team.toml's max_pr_lines")
     c.add_argument("id")
     c.add_argument("--base", default="origin/main")
     c.add_argument("--lines", type=int, help="check a planned count instead (Stop 1)")
-    c = command("ready", "the facts a ready claim rests on, read from GitHub", seat=False)
+    c = command("ready", "the facts a ready claim rests on, read from GitHub")
     c.add_argument("pr", type=int)
     c.add_argument("--repo", help="OWNER/NAME (default: the repo of the ticket's worktree)")
     c.add_argument(
@@ -4766,11 +4763,11 @@ def build_parser() -> argparse.ArgumentParser:
         ("show", "print the board, or with ID one ticket: its row, notes and handoff"),
         ("cards", "print the report cards"),
     ):
-        c = command(name, help, seat=False)
+        c = command(name, help)
         if name == "show":
             c.add_argument("id", nargs="?")
         c.add_argument("--json", action="store_true")
-    command("render", "rebuild board.md and board.html", seat=False)
+    command("render", "rebuild board.md and board.html")
     c = command(
         "recover", "worktrees with unfinished work, and the session that was in each"
     )
@@ -4827,7 +4824,9 @@ HANDLERS = {
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    args, rest = build_parser().parse_known_args(argv)
+    if rest:
+        args.verb.error(f"unrecognized arguments: {' '.join(rest)}")
     run_s = args.run or os.environ.get("TEAM_RUN")
     run = Path(run_s).expanduser().resolve() if run_s else None
     try:

@@ -42,6 +42,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
   `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
   variable (its `--help` names it), never into `$HOME/.config`.
+- Gitignored output of a real run inside your worktree (a download, a data folder) is left in place. It goes
+  with `git worktree remove --force` after the merge. Some CLIs refuse `rm -rf` outright, and
+  `board scratch-rm` covers only the scratch.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,

@@ -430,6 +430,48 @@ def test_the_pr_is_read_through_gh_in_the_repo_named_or_the_ticket_worktree(run,
         assert arg in first and arg in second
 
 
+ORDERS = {  # where --seat S and --run R go around the verb and its positional arguments
+    "both before": lambda verb, pos, s, r: [*s, *r, verb, *pos],
+    "both after": lambda verb, pos, s, r: [verb, *s, *r, *pos],
+    "seat before": lambda verb, pos, s, r: [*s, verb, *r, *pos],
+    "run before": lambda verb, pos, s, r: [*r, verb, *s, *pos],
+    "after the positionals": lambda verb, pos, s, r: [verb, *pos, *s, *r],
+}
+READS = {"show": ["T1"], "cards": [], "size": ["T1"], "ready": ["3"], "comments": ["T1"]}
+ACTS = {"take": ["T1"], "note": ["T1", "x"], "handoff": ["T1", "x"]}
+
+
+@pytest.mark.parametrize("verb", READS)
+def test_a_read_takes_seat_and_run_on_either_side_of_its_verb(verb):
+    parser, s, r = board.build_parser(), ["--seat", "agent1"], ["--run", "/r"]
+    got = {name: vars(parser.parse_args(order(verb, READS[verb], s, r))) for name, order in ORDERS.items()}
+    assert all(ns == got["both before"] for ns in got.values()), got
+    assert got["both before"]["seat"] == "agent1" and got["both before"]["run"] == "/r"
+
+
+@pytest.mark.parametrize("verb", ACTS)
+@pytest.mark.parametrize("order", ORDERS)
+def test_an_act_takes_seat_and_run_on_either_side_of_its_verb(tmp_path, monkeypatch, verb, order):
+    monkeypatch.delenv("TEAM_SEAT", raising=False)
+    monkeypatch.delenv("TEAM_RUN", raising=False)
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    (tmp_path / "agents.json").write_text(json.dumps(ROSTER))
+    r = ["--run", str(tmp_path)]
+    assert board.main([*r, "add", "first", "--seat", "user"]) == 0
+    if verb != "take":
+        assert board.main([*r, "take", "T1", "--seat", "agent1"]) == 0
+    assert board.main(ORDERS[order](verb, ACTS[verb], ["--seat", "agent1"], r)) == 0
+    assert board.read_events(tmp_path)[0][-1]["by"] == "agent1"
+
+
+def test_a_flag_its_verb_does_not_take_is_refused_with_that_verbs_usage(run, capsys):
+    with pytest.raises(SystemExit) as e:
+        b(run, "handoff", "T1", "x", "--pr", "3")
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "board.py handoff" in err and "--pr 3" in err
+
+
 def test_who_is_acting_must_be_known(run, capsys, monkeypatch):
     assert b(run, "add", "x") == 2
     assert "--seat" in capsys.readouterr().err

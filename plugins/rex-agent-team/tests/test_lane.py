@@ -823,6 +823,26 @@ def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
     assert "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
 
 
+@pytest.mark.parametrize("extra", [True, False], ids=["local plugins", "none"])
+def test_build_puts_the_plugins_in_local_into_the_image_and_hands_their_root_on(tmp_path, extra):
+    """The build context holds local/plugins/ as plugins/, and Claude seats find it through TEAM_PLUGINS_ROOT."""
+    here = tmp_path / "env"
+    shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env", "saved", "*.log"))
+    if extra:
+        (here / "local/plugins/demo/skills/x").mkdir(parents=True)
+        (here / "local/plugins/demo/skills/x/SKILL.md").write_text("x")
+    docker = f'[[ $1 != build || -e {tmp_path}/context ]] || (cd "${{@: -1}}" && find plugins -type f) > {tmp_path}/context'
+    env = fake(tmp_path, docker=docker, git="exec tar -cf - -T /dev/null") | {"TMPDIR": str(tmp_path)}
+    run = subprocess.run([here / "build"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    context = (tmp_path / "context").read_text().split()
+    assert context == (["plugins/demo/skills/x/SKILL.md"] if extra else [])
+    image = (HERE / "lane.dockerfile").read_text()
+    assert "COPY --chown=agent:agent plugins/ /opt/lane/plugins/\n" in image
+    assert "ENV TEAM_PLUGINS_ROOT=/opt/lane/plugins\n" in image
+    assert "TEAM_PLUGINS_ROOT" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
+
+
 def repo_for_the_hook(tmp, node=False, packages=None, **commands):
     """A clone with a pre-push hook, default legacy packages and lane tool fakes.
     `node` is the .nvmrc line (True: 24.22.1); more fakes come in as commands.

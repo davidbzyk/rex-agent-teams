@@ -359,6 +359,18 @@ def test_assign_clears_the_seat_and_sends_one_message_with_all_it_needs(env, cap
         assert part in text
 
 
+def test_assign_names_the_tickets_scratch_in_the_board_ids_case(env, capsys, ticket):
+    status(env, B["opus1"], "idle")
+    took = []
+    assert team(env, "assign", "opus1", "T1", sleep=lambda _: took.extend(inbox.claim(env.run, "opus1"))) == 0
+    (message,) = took
+    text = message["body"]
+    if "msgs/" in text:
+        (file,) = (env.run / "msgs").iterdir()
+        text = file.read_text()
+    assert "Your scratch is $HOME/.cache/T1 (this exact case)." in text
+
+
 def test_assign_sends_nothing_when_the_seat_may_not_take_it_or_is_busy(env, capsys, ticket):
     ticket("--seat", "codex1", "take", "T1")
     assert team(env, "assign", "opus1", "T1") == 1

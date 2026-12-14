@@ -84,12 +84,13 @@ Start with [`.env.example`](../.env.example), which lists every setting. For wha
 | `local/bin/lane-setup` | Runs in the freshly cloned repo, if `LANE_SETUP` is not set |
 | `local/bin/lane-review` | Reviews a ticket before its first push, if `LANE_REVIEW` is not set |
 | `local/home/`, `local/etc/` | Copied over the image's own settings for each CLI |
+| `local/plugins/<name>/` | A plugin your repo's own rules call (a review or slop-check command), as its folder with `.claude-plugin/plugin.json` and `skills/`. Claude seats load it with `--plugin-dir`, and every other CLI reads its skills. Keep logins out, as for `home/` |
 | `local/sign-in` | Run on your Mac by `./lane up` with `auth-admin`, `auth-owner` or `auth-user`, once for each lane: prints a fresh browser sign-in (a Playwright storage state) that goes in place of the saved `local/<name>.json`, or exits non-zero to send the saved one |
 | `local/secrets` | Runs in place of `./secrets`, with `--cloud` (send to Docker) or `--lane` (print shell exports for the lane) |
 
 Make the `bin` files, `sign-in` and `secrets` executable. Keep logins out of `bin`, `home` and `etc`, which go into the image.
 
-After changing anything in `local/` but `secrets`, or the plugin, run `./build && ./lane upload`. The plugin goes in as last committed. New lanes use the new image, and running ones keep theirs.
+After changing anything in `local/` but `secrets` (`local/plugins` too), or the plugin, run `./build && ./lane upload`. The plugin goes in as last committed. New lanes use the new image, and running ones keep theirs.
 
 ## Not tried yet
 
