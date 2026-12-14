@@ -619,14 +619,14 @@ def test_the_browser_sign_ins_in_local_go_in_before_the_team_starts(tmp_path, sa
             (tmp_path / "local" / f"{name}.json").write_text(f'{{"session": "{name}"}}\n')
     did, run = up(tmp_path, "LANE_REPO=o/r\n")
     assert run.returncode == 0, run.stderr
-    went = [c for c in did.split("\n> ") if 'cat > ~/"$0".json' in c]
+    went = [c for c in did.split("\n> ") if 'cat > $HOME/"$0".json' in c]
     if not saved:
         assert went == []
         return
     assert [c.split("\n", 1)[0].rsplit(" ", 1)[1] for c in went] == ["auth-admin", "auth-user"]
     for c, name in zip(went, ("auth-admin", "auth-user")):
         assert c.startswith("--cloud exec -i x bash -lc umask 077;") and f'"session": "{name}"' in c
-    assert did.index('cat > ~/"$0".json') < did.index("lane-start")
+    assert did.index('cat > $HOME/"$0".json') < did.index("lane-start")
 
 
 def test_a_local_sign_in_gives_each_lane_a_fresh_session_and_the_saved_one_stands_in(tmp_path):
@@ -638,7 +638,7 @@ def test_a_local_sign_in_gives_each_lane_a_fresh_session_and_the_saved_one_stand
     sign_in.chmod(0o755)
     did, run = up(tmp_path, "LANE_REPO=o/r\n")
     assert run.returncode == 0, run.stderr
-    went = [c for c in did.split("\n> ") if 'cat > ~/"$0".json' in c]
+    went = [c for c in did.split("\n> ") if 'cat > $HOME/"$0".json' in c]
     assert '"session": "saved auth-admin"' in went[0] and "fresh" not in went[0]
     assert '"session": "fresh auth-user"' in went[1] and "saved" not in went[1]
 
@@ -1525,27 +1525,101 @@ def test_the_setup_check_is_quiet_when_every_cli_has_the_tracker(tmp_path):
     assert (run.returncode, run.stdout, run.stderr) == (0, "", "")
 
 
-def test_up_hands_lane_start_the_plugins_repo(tmp_path):
-    did, run = up(tmp_path, "LANE_REPO=owner/mine\nLANE_PLUGIN_REPO=owner/plugins\n")
+def build_with_origin(tmp, origin):
+    """Run ./build with git's origin `origin` (None: no origin), and return the lane.json it staged."""
+    here = tmp / "env"
+    shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env", "saved", "*.log"))
+    url = f'[[ $* != *"remote get-url origin"* ]] || {{ {"echo " + origin if origin else "exit 2"}; exit; }}'
+    docker = f'[[ $1 != build || -e {tmp}/staged.json ]] || cp "${{@: -1}}/lane.json" {tmp}/staged.json'
+    env = fake(tmp, docker=docker, git=f"{url}; exec tar -cf - -T /dev/null") | {"TMPDIR": str(tmp)}
+    run = subprocess.run([here / "build"], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
-    (start,) = [c for c in did.split("\n> ") if "lane-start" in c]
-    assert "export LANE_PLUGIN_REPO=owner/plugins\n" in start
+    return json.loads((tmp / "staged.json").read_text())
 
 
-@pytest.mark.parametrize("git, says", [("exit 0", ""), ("echo 'fatal: repository not found' >&2; exit 128", "lane-start: no plugin checkout: fatal: repository not found\n")])
-def test_lane_start_clones_the_plugins_repo_or_says_why_not(tmp_path, git, says):
+def test_build_records_where_the_plugin_comes_from_without_its_login(tmp_path):
+    staged = build_with_origin(tmp_path, "https://user:tok@example.com/o/plugin.git")
+    assert staged["plugin_repo"] == "https://example.com/o/plugin.git"
+    assert staged["roster"] == json.loads((HERE / "lane.json").read_text())["roster"]  # the rest as it was
+
+
+def test_build_with_no_origin_records_no_plugin_repo(tmp_path):
+    assert "plugin_repo" not in build_with_origin(tmp_path, None)
+
+
+@pytest.mark.parametrize("clones", [True, False], ids=["cloned", "clone failed"])
+def test_lane_plugin_hands_seats_the_plugin_clone_or_says_why_not(tmp_path, clones):
+    repo = 'echo "Cloning into x..." >&2; echo "$HOME/workspace/plugin"' if clones else 'echo "lane-repo: no GitHub access in this lane" >&2; exit 1'
+    env = fake(tmp_path, **{"lane-repo": repo})
+    (tmp_path / "lane.json").write_text('{"plugin_repo": "https://example.com/o/plugin.git"}')
+    run = subprocess.run([HERE / "bin/lane-plugin", tmp_path / "lane.json"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0  # lane-start goes on to start the team either way
+    if clones:
+        assert run.stdout == f"export LANE_PLUGIN_CHECKOUT={tmp_path}/workspace/plugin\n" and run.stderr == ""
+    else:
+        assert run.stdout == ""
+        assert run.stderr == ("lane-start: no clone of the plugin repo https://example.com/o/plugin.git: lane-repo: no GitHub"
+                              " access in this lane; the wind-down puts the plugin changes in its handoff\n")  # fmt: skip
     start = (HERE / "bin/lane-start").read_text()
-    step = start[start.index("if [[ -n ${LANE_PLUGIN_REPO-}") : start.index("# The team's record is Postgres")]
-    env = fake(tmp_path, git=f'echo "$*" >> {tmp_path}/git; {git}') | {"LANE_PLUGIN_REPO": "owner/plugins"}
-    run = subprocess.run(["bash", "-c", f"set -euo pipefail; {step}echo started"], env=env, capture_output=True, text=True)
-    assert (run.stdout, run.stderr) == ("started\n", says)  # the lane starts either way
-    assert (tmp_path / "git").read_text() == f"clone -q https://github.com/owner/plugins.git {tmp_path}/plugin-repo\n"
-    (tmp_path / "plugin-repo").mkdir(exist_ok=True)
-    subprocess.run(["bash", "-c", step], env=env, check=True)
-    assert len((tmp_path / "git").read_text().splitlines()) == 1  # a checkout already there is kept
+    assert start.index('lane-plugin >> "$HOME/.lane-env"') < start.index("exec /opt/lane/plugin/launch/mac")
 
 
-def test_a_lane_saves_the_plugin_checkouts_unpushed_work_too():
-    """Unpushed plugin changes in ~/plugin-repo were not in the save, so `./lane rm` would drop them."""
-    loop = next(line for line in (HERE / "sync" / "pack.sh").read_text().splitlines() if line.startswith("for repo in"))
-    assert "~/workspace/*/" in loop and "~/plugin-repo/" in loop
+def test_lane_plugin_with_no_plugin_repo_clones_nothing(tmp_path):
+    env = fake(tmp_path, **{"lane-repo": f"touch {tmp_path}/cloned"})
+    (tmp_path / "lane.json").write_text("{}")
+    run = subprocess.run([HERE / "bin/lane-plugin", tmp_path / "lane.json"], env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stdout) == (0, "") and not (tmp_path / "cloned").exists()
+
+
+def test_up_names_a_missing_sign_in_and_lists_those_that_went_in(tmp_path):
+    (tmp_path / "local").mkdir()
+    for name in ("auth-admin", "auth-user"):
+        (tmp_path / "local" / f"{name}.json").write_text(f'{{"session": "{name}"}}\n')
+    did, run = up(tmp_path, "LANE_REPO=o/r\n")
+    assert run.returncode == 0, run.stderr
+    assert "auth-owner: none from local/sign-in or local/; QA that needs it will block" in run.stderr
+    (listed,) = [c for c in did.split("\n> ") if ".lane-sign-ins" in c]
+    assert listed == "--cloud exec -i x bash -lc umask 077; cat > $HOME/.lane-sign-ins\nauth-admin\nauth-user\n"
+    assert did.index(".lane-sign-ins") < did.index("lane-start")
+
+
+def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]'):
+    """Run ./lane sign-in with auth-admin and auth-owner saved in local/; what it asked Docker for, and the run."""
+    lane_in(tmp)
+    (tmp / "local").mkdir()
+    for name in ("auth-admin", "auth-owner"):
+        (tmp / "local" / f"{name}.json").write_text(f'{{"session": "{name}"}}\n')
+    log = tmp / "log"
+    env = fake(tmp, sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in *"ls --json"*) echo '{lanes}' ;; *"exec -i"*) cat >> {log} ;; esac""")
+    run = subprocess.run([tmp / "lane", "sign-in", *args], check=False, env=env, capture_output=True, text=True)
+    return (log.read_text() if log.exists() else ""), run
+
+
+def test_sign_in_hands_a_running_lane_one_sign_in_and_tells_its_orchestrator(tmp_path):
+    did, run = sign_in(tmp_path, "x", "auth-owner")
+    assert run.returncode == 0, run.stderr
+    went = [c for c in did.split("\n> ") if 'cat > $HOME/"$0".json' in c]
+    assert went == ['--cloud exec -i x bash -lc umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser" auth-owner\n{"session": "auth-owner"}\n']
+    (listed,) = [c for c in did.split("\n> ") if ".lane-sign-ins" in c]
+    assert listed.startswith("--cloud exec x bash -lc umask 077;") and listed.rstrip().endswith(" auth-owner")
+    (told,) = [c for c in did.split("\n> ") if "send orchestrator" in c]
+    assert "--from minder --when-idle" in told and told.rstrip().endswith("auth-owner.json is in, for lane-browser")
+
+
+@pytest.mark.parametrize(
+    "args,code",
+    [
+        (["x", "auth-root"], 2),
+        (["x"], 2),
+        (["x", "auth-owner", "more"], 2),
+        (["auth-owner", "x"], 2),  # swapped
+        (["gone", "auth-owner"], 1),
+        (["x", "auth-user"], 1),  # none saved, and no local/sign-in
+    ],
+)
+def test_sign_in_refuses_a_wrong_name_lane_or_argument_count_and_sends_nothing(tmp_path, args, code):
+    did, run = sign_in(tmp_path, *args)
+    assert run.returncode == code
+    assert 'cat > $HOME/"$0".json' not in did and "send orchestrator" not in did
+    if code == 2:
+        assert "./lane sign-in <lane> <name>" in run.stderr

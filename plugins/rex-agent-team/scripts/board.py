@@ -5,7 +5,7 @@
                                      [--branch B] [--worktree PATH] [--pr N] [--followup-of ID]
   board.py [--run RUN_DIR] import-epic FOLDER
   board.py [--run RUN_DIR] take [ID]
-  board.py [--run RUN_DIR] note ID TEXT [--branch B] [--worktree PATH] [--pr N]
+  board.py [--run RUN_DIR] note ID [TEXT] [--spec PATH] [--branch B] [--worktree PATH] [--pr N]
   board.py [--run RUN_DIR] put ID [NOTE] [--pr N] [--done]
   board.py [--run RUN_DIR] drop ID WHY
   board.py [--run RUN_DIR] block ID WHY [--human [--keep]]
@@ -55,7 +55,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           back before it takes one. It prints the skills to read and where the rulings are.
   note    one line of progress. --branch, --worktree and --pr record where the work lives, so a
           seat that takes the ticket over knows where to go. Any seat may note any ticket. --pr from
-          a taken ticket's holder or a chief also moves it to review (not a qa ticket).
+          a taken ticket's holder or a chief also moves it to review (not a qa ticket). --spec PATH
+          (the orchestrator or the person) gives the ticket a new spec.
   put     hands the ticket back: to review (a PR is up, the merge is pending) or, with --done, done.
   drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
   block   puts it back blocked, or waiting on the person with --human; WHY is required. A ticket in
@@ -119,8 +120,11 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           in RUN/ran/ID-bg-<UTC>.log, and messages the seat its exit code when it ends; no `ran` is
           recorded. scratch-rm deletes $HOME/.cache/ID, ID a ticket on the board in its exact case.
 A note, handoff, block or answer over 300 characters is kept whole in RUN/notes/ID-<UTC>.md, and its
-row holds the first 240 characters and that path. take refuses a ticket carried from an earlier run
-whose spec or worktree is gone.
+row holds the first 240 characters and that path. add, import-epic and note --spec keep the spec's
+text (secrets hidden) with its path. A ticket carried from an earlier run whose spec file is gone gets
+it back from that text, in RUN/plans/issues/ID.md, as it is taken; one whose worktree is gone, from
+its branch: take prints the `git worktree add` line to run first. take, and team.py assign before it
+clears the seat, refuse a carried ticket that has neither.
 put, drop and block need the holder, `orchestrator` or the person; done and reopen need the seat
 that last held it, `orchestrator` or the person. When RUN_DIR/agents.json exists, --seat must be
 one of its tabs (or orchestrator or the person), and take records the seat's model there, so scores follow the
@@ -425,6 +429,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "waits_on": list(e.get("waits_on") or []),
                 "prio": e.get("prio") if isinstance(e.get("prio"), int) else 50,
                 "spec": e.get("spec"),
+                "spec_text": e.get("spec_text"),
                 "branch": e.get("branch"),
                 "worktree": e.get("worktree"),
                 "pr": e.get("pr"),
@@ -462,9 +467,11 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         t = tickets.get(tid)
         if t is None:
             continue
-        for key in ("branch", "worktree", "pr", "class"):
+        for key in ("spec", "spec_text", "branch", "worktree", "pr", "class"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
+        if e.get("worktree_gone"):  # a carried ticket's worktree, gone with the earlier run's machine
+            t["worktree"] = None
         if op in ("put", "drop", "reopen", "block", "done"):  # the ticket moves on, its question with it
             t["ask"] = None
         if op == "take":
@@ -1109,7 +1116,7 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     title = one_line(sys.stdin.read() if args.title == "-" else args.title, "title", 200)
     needs = split_ids(args.needs)
-    spec = str(Path(args.spec).expanduser().resolve()) if args.spec else None
+    spec = spec_fields(args.spec)
     cls = step_class(run, args.cls)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1132,8 +1139,8 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
                 title=title,
                 needs=needs,
                 prio=args.prio,
-                spec=spec,
                 followup_of=parent,
+                **spec,
                 **{"class": cls},
                 **where(args),
             )
@@ -1142,6 +1149,18 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
     e = change(run, build)[0]
     print(f"added {e['id']}: {title}")
     return 0
+
+
+def spec_fields(path: str | None) -> dict[str, Any]:
+    """A spec as event fields: its absolute path and its text, kept so a run on another machine can
+    write it back. `event` hides any secret in it. An unreadable file keeps only its path."""
+    if not path:
+        return {}
+    spec = Path(path).expanduser().resolve()
+    try:
+        return {"spec": str(spec), "spec_text": spec.read_text()}
+    except (OSError, UnicodeDecodeError):
+        return {"spec": str(spec)}
 
 
 def next_id(tickets: dict[str, dict[str, Any]]) -> str:
@@ -1187,7 +1206,7 @@ def cmd_import_epic(run: Path, args: argparse.Namespace) -> int:
                     needs=needs,
                     waits_on=outside,
                     prio=int(s.tier) if s.tier.isdigit() else 99,
-                    spec=str(s.path.resolve()),
+                    **spec_fields(str(s.path)),
                     branch=s.branch or None,
                     **{"class": cls},
                 )
@@ -1254,7 +1273,27 @@ def may_take(
     why = above(run, seat, t)
     if why:
         raise Refused(f"{why}; ask the orchestrator to hand it to a seat on that rung")
+    must_come_back(run, t)
     return t
+
+
+def carried_loss(run: Path, t: dict[str, Any]) -> tuple[bool, bool]:
+    """Whether ticket `t`, carried from an earlier run, has lost its spec file, and its worktree."""
+    mine = store.store_for(run).run_id
+    if not any(e["op"] == "add" and str(e["id"]) == t["id"] and not ours(e, mine) for e in read_events(run)[0]):
+        return False, False
+    spec, tree = (bool(t[k]) and not Path(t[k]).exists() for k in ("spec", "worktree"))
+    return spec, tree
+
+
+def must_come_back(run: Path, t: dict[str, Any]) -> None:
+    """Refused when carried ticket `t` lost its spec with no text kept, or its worktree with no branch."""
+    spec, tree = carried_loss(run, t)
+    if (spec and not t["spec_text"]) or (tree and not t["branch"]):
+        raise Refused(
+            f"{t['id']} was carried from an earlier run and its spec/worktree is gone:"
+            f" ask the orchestrator to close it or re-spec it (`board note {t['id']} --spec PATH`)"
+        )
 
 
 PR_NOW = (  # one line: gh passes it as a field
@@ -1456,8 +1495,7 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
     if want and want["state"] == "taken" and want["seat"] == seat:  # it has it already: what take prints
         return print_taken(run, seat, want["id"])
     before_take(run, seat, want)
-    mine = store.store_for(run).run_id
-    carried = {e["id"] for e in read_events(run)[0] if e["op"] == "add" and not ours(e, mine)}
+    tree: list[str] = []  # the gone worktree a carried ticket's branch makes again
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         free_seat(seat, tickets)
@@ -1476,14 +1514,30 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
                 )
             if want and want["pr"] and t["id"] != want["id"]:  # the gate let it by for that PR only
                 raise Refused("the board changed while you took a ticket: run `board take` again")
-        if t["id"] in carried and any(t[k] and not Path(t[k]).exists() for k in ("spec", "worktree")):
-            raise Refused(
-                f"{t['id']} was carried from an earlier run and its spec/worktree is gone:"
-                " ask the orchestrator to close or re-spec it"
-            )
-        return [event(seat, "take", t["id"], model=model)]
+        if not args.id:  # may_take checked a named one
+            must_come_back(run, t)
+        spec_gone, tree_gone = carried_loss(run, t)
+        back = {"spec": restore_spec(run, t)} if spec_gone else {}
+        if tree_gone:
+            tree[:] = [t["worktree"], t["branch"]]
+        return [event(seat, "take", t["id"], model=model, worktree_gone=tree_gone, **back)]
 
-    return print_taken(run, seat, change(run, build)[0]["id"])
+    tid = change(run, build)[0]["id"]
+    if tree:
+        print(f"run first: git worktree add {shlex.quote(tree[0])} origin/{tree[1]}, from the repo's clone;"
+              f" then board note {tid} \"worktree back\" --worktree {shlex.quote(tree[0])}")
+    return print_taken(run, seat, tid)
+
+
+def restore_spec(run: Path, t: dict[str, Any]) -> str:
+    """Write carried ticket `t`'s kept spec text to RUN/plans/issues/ID.md, and return that path."""
+    path = run / "plans" / "issues" / f"{t['id']}.md"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(t["spec_text"])
+    except OSError as e:
+        raise BoardError(f"cannot write {t['id']}'s spec back: {e.strerror}")
+    return str(path.resolve())
 
 
 def print_taken(run: Path, seat: str, tid: str) -> int:
@@ -1597,8 +1651,13 @@ def cmd_comments(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    text = kept(run, args.text, "note", args.id)
-    fields = where(args) | {"class": step_class(run, args.cls)}
+    if args.text is None and not args.spec:
+        raise BoardError("say what: board note ID TEXT, or board note ID --spec PATH")
+    if args.spec:  # the spec sets what the ticket is, so only a chief changes it
+        chief(seat, "re-specs a ticket")
+    spec = spec_fields(args.spec)
+    text = kept(run, args.text if args.text is not None else f"re-specced: {spec.get('spec')}", "note", args.id)
+    fields = where(args) | {"class": step_class(run, args.cls)} | spec
     held = ticket(tickets_now(run), args.id)
     # moves it to review, as `put` does, when its holder or a chief says so; anyone else only notes
     if args.pr is not None and held["state"] == "taken" and (seat == held["seat"] or seat in chiefs()):
@@ -1813,17 +1872,25 @@ def mistakes(run: Path, events: list[dict[str, Any]], struck: bool = False) -> l
     return [m for m in every_mistake(events, struck) if ours(m, store.store_for(run).run_id)]
 
 
-def lessons(events: list[dict[str, Any]], seat: str) -> list[str]:
+def lessons(events: list[dict[str, Any]], seat: str, run_id: str | None = None) -> list[str]:
     """What the team has got wrong in all its runs, for a session of `seat` that starts: a line a kind,
-    with the last of it."""
+    with the last of it; then one line of the kinds `seat` itself was called out for more than once
+    in run `run_id`."""
     called = every_mistake(events)
     times = Counter(m["kind"] for m in called)
     last = {m["kind"]: m for m in called}
-    return [
+    out = [
         f"{kind} ({plural(times[kind], 'time')}, last by {'you' if m['for_seat'] == seat else m['for_seat']}): "
         + " ".join(f"{m['what']} Instead: {m['fix']}".split())
         for kind, m in last.items()
     ]
+    own = [m for m in called if m["for_seat"] == seat and ours(m, run_id)]
+    mine, latest = Counter(m["kind"] for m in own), {m["kind"]: m for m in own}
+    again = [
+        f"{kind} ({plural(n, 'time')}): " + " ".join(f"{latest[kind]['what']} Instead: {latest[kind]['fix']}".split())
+        for kind, n in mine.items() if n > 1
+    ]
+    return out + (["yours this run: " + "; ".join(again)] if again else [])
 
 
 def mistake(run: Path, n: int) -> dict[str, Any]:
@@ -4638,7 +4705,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c = command("note", "one line of progress")
     c.add_argument("id")
-    c.add_argument("text")
+    c.add_argument("text", nargs="?")
+    c.add_argument("--spec", help="a new spec for the ticket (orchestrator or the person)")
     c.add_argument("--class", dest="cls", help="change its step class (orchestrator or the person)")
     place(c)
     c = command("put", "hand a taken ticket back: review, or done with --done")

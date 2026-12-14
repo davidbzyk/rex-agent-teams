@@ -4,7 +4,8 @@
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
 for. A seat on any CLI but Claude Code is kept going to read the messages queued in its inbox, the
 orchestrator too. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
-a ticket in review still runs, or it has not answered a mistake. A held seat may always stop.
+a ticket in review still runs, or it has not answered a mistake. A held seat may always stop. A PR's
+needs wait while a `board bg` or `board ran --bg` the seat started for its ticket still runs.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import signal
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -47,18 +49,34 @@ def when(ts: object) -> datetime | None:
 
 
 def running(run: Path, mine: set[str], events: list[dict]) -> bool:
-    """Whether a `board ran --bg` on one of `mine` has no `ran` recorded since it started."""
+    """Whether a `board ran --bg` on one of `mine` has no `ran` recorded since it started, or a `board bg`
+    on one of them, which records none, still runs: a process still writes its log."""
+    jobs = None
     for log in (run / "ran").glob("*.log"):
         tid, _, stamp = log.stem.rpartition("-")
         try:
             began = datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=UTC, microsecond=0)
         except ValueError:
             continue
+        if tid.endswith("-bg"):
+            if tid.removesuffix("-bg") in mine:
+                jobs = jobs if jobs is not None else processes()
+                if str(log) in jobs:
+                    return True
+            continue
         if tid in mine and not any(
             e["op"] == "ran" and str(e["id"]) == tid and (at := when(e.get("ts"))) and at >= began for e in events
         ):
             return True
     return False
+
+
+def processes() -> str:
+    """Every running process's command line."""
+    try:
+        return subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 def unfinished(run: Path, seat: str) -> str | None:
@@ -91,7 +109,7 @@ def unfinished(run: Path, seat: str) -> str | None:
         lead = [e for e in events if str(e["id"]) == t["id"] and e.get("by") == "orchestrator"]
         if needs and lead and lead[-1]["op"] in ("block", "ruling"):  # the orchestrator said to leave its threads
             needs = ", ".join(n for n in needs.split(", ") if "open review thread" not in n)
-        if needs:
+        if needs and not running(run, {t["id"]}, events):  # the seat's own job on it may be what fixes it
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
         up = holds.left_running(t["worktree"], seat, run) if t["state"] == "review" and board.workdir(t) else []
         if up:

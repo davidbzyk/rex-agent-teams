@@ -11,10 +11,12 @@ You are on MEDIUM or higher and did not build the change. This is a check of the
 there is no code and no PR.
 
 1. **Access first.** Open the page signed in, before anything else. Use the user's open browser: your
-   own tab, theirs left alone, yours closed at the end, one seat at a time. If it isn't signed in,
+   own tab, theirs left alone, yours closed at the end, one seat at a time. In a cloud lane every seat
+   has its own `lane-browser`, so seats do not take turns; only a timed measurement another seat's load
+   would skew takes turns, and the ticket says so. If it isn't signed in,
    block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
    that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
-   is missing or loads another role, block that part `--human` once and check the rest.
+   is missing, or a page the ticket needs refuses it, block that part `--human` once and check the rest.
 2. **The list.** Start from each PR's "not verified" list and the ticket's goal.
 3. **Check the released app.** Merged, green and mocked are not QA.
 4. **Before you name a cause,** list every source you counted from and any you didn't.
@@ -35,6 +37,12 @@ there is no code and no PR.
 11. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec
    stands, answer with `board answer N` and the spec line.
 12. **Write the result on the tracker issue yourself.**
+13. **Privacy on a hosted site.** Record the role, the path without ids, counts and visible state only.
+   Never print or paste ids or parts of them, task labels or snapshot text into notes, logs or the
+   tracker; select elements by structure and count.
+14. **Keep results apart.** Browser closure, server cleanup and pending responses are separate results,
+   and so is whether a named command timed out or returned an error. Test the sanitized output path
+   before the hosted run.
 
 ## The orchestrator
 

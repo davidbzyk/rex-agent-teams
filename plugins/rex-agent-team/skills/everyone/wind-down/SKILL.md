@@ -10,7 +10,8 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
 ## Each seat
 
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
-   Going without is a deduction (`no-handoff`). Your final handoff names your own checker mistakes and
+   Going without is a deduction (`no-handoff`). Your final handoff names every `mistake` row of this run
+   that is yours, not only the current ticket's (`board handoff --seat <seat>` lists them), and your
    redesign stops, one clause each. `board outcome` is the orchestrator's: ask for it.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
@@ -64,14 +65,12 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
 3. **Agreed changes become plugin PRs.** A rule the team agreed on goes into the plugin (its skills,
    brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
    is lost. A lesson a seat should have had goes into the matching skill, with the event that taught it.
-   In a cloud lane, open them as a PR from a worktree of `$HOME/plugin-repo`, recorded as a ticket
-   (`board add "plugin: <what>" --class mechanical --worktree <path>`, then `board take` it, `board put <id>
-   --pr <n>` once pushed, and `board handoff` it, so `board left` carries it). Run that repo's test suite (its
-   CONTRIBUTING command) first, push with `board bg <ticket> -- git push ...` so the push guard judges it,
-   never with `--no-verify`, and name the PR in the Pick-up-here issue. The user merges it, never the lane.
-   A lane started without the checkout says so in the handoff (`LANE_PLUGIN_REPO` was not set, or the
-   reason `lane-start` printed when the clone failed) and writes each agreed change verbatim under
-   'Plugin change' there, with the files it touches.
+   In a cloud lane the plugin's clone is `$LANE_PLUGIN_CHECKOUT`. Add a board ticket for the agreed
+   changes; a seat makes them in its own worktree of that clone, by the plugin repo's own rules (its
+   AGENTS.md: a test per fix, README, CHANGELOG), and opens the PR through Stop 2 and
+   `board bg <id> -- git push` like any other. The team never merges it. Name the PR in the Pick-up-here issue. When
+   `$LANE_PLUGIN_CHECKOUT` is empty, the lane has no clone (`lane-start` said why on the Mac): write each
+   agreed change verbatim under 'Plugin change' in the handoff, with the files it touches.
 4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in
    the handoff as merged but not released. Nothing is done until every released change passed QA or has
    a recorded reason that nothing runs to check (the `live-qa` skill).
