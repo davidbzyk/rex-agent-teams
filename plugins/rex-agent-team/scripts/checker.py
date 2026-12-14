@@ -206,11 +206,20 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
 def save(run: Path, seat: str, session: str, end: int, about: str | None, got: list[dict[str, str]]) -> None:
     """Record that a session is checked to byte `end`, with the mistakes found."""
     text = f"checked: {board.plural(len(got), 'mistake')}"
-    new = [board.event("checker", "check", board.NO_TICKET, for_seat=seat, session=session, to=end, text=text)]
-    for m in got:
-        text = " ".join(f"{m['kind']}: {m['what']}".split())
-        new.append(board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, about=about, text=text, **m))
-    board.change(run, lambda _: new)
+    done = board.event("checker", "check", board.NO_TICKET, for_seat=seat, session=session, to=end, text=text)
+
+    def build(_: object) -> list[dict]:
+        # read again under the board's lock: another check of the seat may have filed the line since this began
+        filed = {line(m.get("quote")) for m in board.mistakes(run, board.read_events(run)[0]) if m["for_seat"] == seat}
+        new = [done]
+        for m in got:
+            if line(m["quote"]) in filed:
+                continue
+            text = " ".join(f"{m['kind']}: {m['what']}".split())
+            new.append(board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, about=about, text=text, **m))
+        return new
+
+    board.change(run, build)
 
 
 def try_on(path: Path) -> None:

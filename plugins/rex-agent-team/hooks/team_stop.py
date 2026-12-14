@@ -2,7 +2,8 @@
 """team_stop: the agent-team plugin's hook for a seat about to end its turn.
 
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
-for. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
+for. A seat on any CLI but Claude Code is kept going to read the messages queued in its inbox, the
+orchestrator too. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
 a ticket in review still runs, or it has not answered a mistake. A held seat may always stop.
 """
 
@@ -19,7 +20,8 @@ import calls
 import board
 import holds
 import pg
-from team_after import check
+import team
+from team_after import check, messages, other_cli
 
 # seconds the PR reads may take: a gh read waits up to 60, and every CLI gives this hook 30 in all
 LIMIT = 20
@@ -104,6 +106,13 @@ def main() -> int:
         return 0
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
     check(Path(run), seat, call)
+    try:  # Grok's Stop call does not say it is Grok's: its roster row does
+        takes = other_cli(call) or team.harness_of(board.roster(Path(run)).get(seat) or {}) in team.TAKES
+    except (board.BoardError, pg.PgError, OSError, ValueError):
+        takes = False
+    said = messages(Path(run), seat) if takes else ""
+    if said:
+        return calls.keep_going(call, said)
     if call.again or seat == "orchestrator":
         return 0
     signal.signal(signal.SIGALRM, late)

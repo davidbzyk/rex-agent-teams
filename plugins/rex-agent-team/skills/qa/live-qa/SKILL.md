@@ -27,9 +27,14 @@ there is no code and no PR.
    own config-home variable; check where it wrote before the first call. Before the one allowed paid
    call, apply every header or flag the tool's help says the check needs.
 8. **Report raw.** Each pass/fail field as the tool printed it, beside the value the spec expects.
-9. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec
+9. **A wait step is done when its state shows.** A step that waits on something (a job, a projection, a
+   rebuild) is marked done only when a result shows that state (a 'still updating' flag read back as
+   false), not when the job it follows succeeded.
+10. **Read a table before querying it.** Before the first query of a database table or a service's
+    internals, list its columns or read its schema once, and query only names it printed.
+11. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec
    stands, answer with `board answer N` and the spec line.
-10. **Write the result on the tracker issue yourself.**
+12. **Write the result on the tracker issue yourself.**
 
 ## The orchestrator
 

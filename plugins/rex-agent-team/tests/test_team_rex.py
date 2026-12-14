@@ -176,11 +176,11 @@ def test_send_to_an_idle_codex_types_the_line_into_its_block_then_enter(env, cap
     ]
 
 
-def test_send_to_a_busy_codex_types_the_line_for_its_own_queue(env, capsys):
-    (env.state / "screens" / f"{B['codex1']}.txt").write_text(CODEX_BUSY)
+def test_send_to_an_idle_codex_types_the_line(env, capsys):
+    (env.state / "starts").write_text(B["codex1"])
     assert team(env, "send", "codex1", "take T5") == 0
-    assert "queued, not delivered" in capsys.readouterr().out
-    assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T5", "enter"]
+    assert [c[-1] for c in typed(env)][-2:] == ["[from orchestrator] take T5", "enter"]
+    assert inbox.listing(env.run, "codex1") == []
 
 
 def test_nothing_is_sent_into_the_callers_own_block(env, monkeypatch):
@@ -284,16 +284,58 @@ def test_discover_builds_a_rex_roster_from_seat_labelled_windows(env, tmp_path):
     }
 
 
+KEY_LIKE = "sk-ant-" + "a1" * 20
 AGY_PROMPT = "─" * 40 + "\n>\n" + "─" * 40 + "\nesc to cancel                    auto · model\n"
 
 
-def test_an_agy_seat_reading_a_file_is_busy_and_gets_the_line_queued(env, capsys):
+def with_agy(env):
     agents = {**ROSTER["agents"], "agy1": {"tab_title": "agy1", "block": "block:0000-agy1", "command": "agy"}}
     (env.run / "agents.json").write_text(json.dumps({**ROSTER, "agents": agents}))
-    (env.state / "screens" / "block:0000-agy1.txt").write_text("⣾  Reading file...\n" + AGY_PROMPT)
-    assert team(env, "send", "agy1", "hello") == 0
-    assert "queued, not delivered" in capsys.readouterr().out
-    assert [c[-1] for c in typed(env)][-2:] == ["[from orchestrator] hello", "enter"]
+
+
+# every order `team send` takes its options in
+ORDERS = [
+    lambda r, tab, text: ["--run", r, "send", tab, text, "--from", "agent9"],
+    lambda r, tab, text: ["--run", r, "send", "--from", "agent9", tab, text],
+    lambda r, tab, text: ["send", tab, text, "--run", r, "--from", "agent9"],
+    lambda r, tab, text: ["send", "--when-idle", tab, text, "--run", r, "--from", "agent9"],
+    lambda r, tab, text: ["--run", r, "send", tab, "--from", "agent9", text, "--when-idle"],
+]
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("seat", ["agy1", "codex1"])
+def test_a_busy_seat_on_another_cli_gets_an_inbox_message_not_a_typed_line(env, capsys, order, seat):
+    with_agy(env)
+    busy = {"agy1": "⣾  Reading file...\n" + AGY_PROMPT, "codex1": CODEX_BUSY}[seat]
+    (env.state / "screens" / f"block:0000-{seat}.txt").write_text(busy)
+    assert ht.main(order(str(env.run), seat, f"hello {KEY_LIKE}"), sleep=lambda s: None) == 0
+    out = capsys.readouterr().out
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in out
+    [msg] = inbox.listing(env.run, seat)
+    assert msg["id"][:8] in out and msg["state"] == "queued"
+    assert msg["body"] == "[from agent9] hello [secret hidden]"  # the file holds no secret
+    assert json.loads((env.run / "messages.jsonl").read_text().splitlines()[-1])["to"] == seat
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_an_idle_agy_seat_is_still_typed_to(env, order):
+    with_agy(env)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
+    (env.state / "starts").write_text("block:0000-agy1")
+    assert ht.main(order(str(env.run), "agy1", "hello"), sleep=lambda s: None) == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from agent9] hello", "enter"]
+    assert inbox.listing(env.run, "agy1") == []
+
+
+@pytest.mark.parametrize("order", [o for o in ORDERS if "--when-idle" in o("r", "t", "x")])
+def test_a_blocked_agy_pane_is_held_with_when_idle_not_posted(env, capsys, order):
+    with_agy(env)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
+    status(env, "block:0000-agy1", "blocked")
+    assert ht.main(order(str(env.run), "agy1", "hello"), sleep=lambda s: None) == 0
+    assert "held for agy1, blocked" in capsys.readouterr().out
+    assert typed(env) == [] and inbox.listing(env.run, "agy1") == []
 
 
 # ---------------------------------------------------------------------------------- send --log

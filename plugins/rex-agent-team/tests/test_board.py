@@ -203,6 +203,18 @@ def test_only_a_chief_records_an_outcome_and_only_for_a_merged_pr(run, monkeypat
     assert tickets(run)["T1"]["outcome"] is None and tickets(run)["T1"]["grade"] is None
 
 
+def test_an_outcome_row_and_its_grade_name_the_same_rounds(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, [], [("src/x.py", 3, 0)])})  # no review landed on a head
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert "A (1 round)" in capsys.readouterr().out
+    [row] = [e for e in board.read_events(run)[0] if e["op"] == "outcome"]
+    assert row["text"] == "PR 10 merged: 1 round, 3 lines" and row["rounds"] == 0  # GitHub's count stays
+
+
 def test_a_regression_costs_two_points_and_opens_a_hard_audit_of_the_chain(run, monkeypatch, capsys):
     github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 0)])})
     b(run, "add", "base", "--seat", "user")

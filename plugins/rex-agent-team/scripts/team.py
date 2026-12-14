@@ -67,11 +67,13 @@ rex: Rex has no agent messages, so a claude seat's message is a file in RUN_DIR/
 a PreToolUse/UserPromptSubmit hook gives a busy one its messages at its next step. send waits
 $TEAM_VERIFY_WAIT and reads the state as with cmux; queued is fine at a busy seat. Busy, idle and
 blocked for a claude seat come from the program status Claude reports to Rex, other seats from
-their screen (`rex capture`). Other harnesses get the line typed (`rex send`, then `rex send-key
-enter`). Nothing is sent or cleared into the caller's own block ($REX_BLOCK). A message with a newline,
+their screen (`rex capture`). A busy codex, agy, grok, cursor-agent or pi seat gets an inbox file too,
+its secrets hidden, which its team_after.py hook hands over with its next tool result and its
+team_stop.py hook before its turn ends; send reports it delivered, or queued for its next tool call.
+An idle or blocked one gets the line typed (`rex send`, then `rex send-key enter`), since typing is
+what wakes it. Nothing is sent or cleared into the caller's own block ($REX_BLOCK). A message with a newline,
 or over 600 characters, is written to RUN_DIR/msgs/<utc>-<tab>.md and one pointer line is sent
 instead, because a newline would submit early. Every send is appended to RUN_DIR/messages.jsonl.
-A busy seat that is not Claude is typed to, as above: Rex has no dialog check to force past.
 
 assign gives a seat a ticket: it makes `board.py take`'s checks, prints the ticket's class and rung
 beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
@@ -94,10 +96,11 @@ with cmux's own --force). send does not refuse a busy pane, since agy, Grok, Cur
 what comes in during a turn (seen live over tmux in agent-team): a claude pane gets its message
 (tmux: the typed line; cmux: a cmux message; rex: an inbox file), a codex pane over cmux without a
 relay gets a cmux message, and any of the others gets the line typed, which its CLI queues for after
-its current step. The output then says "queued", and a queued message is not a problem (exit 0).
+its current step (over rex they get an inbox file, as above). The output then says "queued", and a
+queued message is not a problem (exit 0).
 cmux takes a busy Antigravity prompt for an open dialog, so the line goes there with cmux's own
---force. pi is the exception: its mid-turn queueing has not been shown, so a busy pi pane is
-treated as before, refused unless --force, until it is shown to queue. Both always refuse a missing
+--force. pi is the exception outside rex: its mid-turn queueing has not been shown, so a busy pi pane
+is treated as before, refused unless --force, until it is shown to queue. Both always refuse a missing
 pane, and hold RUN_DIR/locks/<tab>.lock across text, pause and Enter so two senders never
 interleave; they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1. A message that went but could not
 be logged exits 4.
@@ -153,6 +156,7 @@ import inbox
 import pg
 import rexcli
 import roles
+import secrets_hidden
 import store
 
 CLEAR = {
@@ -250,6 +254,8 @@ UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 UNLOGGED = 4  # send's exit code for a message that went and could not be logged
 WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a blocked seat
 QUEUED = " (queued, not delivered: it reads it after its current step)"  # a line typed into a busy pane
+# CLIs whose hooks/team_after.py and team_stop.py hand a seat its Rex inbox (inbox.take)
+TAKES = ("codex", "agy", "grok", "cursor-agent", "pi")
 
 
 class TeamError(Exception):
@@ -720,7 +726,8 @@ class Rex:
     A Claude seat reports its own state to Rex (program status, OSC 7501), so busy and idle come
     from `program_status`, not from the screen. Rex has no agent messages, so a Claude seat gets
     its messages through the run's inbox (inbox.py), which the plugin's own hooks deliver: an idle
-    Claude wakes for one, a busy one takes it at its next step. Other harnesses get the line typed."""
+    Claude wakes for one, a busy one takes it at its next step. A busy seat on another CLI (TAKES)
+    gets one too, taken by its own hooks; an idle or blocked one gets the line typed."""
 
     def __init__(self, server: str | None = None):
         self.base = shlex.split(os.environ.get("TEAM_REX") or "rex")
@@ -786,6 +793,11 @@ class Rex:
             raise TeamError(f"rex send-key enter failed for {target}")
         return r
 
+    def takes(self, agent: Agent, run: Path) -> bool:
+        """Whether the seat's own hooks take its inbox: its CLI's do, and over a remote Rex server only
+        where they have made locks in this run's inbox (they read files on their own host)."""
+        return agent.harness in TAKES and (not self.relay or any((run / "inbox").glob("*.lock")))
+
     def deliver(
         self,
         agent: Agent,
@@ -795,11 +807,12 @@ class Rex:
         sleep: Callable[[float], None],
         run: Path | None = None,
     ) -> tuple[str, bool]:
-        """A Claude seat gets an inbox message; anything else gets the line typed. Returns the
-        note for the output line, and whether it shows a problem."""
+        """A Claude seat, or a busy one whose hooks take the inbox, gets an inbox message; anything
+        else gets the line typed. Returns the note for the output line, and whether it shows a problem."""
         wait = float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0)
-        if agent.harness == "claude" and run is not None:
-            mid = inbox.post(run, agent.tab, sender, line)
+        claude = agent.harness == "claude"
+        if run is not None and (claude or (state == "busy" and self.takes(agent, run))):
+            mid = inbox.post(run, agent.tab, sender, line if claude else secrets_hidden.hide(line))
             sleep(wait)
             msg = inbox.state_of(run, agent.tab, mid) or {}
             got, short = str(msg.get("state") or "unknown"), mid[:8]
@@ -808,6 +821,8 @@ class Rex:
             if got == "failed":
                 why = msg.get("failure_reason") or "no reason given"
                 raise Refused(f"{agent.tab}: message {short} failed: {why}")
+            if not claude:
+                return f" (message {short}, {got}: it takes it at its next tool call)", False
             if state in ("busy", "blocked"):
                 return f" (message {short}, {got}: it takes it at its next step)", False
             why = (
@@ -1071,11 +1086,12 @@ def cmd_send(
         # agy, Grok, Cursor and Codex queue what comes in during a turn, so a busy pane is not
         # refused: Claude takes a message (a cmux message or Rex inbox file waits for its next step,
         # tmux queues the typed line), over cmux a busy codex takes a message when its turn stops
-        # (not through a relay, which types it), and the others queue the typed line. Pi is not
-        # shown to queue, so a busy pi is held or refused as before. A missing pane, and a blocked
+        # (not through a relay, which types it), over Rex the others take an inbox file at their next
+        # tool call, and elsewhere they queue the typed line. Pi is not shown to queue a typed line,
+        # so a busy pi outside Rex is held or refused as before. A missing pane, and a blocked
         # one (an open prompt a typed line would answer), are refused. A blocked pane gets a
         # message only where nothing is typed: a Rex inbox file, or a cmux message.
-        queues = agent.harness != "pi"
+        queues = agent.harness != "pi" or (isinstance(tmux, Rex) and tmux.takes(agent, run))
         untyped = agent.harness == "claude" and (
             isinstance(tmux, Rex) or (isinstance(tmux, Cmux) and not tmux.relay)
         )
@@ -1854,12 +1870,12 @@ def build_parser() -> argparse.ArgumentParser:
     how.add_argument(
         "--force",
         action="store_true",
-        help="send into a pane with an open prompt (tmux, rex; cmux types past its own dialog check only for agy); a busy pane needs none, except a busy pi seat, which is refused until idle",
+        help="send into a pane with an open prompt (tmux, rex; cmux types past its own dialog check only for agy); a busy pane needs none, except a busy pi seat outside rex, which is refused until idle",
     )
     how.add_argument(
         "--when-idle",
         action="store_true",
-        help="hold it for a seat with an open prompt, or a busy pi seat, sent once that is gone; else send now",
+        help="hold it for a seat with an open prompt, or a busy pi seat outside rex, sent once that is gone; else send now",
     )
     how.add_argument(
         "--held",

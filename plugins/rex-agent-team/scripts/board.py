@@ -2123,7 +2123,8 @@ def outcome_event(
         seat,
         "outcome",
         t["id"],
-        text=f"PR {pr} merged: {plural(facts['rounds'], 'round')}, {facts['lines']} lines",
+        # the grade's count (rounds_of); `rounds` stays GitHub's
+        text=f"PR {pr} merged: {plural(max(1 + len(recorded(t, pr)), facts['rounds']), 'round')}, {facts['lines']} lines",
         pr=pr,
         rounds=facts["rounds"],
         lines=facts["lines"],

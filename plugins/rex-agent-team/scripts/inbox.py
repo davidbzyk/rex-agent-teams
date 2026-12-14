@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""inbox: agent-to-agent messages for seats running in Rex, delivered by Claude Code hooks.
+"""inbox: agent-to-agent messages for seats running in Rex, delivered by Claude Code's hooks here, or by
+hooks/team_after.py and hooks/team_stop.py for the other CLIs (take).
 
   inbox.py wait     (hook: SessionStart, Stop, StopFailure; async + asyncRewake)
   inbox.py drain    (hook: UserPromptSubmit, PreToolUse; sync)
@@ -12,8 +13,9 @@ cmux injects into Claude. Rex has no agent messaging, so the plugin ships its ow
   RUN_DIR/inbox/<tab>.lock        held while a message changes state
   RUN_DIR/inbox/<tab>.waiter      pid of the seat's live `wait`
 
-A message is queued when team.py send posts it, delivered when a hook hands it to the seat's
-Claude, and read once the seat has had a turn with it (the next drain or wait after delivery).
+A message is queued when team.py send posts it, delivered when a hook hands it to the seat
+(take, for a CLI that is not Claude), and read once the seat has had a turn with it (the next drain or
+wait after delivery).
 
 wait runs in the background after every turn. It replaces any older wait of the same seat, which exits
 when it sees another pid in the waiter file, then blocks until a message is queued, marks it
@@ -149,6 +151,19 @@ def claim(run: Path, tab: str) -> list[dict[str, Any]]:
                 m["state"], m["delivered_at"] = "delivered", now()
                 write(path, m)
                 got.append({**m, "file": str(path)})
+    return got
+
+
+def take(run: Path, tab: str) -> list[dict[str, Any]]:
+    """Mark every queued message of a seat that is not Claude delivered; returns them, oldest first.
+    Its hooks hand them over with a tool result or as its turn ends."""
+    got: list[dict[str, Any]] = []
+    with locked(run, tab):
+        for path, m in messages(run, tab):
+            if m.get("state") == "queued":
+                m["state"], m["delivered_at"] = "delivered", now()
+                write(path, m)
+                got.append(m)
     return got
 
 
@@ -310,7 +325,7 @@ def main(argv: list[str]) -> int:
         return cmd_drain()
     if argv[:1] == ["intro"]:
         return cmd_intro()
-    if argv[:1] == ["post"] and len(argv) == 5:  # post RUN_DIR TAB FROM BODY (the brief's way without team.py); Claude seats only
+    if argv[:1] == ["post"] and len(argv) == 5:  # post RUN_DIR TAB FROM BODY (the brief's way without team.py)
         import store  # here, as the hooks run this file on every step and need none of it
 
         import board
@@ -318,10 +333,11 @@ def main(argv: list[str]) -> int:
 
         run, tab, sender, body = Path(argv[1]), argv[2], argv[3], argv[4]
         seat = board.roster(run).get(tab)
-        if seat and team.harness_of(seat) != "claude":  # only a Claude seat's hooks read this inbox
+        cli = team.harness_of(seat) if seat else "claude"
+        if cli != "claude" and cli not in team.TAKES:  # no hook of its reads this inbox
             print(
-                f"inbox: {tab} runs {team.harness_of(seat) or 'no known CLI'}, which never reads this inbox;"
-                f" send it with `team.py send {tab} \"<text>\"`: a busy seat queues the typed line (a busy pi: add --when-idle)",
+                f"inbox: {tab} runs {cli or 'no known CLI'}, which never reads this inbox;"
+                f" send it with `team.py send {tab} \"<text>\"`",
                 file=sys.stderr,
             )
             return 2

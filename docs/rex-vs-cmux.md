@@ -54,7 +54,7 @@ cmux carries agent messages itself: `cmux agent message`, delivered by the hooks
 
 Differences you will notice:
 
-- A busy Codex seat gets the line typed, not a message. cmux queued a message for the end of Codex's turn; here `team send` types the line, Codex queues it and reads it after its current step, and the output says `queued, not delivered`. Pi is not shown to queue a mid-turn line, so a busy Pi seat is still refused, or held with `--when-idle`.
+- A busy Codex seat gets an inbox message, as cmux queued one for the end of Codex's turn: its hooks hand it over with its next tool result, or before its turn ends. So does a busy agy, Grok, Cursor or Pi seat.
 - `--reply-to` is gone; seats reply with `team send orchestrator "..." --from <seat>`.
 - The inbox is plain files, so `ls RUN_DIR/inbox/<seat>/` shows every message.
 

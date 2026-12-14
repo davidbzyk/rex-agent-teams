@@ -24,6 +24,7 @@ import board
 import calls
 import checker
 import holds
+import inbox
 import minder
 import orchestra
 import roles
@@ -435,6 +436,25 @@ def test_pi_takes_a_hidden_result_of_any_size(tmp_path, monkeypatch):
     assert r.stdout.split() == ["1200000", "hid"], r.stderr[-500:]
 
 
+def test_pi_keeps_its_result_when_the_hook_only_hands_over_messages(tmp_path, monkeypatch):
+    if not node_loads_ts():
+        pytest.skip("no node here that loads a .ts file, as pi.ts needs")
+    shutil.copy(PLUGIN / "hooks" / "pi.ts", tmp_path / "pi.ts")
+    run = tmp_path / "run"  # stands in for the hooks: says which CLI called, as a message
+    run.write_text('#!/bin/sh\ncat >/dev/null\necho "{\\"hookSpecificOutput\\": {\\"additionalContext\\": \\"$TEAM_CLI\\"}}"\n')
+    run.chmod(0o755)
+    load = (
+        f"const pi = (await import({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
+        " pi({ on: (name, f) => { on[name] = f; } });"
+        " const ctx = { cwd: '/', sessionManager: { getSessionId: () => 's1', getSessionFile: () => '' } };"
+        " const got = on.tool_result({ toolName: 'read', input: {}, content: [{ type: 'text', text: 'r' }] }, ctx);"
+        " console.log(got.content.map((c) => c.text).join(' '));"
+    )
+    monkeypatch.setenv("TEAM_RUN", str(tmp_path))
+    r = subprocess.run(["node", "--input-type=module", "-e", load], capture_output=True, text=True, timeout=20)
+    assert r.stdout.strip() == "r pi", r.stderr[-500:]
+
+
 def test_pi_tells_each_new_session_its_seat_once(tmp_path, monkeypatch):
     if not node_loads_ts():
         pytest.skip("no node here that loads a .ts file, as pi.ts needs")
@@ -782,6 +802,77 @@ def test_a_grok_seat_gets_its_secret_hidden_when_its_start_message_fails(run, he
     assert "You are seat agent2" in heard(team_after.main, body)["hookSpecificOutput"]["additionalContext"]
 
 
+# ------------------------------------------------------------------- the inbox, on CLIs that are not Claude Code
+
+
+AGY_CALL = {"conversationId": "s1", "toolCall": {"name": "view_file", "args": {"AbsolutePath": "/x"}}, "result": "fine"}
+
+
+def test_antigravity_takes_its_queued_messages_after_a_tool_result_once(run, heard, monkeypatch):
+    monkeypatch.setattr(team_after, "check", lambda run, seat, call: None)
+    inbox.post(run, "agent2", "orchestrator", "[from orchestrator] take T5")
+    inbox.post(run, "agent2", "agent3", "the build is green")  # inbox.py post's, unsigned
+    got = heard(team_after.main, AGY_CALL)["overwriteResult"]
+    assert got == "fine\n\nMessages for you (team inbox):\n[from orchestrator] take T5\n[from agent3] the build is green"
+    assert {m["state"] for m in inbox.listing(run, "agent2")} == {"delivered"}
+    assert heard(team_after.main, AGY_CALL) == {}
+
+
+def test_a_secret_in_a_message_is_hidden_on_every_cli(run, heard, monkeypatch):
+    monkeypatch.setattr(team_after, "check", lambda run, seat, call: None)
+    bash = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": "fine"}
+    grok = bash | {"toolResult": "fine"}
+
+    def said(body: dict) -> str:
+        inbox.post(run, "agent2", "agent3", f"use {KEY}")
+        return json.dumps(heard(team_after.main, body))
+
+    for body in (AGY_CALL, grok):
+        out = said(body)
+        assert KEY not in out and "[from agent3] use [secret hidden]" in out
+    monkeypatch.setenv("TEAM_CLI", "codex")
+    got = json.loads(said(bash))
+    assert got["decision"] == "block" and got["reason"].endswith("fine\n\nMessages for you (team inbox):\n[from agent3] use [secret hidden]")
+
+
+def test_an_antigravity_orchestrator_does_not_end_its_turn_on_an_unread_message(run, monkeypatch, capsys):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+
+    def stop(body: dict) -> dict:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
+        capsys.readouterr()
+        assert team_stop.main() == 0
+        out = capsys.readouterr().out
+        return json.loads(out) if out.strip() else {}
+
+    assert stop({"conversationId": "s1"}) == {}
+    inbox.post(run, "orchestrator", "agent2", f"[from agent2] correction: no 502 at 00:18 {KEY}")
+    got = stop({"conversationId": "s1", "continuationActive": True})
+    assert got["decision"] == "continue" and got["reason"].endswith("correction: no 502 at 00:18 [secret hidden]")
+    assert stop({"conversationId": "s1"}) == {}  # taken once
+
+
+def test_a_grok_seat_is_held_on_its_messages_by_its_roster_row(run, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    roster = json.loads((run / "agents.json").read_text())
+    roster["agents"]["agent2"]["command"] = "grok"
+    (run / "agents.json").write_text(json.dumps(roster))
+    inbox.post(run, "agent2", "orchestrator", "[from orchestrator] stop T5")
+    assert heard(team_stop.main, {"session_id": "s1", "loop_count": 0})["reason"].endswith("[from orchestrator] stop T5")
+
+
+def test_claude_codes_calls_leave_its_inbox_to_its_own_hooks(run, heard, monkeypatch):
+    monkeypatch.setattr(team_after, "check", lambda run, seat, call: None)
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    inbox.post(run, "agent2", "orchestrator", "[from orchestrator] take T5")
+    bash = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": {"stdout": "fine"}}
+    assert heard(team_after.main, bash) == {}
+    assert heard(team_stop.main, {"session_id": "s1"}) == {}
+    assert [m["state"] for m in inbox.listing(run, "agent2")] == ["queued"]  # for inbox.py drain
+
+
 def test_shipping_something_starts_the_second_ai(run, heard, monkeypatch):
     checked = []
     monkeypatch.setattr(team_after, "check", lambda run, seat, call: checked.append(call.session))
@@ -849,6 +940,14 @@ def test_a_line_already_called_out_for_the_seat_is_not_called_again(run, second)
     assert ops() == ["check", "mistake", "check"]
     assert len(second(wrong("step-not-done", quote="Lint is clean."), rows=says("Lint is clean."))) == 1
     assert ops() == ["check", "mistake", "check", "check", "mistake"]
+
+
+def test_two_overlapping_checks_file_one_line_once(run):
+    m = wrong()
+    for to in (10, 20):  # both began before either saved
+        checker.save(run, "agent2", "s1", to, None, [m])
+    events = board.read_events(run)[0]
+    assert [e["op"] for e in events if e["op"] in ("check", "mistake")] == ["check", "mistake", "check"]
 
 
 def test_the_first_reader_gets_the_tickets_spec_with_its_secrets_hidden(run, second, tmp_path):

@@ -42,6 +42,10 @@ When a `WARNING, mistake N` is wrong and a result proves it, `board answer N` is
 when the seat's answer was in its files or on the board before the checker posted. Then tell any seat
 writing a handoff that the fact stands.
 
+Before `board wrong N`, read the raw command output or log that proves the seat right yourself, and quote
+its line. A seat's `board answer` is never the proof, and a check that the PIDs or files are gone now
+proves nothing about what they were.
+
 ## A regression
 
 `board regression <ticket> "<what broke and where it shows>"`, every time. It adds a hard audit ticket at
