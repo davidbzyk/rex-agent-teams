@@ -18,10 +18,10 @@ args = ["--plugin-dir", "{plugin}"]
 
 [team.load.codex]
 # Codex reads skills from ~/.agents/skills (lane.dockerfile), and hooks/codex adds the team's hooks
-# to its command line (orchestra.py guarded); they run without a trust prompt (trust_flags).
+# to its command line (orchestra.py guarded); they and the seat's folder run without a trust prompt (trust_flags).
 setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done'
 wrap = ["{plugin}/hooks/codex"]
-args = ["--dangerously-bypass-hook-trust"]
+args = ["--dangerously-bypass-hook-trust", "-c", 'projects={"{workdir}"={trust_level="trusted"}}']
 
 [team.load.agy]
 # Antigravity installs the plugin as its own, each command a skill, without the hooks it converts
