@@ -396,6 +396,11 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 | `schema/` | the Postgres tables |
 | `templates/team-run/`, `templates/epic/`, `templates/alert-triage/` | what a new run, an epic and the Alert Triage run start from |
 | `commands/`, `skills/` | the slash commands, and the skills by who reads them; `skills/roles.toml` and `scripts/roles.py` say which |
+| `se.toml` | how each CLI loads the plugin in a team eval (see Team evals) |
+
+## Team evals (se.toml)
+
+`se.toml` says how a seat loads this plugin on each CLI when a team eval runs the team in containers (trace-to-skill MAC evals, run by the team harness). Nothing in the plugin reads it. Each `[team.load.<cli>]` table has up to three keys: `setup`, a shell command run once in the seat before the CLI starts; `wrap`, words put in front of the CLI's command; and `args`, words put right after its program word. `{plugin}` is filled in with this folder as the seat sees it, and `{workdir}` with the folder the seat starts in. Every line copies what a lane already does: `setup` from `docker-sandbox-environments/lane.dockerfile`, `wrap` and `args` from `scripts/orchestra.py` (`trust_flags`, `guarded`). The full format is trace-to-skill's `docs/team-plugins.md`.
 
 ## Troubleshooting
 

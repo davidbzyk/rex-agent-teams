@@ -36,6 +36,7 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 1. A change to a command, flag, setting, lineup or file layout updates the plugin's README in the same PR, and the root README's "Start a team" when it changes how a team starts.
 2. Every user-visible change adds a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
 3. A release bumps the plugin's `version` in both its `.claude-plugin/plugin.json` and the root `.claude-plugin/marketplace.json`.
+4. A change to how a seat loads the plugin (`trust_flags` or `guarded` in `scripts/orchestra.py`, the CLI setup in `docker-sandbox-environments/lane.dockerfile`) updates `plugins/rex-agent-team/se.toml` in the same PR, so team evals load the plugin as a lane does.
 
 ## Git and pull requests
 

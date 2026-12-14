@@ -19,7 +19,7 @@ args = ["--plugin-dir", "{plugin}"]
 [team.load.codex]
 # Codex reads skills from ~/.agents/skills (lane.dockerfile), and hooks/codex adds the team's hooks
 # to its command line (orchestra.py guarded); they run without a trust prompt (trust_flags).
-setup = 'mkdir -p "$HOME/.agents/skills" && for s in {plugin}/skills/*/SKILL.md {plugin}/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done'
+setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done'
 wrap = ["{plugin}/hooks/codex"]
 args = ["--dangerously-bypass-hook-trust"]
 
@@ -27,5 +27,5 @@ args = ["--dangerously-bypass-hook-trust"]
 # Antigravity installs the plugin as its own, each command a skill, without the hooks it converts
 # from Claude's (lane.dockerfile); its own hooks come from hooks/antigravity, a folder it is told
 # to trust (orchestra.py guarded, trust_flags).
-setup = 'agy plugin install {plugin} && rm -f "$HOME/.gemini/config/plugins/rex-agent-team/hooks.json"'
+setup = 'agy plugin install "{plugin}" && rm -f "$HOME/.gemini/config/plugins/rex-agent-team/hooks.json"'
 args = ["--add-dir", "{plugin}/hooks/antigravity", "--settings", '{"trustedWorkspaces": ["{workdir}", "{plugin}/hooks/antigravity"]}']
