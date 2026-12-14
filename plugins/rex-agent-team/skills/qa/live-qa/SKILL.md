@@ -41,12 +41,12 @@ there is no code and no PR.
 - **At merge,** close the build ticket as usual. A merge does not ship, so it does not start QA.
 - **When you pick a release's commit,** before its image build, add one QA ticket for it:
   `board add "QA: <release>" --class qa --needs <the build tickets in it, comma separated>`
-  (a QA fix reuses the QA ticket it came from). It is an internal ticket for the same tracker issues,
-  which stay open.
-- **After the release succeeds,** assign it, with each PR's acceptance criteria, the environment and what
-  it needs. QA runs per release, not per merge. Ask the user at once for anything missing.
+  (a QA fix reuses the QA ticket it came from). It holds the release's deploy watch (`board bg`), and is an
+  internal ticket for the same tracker issues, which stay open. **Once Deploy succeeds,** assign it with
+  each PR's acceptance criteria, the environment and what it needs; never before, when there is nothing to
+  check. QA runs per release, not per merge. Ask the user at once for anything missing.
 - **A server has no user's browser:** QA that needs one goes to a Mac seat.
-- **On pass,** close the QA ticket and the tracker issue. **On failure,** block the QA ticket on the fix
+- **On pass,** the QA seat has closed the QA ticket (step 6); you close the tracker issue. **On failure,** block the QA ticket on the fix
   ticket, then reopen it and repeat QA after the fix releases.
 - **Nothing runs to check** (docs, rules, tests or skill text alone)? Record why on the tracker issue and
   close it at merge, with no QA ticket. A release made only of such changes still gets its one QA ticket,

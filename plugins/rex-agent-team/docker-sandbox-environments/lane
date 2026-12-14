@@ -326,7 +326,7 @@ case "${1-}" in
             LANE_ROSTER_JSON=$(jq -sce 'if length == 1 and (.[0] | type) == "object" then .[0] else error("not one object") end' "$here/rosters/$LANE_ROSTER.json") ||
                 { echo "lane: rosters/$LANE_ROSTER.json is not one JSON object" >&2; exit 2; }
         fi
-        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_PLUGIN_REPO ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
         from=$(images | tail -1)

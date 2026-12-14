@@ -29,6 +29,10 @@ ruling nobody gave. Research here is done this way.
 
 A ruling or a user decision is cited only from the message or record where it was made.
 
+When the answer is a set of one-PR specs, each carries `class` and `size` as `plan-epic` specs do, stays
+under `max_pr_lines`, and has one measurement or integration surface: collecting a new metric in a VM,
+pricing it and delivering it to a payment provider are three specs, ordered with `needs`.
+
 For writing a research prompt for another agent, `references/research-prompt/SKILL.md` has a
 template (MIT, by David Ondrej; licence in that folder). In a team run, the research is done in your
 own session: no outside research service and no subagent.

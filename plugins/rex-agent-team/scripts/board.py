@@ -1702,9 +1702,11 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str |
     send = [sys.executable, str(here / "team.py"), "--run", str(run), "send", seat, "--when-idle", "--from", "board"]
     if bg:
         shell = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
-        cmd = f"cd {shlex.quote(bg)} && bash -o pipefail -c {shlex.quote(shell)}"
+        # the commit it ran on, which a seat quoting a pass names: checks were claimed on heads they never ran on (2026-12-13)
+        at = "at=$(git rev-parse --short HEAD 2>/dev/null) || at=unknown; [[ -z $(git status --porcelain 2>/dev/null) ]] || at+=' with uncommitted edits'"
+        cmd = f"at=unknown; cd {shlex.quote(bg)} && {{ {at}; }} && bash -o pipefail -c {shlex.quote(shell)}"
         shown = secrets_hidden.hide(" ".join(shell.split()))  # a key the shell put in it stays out of the message
-        said = shlex.quote(f"{tid}: `{shown}` ended, exit ") + '"$code"' + shlex.quote(f" — log {log}")
+        said = shlex.quote(f"{tid}: `{shown}` ended, exit ") + '"$code"' + shlex.quote(", on ") + '"$at"' + shlex.quote(f" — log {log}")
         how = ":"
     else:
         cmd = shlex.join([sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv])
@@ -1858,7 +1860,7 @@ def cmd_wrong(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_put(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    text = one_line(args.note, "note") if args.note else None
+    text = kept(run, args.note, "note", args.id) if args.note else None
 
     def in_review(t: dict[str, Any]) -> bool:
         """Whether its PR moved it to review already (`note --pr`); refused when `seat` may not put it."""
@@ -1952,7 +1954,7 @@ def cmd_block(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_done(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    text = one_line(args.note, "note") if args.note else None
+    text = kept(run, args.note, "note", args.id) if args.note else None
     held = ticket(tickets_now(run), args.id)
     if held["state"] != "done":
         owner_or_chief(seat, held, "close it")  # before the checks that hold its seat
@@ -2365,7 +2367,7 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
     """`round ID CAUSE TEXT`: a review round that just ended in another push, and why."""
     seat = seat_of(args, run)
     chief(seat, "records review rounds")
-    text = one_line(args.text, "round")
+    text = kept(run, args.text, "round", args.id)  # a long one was refused 10 times in one run (2026-12-13)
     t = ticket(tickets_now(run), args.id)
     if t["pr"] is None:
         raise BoardError(f"{t['id']} has no PR on the board: `board.py note {t['id']} ... --pr N`")
@@ -2595,7 +2597,7 @@ def cmd_left(run: Path, args: argparse.Namespace) -> int:
 def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
     """`ruling ID redesign TEXT`: the orchestrator's redesign ruling, which ends the stop."""
     seat = seat_of(args, run)
-    text = one_line(args.text, "ruling")
+    text = kept(run, args.text, "ruling", args.id)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         chief(seat, "records rulings")

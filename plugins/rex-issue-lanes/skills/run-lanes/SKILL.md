@@ -76,6 +76,8 @@ Replacing a lane is a proposal to the user.
 
 "Pick up where we left off" means the work is written down, tracker included: use the `work source` the logbook already names and log no new one. Read `board show`, the end of the logbook (`team logbook -n 20`) and that work source (the master-list issue, or the Linear project: list its open issues again). Then run `board recover --repo <repo> --since <the run's first day>` for worktrees a dead lane left unfinished. The 2026-11-13 run left about a dozen under `.worktrees/`. Show the user the list, and put the ones they pick on the board with `--add`.
 
+The handoff is the newest "Pick up here: <run>" issue in the project. If the last run on this board left none, read the comments of the one before it and the board's last `handoff` rows. Tell the user which issue the handoff was on.
+
 ## Never
 
 - Merge with a review thread open, deploy by hand (only a release ships), write production, or delete a worktree, branch or database a lane did not create in this run.

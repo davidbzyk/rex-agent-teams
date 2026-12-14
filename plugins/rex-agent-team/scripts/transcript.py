@@ -16,6 +16,9 @@ from secrets_hidden import hide
 # how much of an entry is kept, from each end: a test run's result is at the end of its output. What a
 # seat said is kept whole. Thirteen real sessions are 15.6 million characters whole, 4.5 so (2026-12-08)
 KEPT = {"told": 2000, "ran": 1500, "got": 700}
+# what stands where an entry is cut: a checker read the old `[... n characters ...]` as the seat's own tool
+# truncating, and called three full reads unread (2026-12-13)
+CUT = "checker's cut: {n} characters of this result are left out here; the seat's own tool showed them"
 
 
 def flat(value: Any) -> str:
@@ -84,7 +87,7 @@ def entries(row: dict[str, Any]) -> Iterator[tuple[str, str]]:
 
 def clip(what: str, text: str) -> str:
     n = KEPT.get(what, len(text))
-    return text if len(text) <= 2 * n else f"{text[:n]}\n[... {len(text) - 2 * n} characters ...]\n{text[-n:]}"
+    return text if len(text) <= 2 * n else f"{text[:n]}\n[... {CUT.format(n=len(text) - 2 * n)} ...]\n{text[-n:]}"
 
 
 def lines(path: Path, start: int = 0) -> Iterator[tuple[list[tuple[str, str]], int]]:

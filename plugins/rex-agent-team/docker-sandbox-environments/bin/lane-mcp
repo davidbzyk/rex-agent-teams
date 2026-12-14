@@ -2,9 +2,23 @@
 # Give every seat's CLI the lane's MCP servers (Linear and whatever else the lane was created with), through
 # Docker's gateway, which holds their logins.
 #   lane-mcp <gateway url>
-# A CLI that will not take it is named, and the rest still get it: one seat without the tracker stops no lane.
+#   lane-mcp --check
+# A CLI that will not take it is named, and the rest still get it. --check installs nothing: it names each CLI
+# whose own list has no `docker` server, whose seats have no tracker tools, and exits 1 if any has none.
 set -uo pipefail
-url=${1:?usage: lane-mcp <gateway url>}
+if [[ ${1-} == --check ]]; then
+    listed() { awk '{ sub(/:$/, "", $1) } $1 == "docker" { f = 1 } END { exit !f }'; }
+    gaps=0
+    lacks() { echo "lane-mcp: $1 seats have no tracker tools" >&2; gaps=1; }
+    jq -e '.mcpServers.docker' "$HOME/.claude.json" >/dev/null 2>&1 || lacks Claude
+    for c in codex:Codex agy:Antigravity grok:Grok pi:pi; do
+        command -v "${c%%:*}" >/dev/null || continue
+        # pi's list exits 1 when a server fails to answer, and still lists it.
+        listed <<<"$("${c%%:*}" mcp list 2>/dev/null)" || lacks "${c#*:}"
+    done
+    exit "$gaps"
+fi
+url=${1:?usage: lane-mcp <gateway url> | --check}
 mcp=$(jq --arg u "$url" '.mcpServers.docker = {type: "http", url: $u}' ~/.claude.json) &&
     printf '%s\n' "$mcp" > ~/.claude.json || echo "lane-mcp: Claude seats have no MCP servers" >&2
 codex mcp add docker --url "$url" >/dev/null 2>&1 || echo "lane-mcp: Codex seats have no MCP servers" >&2

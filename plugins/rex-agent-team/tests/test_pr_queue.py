@@ -231,3 +231,33 @@ def test_a_review_still_running_long_after_the_push_is_reviewing_not_clean(monke
 def test_a_review_finished_long_after_the_push_is_clean(monkeypatch):
     state, text = reviewer(monkeypatch, "COMPLETED")
     assert state == "clean" and "run `board ready 7`" in text
+
+
+def test_a_pr_waiting_on_the_user_is_pinged_once_per_head(monkeypatch, tmp_path):
+    """One parked PR's rows flapped between a failed check and `board ready` at one head: 23 pings (2026-12-13)."""
+    log, sent = [], []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue, "clear", lambda pr: (pr["got"], "left"))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    tickets = {7: {"id": "T1", "seat": None, "owner": "agent1", "state": "waiting"},
+               8: {"id": "T2", "seat": "agent2", "owner": "agent2", "state": "taken"}}  # fmt: skip
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, t, number: tickets[number])
+    monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+
+    def flap(head, *states):
+        for got in states:
+            prs = [{"number": n, "headRefOid": head, "state": "OPEN", "open": [], "got": got} for n in (7, 8)]
+            pr_queue.record(tmp_path, {}, prs)
+            pr_queue.ping(tmp_path, prs)
+
+    flap("a" * 40, "failed", "clean", "failed", "clean")
+    assert sum("(T1," in s for s in sent) == 1  # waiting: told once at this head
+    assert sum("(T2," in s for s in sent) == 4  # taken: told of each row
+    assert len([e for e in log if e["op"] == "clear" and e["pr"] == 7]) == 4  # every row still on the board page
+    flap("b" * 40, "clean")
+    assert sum("(T1," in s for s in sent) == 2  # a new head is news

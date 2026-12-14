@@ -50,12 +50,17 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
+   An ask for a login or a command on the user's machine names the host, the exact command ready to paste,
+   what it unblocks, and that the lane cannot reach the Mac.
 3. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
-   what's blocking, or start QA. No seat holds most of the work.
+   what's blocking, or start QA. No seat holds most of the work. When one seat or none is working and
+   every other ticket waits on the user, tell the user that turn, once per change: which seats are idle,
+   what waits on them (each with its one exact action), that the lane keeps billing, and an offer to
+   wind down the idle seats or the lane.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
 
@@ -74,6 +79,9 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
 - A teammate's state (in review, merged, a time it saw) is copied from its report read in this turn, never from memory.
 - A 'reproduced' or 're-ran' claim lists each test id with the line its own run printed. A test you took from a
   seat's report is named as the seat's.
+- What a seat or the user said is only what arrived as a message in this session: never write a
+  `<USER_REQUEST>` block or a `[from <seat>]` line yourself.
+- 'Wound down' only after `board left` names nothing and every seat's last push message has come.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.
@@ -122,6 +130,10 @@ stop; a changed ruling says it replaces the last one.
 
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it.
+
+At a second `board ruling <id> redesign` on one PR, block it `--human` with the rounds and hours so far and
+two options, with your recommendation: (a) narrow the PR, naming the part that moves to its own ticket, or
+(b) go on.
 
 ## Review rounds
 

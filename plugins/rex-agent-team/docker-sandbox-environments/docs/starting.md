@@ -55,6 +55,10 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 
 **Linear:** connect it once on the MCP page of Docker's site (agentic-platform.docker.com/mcp). Every seat of the lane then has its tools with no sign-in, whatever its CLI (Claude, Codex, Antigravity, Grok, pi). They can change things in Linear as well as read them. Docker adds these servers only when a lane is created, so first put `LANE_MCP=linear` in `.env`, or `LANE_MCP=linear,notion` for more than one.
 
+**The setup check:** the orchestrator runs it once before any seat pushes. It names each CLI whose seats have no tracker tools (`lane-mcp --check`) and what the repo's pre-push hook still lacks (`lane-ready --check`), and fails if either finds a gap.
+
+**Plugin changes:** with `LANE_PLUGIN_REPO` set (this plugin's repo, as owner/name or a git URL), the lane clones it to `$HOME/plugin-repo`, and at wind-down the orchestrator opens the run's agreed plugin changes there as a PR for you to merge. The lane's GitHub sign-in needs push access to that repo. A clone that fails is named (`lane-start: no plugin checkout: ...`) and the lane still starts.
+
 ## How long it lasts
 
 Docker stops a lane after 23 hours 50 minutes (the longest it allows), counted again from each moment something on your Mac is connected to it, and after 24 hours from its creation whatever happens. `LANE_TTL=8h ./lane up ...` sets a shorter limit, and `sbx --cloud ttl <lane>` shows when it stops. Your Mac stays connected while a lane runs, so only the 24 hours can end it. An hour before they are up, your Mac types one line to the orchestrator: wrap up now, finish or park each open ticket, push, write the handoff, and run `lane-done`. A busy orchestrator gets it when it is idle. A record of it in `sync/` keeps a restart of the copying from sending it twice. A lane with nothing new in its record for 20 minutes (`LANE_IDLE`, in seconds) has nobody working: your Mac types a nudge to its orchestrator and shows you a notification, and does it again every 20 minutes it stays quiet.

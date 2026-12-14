@@ -91,6 +91,10 @@ Each item here cost a seat a turn or more in an earlier run.
 - Never quote a background task's result before it has ended and you have read its output.
 - A real run's result names the commit it ran on. After a rebase, the old result is not a pass for the
   new head.
+- A check you call passing names the commit from its `board bg` message, and that commit is
+  `git rev-parse --short HEAD` now; if not, it is not a pass. A PR body, board note and handoff say
+  'not re-run on <head>' for any that differ (board events 2012, 2972, 1858, 2504).
+- A rebase that stopped on a conflict is not 'clean': name the files you resolved by hand.
 - `board ran` is the proof run. Fix and test locally, and record a real run only when you expect it to pass.
 - A tool's 'truncated output' warning means you have not read it. Read the saved file or the rest in
   slices before writing 'read', 'all', 'none' or a cause.
