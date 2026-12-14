@@ -2102,6 +2102,7 @@ def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run
     subprocess.run(["git", "init", "-q", str(wt)], check=True)
     git = ["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+    subprocess.run([*git, "config", "status.showUntrackedFiles", "no"], check=True)  # an untracked file is still an edit
     sha = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
@@ -2179,6 +2180,21 @@ def test_a_long_round_or_ruling_keeps_its_full_text_in_a_file(run, monkeypatch, 
     assert f"{kind}: {'x' * 200}" in head and Path(path).parent == run / "notes"
     assert whole.startswith("x" * 200) and whole.endswith("y" * 200 + "\n")
     assert "A" * 40 not in row and "A" * 40 not in whole  # hidden in the file as on the row
+
+
+@pytest.mark.parametrize("verb", ["put", "done"])
+def test_a_long_put_or_done_note_keeps_its_full_text_in_a_file(run, monkeypatch, verb):
+    monkeypatch.setattr(board, "pr_facts", lambda number, cwd, repo: {"head": "abc123"})
+    b(run, "add", "work", "--class", "research", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent1")
+    text = "x" * 200 + f" sk-ant-api03-{'A' * 40} " + "y" * 200
+    argv = ["put", "T1", text, "--pr", "7"] if verb == "put" else ["done", "T1", text]
+    assert b(run, *argv, "--seat", "agent1") == 0
+    row = [e for e in board.read_events(run)[0] if e["op"] in ("note", "put", "done") and e.get("text")][-1]["text"]
+    head, path = row.split(" … full text: ")
+    whole = Path(path).read_text()
+    assert head.startswith("x" * 200) and Path(path).parent == run / "notes"
+    assert whole.startswith("x" * 200) and whole.endswith("y" * 200 + "\n") and "A" * 40 not in whole
 
 
 def test_take_refuses_a_carried_ticket_whose_spec_is_gone(run, tmp_path, monkeypatch, capsys):

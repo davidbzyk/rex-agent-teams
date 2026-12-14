@@ -1316,17 +1316,31 @@ def test_a_lane_prepares_its_repo():
     assert '"$ready" ||' in (HERE / "bin" / "lane-repo").read_text()  # the absolute path, resolved before lane-repo changes folder
 
 
+def setup_check(tmp_path: Path, gateway: str) -> str:
+    """The setup_check lane-start writes into the run's team.toml, for a lane with or without an MCP gateway."""
+    start = (HERE / "bin/lane-start").read_text().splitlines()
+    first = next(i for i, x in enumerate(start) if x.startswith('check="lane-ready --check"'))
+    run = tmp_path / "team.toml"
+    run.write_text((HERE.parent / "templates/team-run/team.toml").read_text())
+    script = "\n".join([f"run={run}", *start[first : first + 4]])
+    subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "MCP_GATEWAY_URL": gateway}, check=True)
+    return tomllib.loads(run.read_text())["setup_check"]
+
+
 @pytest.mark.parametrize("mcp, ready", [(0, 0), (1, 0), (0, 1)], ids=["both pass", "a CLI lacks the tracker", "the hook lacks a tool"])
 def test_the_runs_setup_check_runs_both_checks_and_fails_on_either(tmp_path, mcp, ready):
-    start = (HERE / "bin/lane-start").read_text()
-    (line,) = [x for x in start.splitlines() if x.startswith("set=$(awk '/^setup_check = /")]
-    program = line.split("awk '", 1)[1].rsplit("' ", 1)[0]
-    toml = subprocess.run(["awk", program, HERE.parent / "templates/team-run/team.toml"], capture_output=True, text=True, check=True).stdout
-    check = tomllib.loads(toml)["setup_check"]
+    check = setup_check(tmp_path, "http://gateway")
     env = fake(tmp_path, **{"lane-mcp": f"echo mcp $* >> {tmp_path}/ran; exit {mcp}", "lane-ready": f"echo ready $* >> {tmp_path}/ran; exit {ready}"})
     run = subprocess.run(["bash", "-c", check], env=env, capture_output=True, text=True)
     assert (run.returncode == 0) == (mcp == ready == 0)
     assert (tmp_path / "ran").read_text() == "mcp --check\nready --check\n"  # each says what it finds, whatever the other did
+
+
+def test_a_lane_made_with_no_mcp_servers_checks_only_the_hook(tmp_path):
+    check = setup_check(tmp_path, "")
+    env = fake(tmp_path, **{"lane-mcp": f"echo mcp $* >> {tmp_path}/ran; exit 1", "lane-ready": f"echo ready $* >> {tmp_path}/ran"})
+    assert subprocess.run(["bash", "-c", check], env=env).returncode == 0
+    assert (tmp_path / "ran").read_text() == "ready --check\n"
 
 
 def test_a_tool_whose_setup_failed_halfway_is_not_ready_because_node_modules_exists(tmp_path):

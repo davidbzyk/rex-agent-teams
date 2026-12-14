@@ -68,7 +68,8 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    (`board add "plugin: <what>" --class mechanical --worktree <path>`). Run that repo's test suite (its
    CONTRIBUTING command) first, push with `board bg <ticket> -- git push ...` so the push guard judges it,
    never with `--no-verify`, and name the PR in the Pick-up-here issue. The user merges it, never the lane.
-   A lane started without the checkout says so in the handoff, with the reason `lane-start` printed.
+   A lane started without the checkout says so in the handoff: `LANE_PLUGIN_REPO` was not set, or the
+   reason `lane-start` printed when the clone failed.
 4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in
    the handoff as merged but not released. Nothing is done until every released change passed QA or has
    a recorded reason that nothing runs to check (the `live-qa` skill).

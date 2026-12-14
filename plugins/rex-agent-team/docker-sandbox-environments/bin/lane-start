@@ -93,8 +93,11 @@ if [[ -n ${LANE_REVIEW-} ]]; then
     printf '%s\n' "$set" > "$run"
 fi
 # The orchestrator runs setup_check once, in the repo, before any seat pushes: it says which CLI has no tracker
-# tools and what the repo's pre-push hook lacks, and fails if either finds a gap.
-set=$(awk '/^setup_check = / { print "setup_check = \"lane-mcp --check; m=$?; lane-ready --check && [ $m = 0 ]\""; next } 1' "$run")
+# tools and what the repo's pre-push hook lacks, and fails if either finds a gap. A lane made with no MCP
+# servers (LANE_MCP=) has no gateway, and only the hook is checked.
+check="lane-ready --check"
+[[ -z ${MCP_GATEWAY_URL-} ]] || check="lane-mcp --check; m=\$?; $check && [ \$m = 0 ]"
+set=$(c=$check awk '/^setup_check = / { print "setup_check = \"" ENVIRON["c"] "\""; next } 1' "$run")
 printf '%s\n' "$set" > "$run"
 rex server start >/dev/null 2>&1 || true
 # How busy the VM is over the run, kept with its record. It writes its id within milliseconds, long before a save can

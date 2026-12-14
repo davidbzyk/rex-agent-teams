@@ -1703,7 +1703,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str |
     if bg:
         shell = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
         # the commit it ran on, which a seat quoting a pass names: checks were claimed on heads they never ran on (2026-12-13)
-        at = "at=$(git rev-parse --short HEAD 2>/dev/null) || at=unknown; [[ -z $(git status --porcelain 2>/dev/null) ]] || at+=' with uncommitted edits'"
+        at = "at=$(git rev-parse --short HEAD 2>/dev/null) || at=unknown; [[ -z $(git status --porcelain --untracked-files=normal 2>/dev/null) ]] || at+=' with uncommitted edits'"
         cmd = f"at=unknown; cd {shlex.quote(bg)} && {{ {at}; }} && bash -o pipefail -c {shlex.quote(shell)}"
         shown = secrets_hidden.hide(" ".join(shell.split()))  # a key the shell put in it stays out of the message
         said = shlex.quote(f"{tid}: `{shown}` ended, exit ") + '"$code"' + shlex.quote(", on ") + '"$at"' + shlex.quote(f" — log {log}")

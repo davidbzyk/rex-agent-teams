@@ -51,7 +51,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
    An ask for a login or a command on the user's machine names the host, the exact command ready to paste,
-   what it unblocks, and that the lane cannot reach the Mac.
+   what it unblocks, and, from a cloud lane or a server, that the lane cannot reach the Mac.
 3. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
