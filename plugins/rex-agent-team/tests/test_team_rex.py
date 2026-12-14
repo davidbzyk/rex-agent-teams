@@ -335,6 +335,16 @@ def test_a_seat_that_goes_idle_before_its_hooks_take_the_message_gets_it_typed(e
     assert msg["state"] == "delivered"  # its hooks will not hand it over a second time
 
 
+def test_over_a_remote_rex_only_the_seats_own_lock_shows_its_hooks_read_this_inbox(tmp_path):
+    codex = ht.Agent({"tab_title": "codex1", "block": "block:1", "command": "codex"}, transport="rex")
+    rex, inbox_dir = ht.Rex("tcp://remote:1"), tmp_path / "inbox"
+    inbox_dir.mkdir()
+    (inbox_dir / "opus1.lock").touch()  # another seat's hooks, or an earlier local post to it
+    assert not rex.takes(codex, tmp_path)
+    (inbox_dir / "codex1.lock").touch()
+    assert rex.takes(codex, tmp_path)
+
+
 def test_a_message_whose_typed_fallback_fails_is_queued_again(env, monkeypatch):
     screen = env.state / "screens" / f"{B['codex1']}.txt"
     screen.write_text(CODEX_BUSY)

@@ -796,8 +796,9 @@ class Rex:
 
     def takes(self, agent: Agent, run: Path) -> bool:
         """Whether the seat's own hooks take its inbox: its CLI's do, and over a remote Rex server only
-        where they have made locks in this run's inbox (they read files on their own host)."""
-        return agent.harness in TAKES and (not self.relay or any((run / "inbox").glob("*.lock")))
+        where they have made its lock in this run's inbox (they read files on their own host; another
+        seat's lock shows nothing about this one's)."""
+        return agent.harness in TAKES and (not self.relay or (run / "inbox" / f"{inbox.safe_name(agent.tab)}.lock").exists())
 
     def deliver(
         self,
