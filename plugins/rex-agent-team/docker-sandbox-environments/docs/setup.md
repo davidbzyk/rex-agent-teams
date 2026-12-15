@@ -46,7 +46,7 @@ Rex puts its own `rex` on the `PATH` of every terminal it opens, so run `./lane`
 
 ## 2. Postgres on the Mac
 
-**What for.** A lane keeps its record (the board, comments and every message between seats) in Postgres inside the lane. The lane is deleted when it ends, so your Mac copies the record into its own Postgres, into the database `lanes`, about every 10 seconds. That copy is also what the next lane of the same name starts its board from. `./lane` reads and writes it with `psql` and `createdb`, so a server has to run on this Mac, and both commands have to be on your `PATH`.
+**What for.** A lane keeps its record (the board, comments and every message between seats) in Postgres inside the lane. The lane is deleted when it ends, so your Mac copies the record into its own Postgres, into the database `lanes`, as it changes: the Mac keeps one ssh connection open to each lane, on which the lane sends each change. That copy is also what the next lane of the same name starts its board from. `./lane` reads and writes it with `psql` and `createdb`, so a server has to run on this Mac, and both commands have to be on your `PATH`.
 
 ```
 brew install postgresql@18 && brew link --force postgresql@18 && brew services start postgresql@18
@@ -124,7 +124,7 @@ head -1 ~/.ssh/config                                       # Include ~/.ssh/san
 ssh -G anyid@sbx_cloud | grep -i '^proxycommand'            # the ProxyCommand through sbx --cloud ssh-connect
 ```
 
-After your first lane starts, `ssh <vm id>@sbx_cloud true` should print nothing and exit 0. If it prints one of the errors below, wait a minute and run it again.
+After your first lane starts, its row in `psql lanes -c "select name, now() - copied from lane"` shows a copy in the last minute or so. A single `ssh <vm id>@sbx_cloud true` may fail with one of the errors below even then: they come and go, and `./lane` tries again.
 
 **When ssh fails.** Every `./lane` step that touches a lane goes through this ssh. The Mac's copying runs in the background and writes to `sync/<lane>.log`. Real failures there look like this, with `<vm id>` standing for Docker's id of the lane:
 
@@ -136,7 +136,7 @@ After your first lane starts, `ssh <vm id>@sbx_cloud true` should print nothing 
 | `error: init dispatcher: init cloud client: access token source: get Docker Hub access token: docker login service unavailable ...`, or `WARN: another sbx process is refreshing the Docker sign-in ...` | Docker's sign-in could not be refreshed. Wait, or run `sbx login` again |
 | `lane: <lane> was NOT deleted: its session logs could not be copied` (or `its record could not be copied`) | One of the above hit the save of a finished lane. The lane stays up, still billing, and the Mac tries again every 5 minutes. `./lane rm <lane>` tries at once |
 
-One failed connection is not a problem: the copy runs every 10 seconds and the next one fills in. Worry when the log shows the same error for minutes, or when you get the notification `<lane> has not been copied for 10 minutes`. Then run `sbx --cloud ls` to see whether `sbx` itself works, and look in the [problems table](problems.md).
+One failed connection is not a problem: the Mac connects again within 10 seconds, and the lane sends what was missed. Worry when the log shows the same error for minutes, or when you get the notification `<lane> has not been copied for at least 10 minutes`. Then run `sbx --cloud ls` to see whether `sbx` itself works, and look in the [problems table](problems.md).
 
 ## 5. Your settings: `.env`
 
@@ -295,7 +295,6 @@ Now [start one](starting.md#start-one), and add it to the Rex app. Then check th
 ./lane ls                                          # the lane, running, and its Rex address and board link
 psql lanes -c "select name, vm, copied from lane"  # step 2: its row, with a recent copied time
 tail sync/<lane>.log                               # step 4: no ssh errors repeating
-ssh <vm id>@sbx_cloud true                         # step 4: exits 0
 ```
 
 And the checks in [step 2](#2-postgres-on-the-mac) (the lane's Postgres), [6](#6-keys-or-your-own-cli-api-proxy) (the proxy), [7](#7-linear-and-other-tools) (tools), [8](#8-hosts-a-lane-may-ssh-to-optional) (hosts) and [9](#9-browser-sign-ins-optional) (sign-ins). A lane that runs bills credits until it ends, so end a test lane with `./lane rm <lane>`.
@@ -310,4 +309,3 @@ These steps come from the code and from the Mac this was written on, not from a 
 - That the Mac's notifications (`./lane` shows one when a lane is quiet or cannot be copied, through `osascript`) are allowed. If none appears, look at System Settings, Notifications, for the app that runs `./lane`.
 - The cause of the `contents do not match public` ssh errors.
 - The ssh check on a lane's `LANE_SSH_HOSTS` host, and the Tailscale rule for `tag:lanes`, as written here.
-- `ssh <vm id>@sbx_cloud true` exiting 0. When it was tried while this was written, it failed three times in a row with the errors in step 4, so the exit code was not seen.
