@@ -248,18 +248,20 @@ sbx --cloud exec <lane> bash -lc 'cat ~/.lane-hosts; ssh build-box true && echo 
 Make one for each kind of user the site has (`admin`, `owner`, `user`):
 
 ```
+mkdir -p local && chmod 700 local
 PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 open --headed https://<site>
-(umask 077; PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 state-save local/auth-admin.json)
+PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 state-save local/auth-admin.json
 chmod 600 local/auth-admin.json
 ```
 
-Sign in, finish the two-factor step in the window that opens, then run the save line. Repeat with `owner` and `local/auth-owner.json`, and `user` and `local/auth-user.json`. Each file is a live sign-in, and `state-save` alone makes it readable by every user of this Mac: the `umask 077` keeps it yours from the moment it is written, and the `chmod` fixes a file saved without it. [Browser](../README.md#your-settings) says how long a file lasts, who can use it, and `local/sign-in`.
+Sign in, finish the two-factor step in the window that opens, then run the save line. Repeat with `owner` and `local/auth-owner.json`, and `user` and `local/auth-user.json`. Each file is a live sign-in, and `state-save` makes it readable by every user of this Mac. The browser that `open` started writes it, not your shell, so a `umask` on the save line does not reach it: the `local/` folder, which only you can open, keeps it yours from the moment it is written, and the `chmod 600` keeps it yours wherever it is copied. [Browser](../README.md#your-settings) says how long a file lasts, who can use it, and `local/sign-in`.
 
 If `open` says it has no browser, run `npx -y @playwright/cli@0.1.25 install-browser chromium` once (unverified on a clean Mac). The `local/` folder is ignored by git, so the files stay out of the repo. Never commit one.
 
 **Check:**
 
 ```
+ls -ld local                  # drwx------
 ls -l local/auth-*.json       # -rw------- for each
 ```
 
