@@ -1415,6 +1415,9 @@ def test_a_cursor_or_pi_prompt_holding_a_draft_is_not_typed_into(env, capsys, se
     pane(env, "%35", screen.format("half a thought"))
     assert team(env, "send", "agent12", "hello") == 0
     assert "held: agent12 has a draft" in capsys.readouterr().out and keys(env) == []
+    pane(env, "%35", screen.format("\n".join(f"line {i}" for i in range(7))))  # past the last 8 lines of the screen
+    assert team(env, "send", "agent12", "hello") == 0
+    assert "held: agent12 has a draft" in capsys.readouterr().out and keys(env) == []
     pane(env, "%35", screen.format(""))
     assert team(env, "send", "agent12", "hello", "--held") == 0
     assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] hello", "Enter"]

@@ -1543,6 +1543,11 @@ def test_build_records_where_the_plugin_comes_from_without_its_login(tmp_path):
     assert staged["roster"] == json.loads((HERE / "lane.json").read_text())["roster"]  # the rest as it was
 
 
+@pytest.mark.parametrize("origin", ["git@github.com:o/plugin.git", "ssh://git@github.com/o/plugin.git"])
+def test_build_records_a_github_ssh_origin_as_https(tmp_path, origin):
+    assert build_with_origin(tmp_path, origin)["plugin_repo"] == "https://github.com/o/plugin.git"
+
+
 def test_build_with_no_origin_records_no_plugin_repo(tmp_path):
     assert "plugin_repo" not in build_with_origin(tmp_path, None)
 

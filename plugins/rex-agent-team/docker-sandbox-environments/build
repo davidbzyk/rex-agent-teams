@@ -20,7 +20,8 @@ mkdir "$stage/plugin"
 git -C "$here/.." archive HEAD . ':!docker-sandbox-environments' | tar -x -C "$stage/plugin"
 # Where the plugin comes from, so a lane clones it for the wind-down's plugin PR (lane-plugin); a login in it stays out.
 origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
-origin=$(sed -E 's#^(https?://)[^/@]*@#\1#' <<<"$origin")
+# A GitHub SSH origin becomes https: a lane has Docker's GitHub token, not an SSH key.
+origin=$(sed -E -e 's#^(https?://)[^/@]*@#\1#' -e 's#^(ssh://)?git@github\.com[:/]#https://github.com/#' <<<"$origin")
 if [[ -n $origin ]]; then
     jq --arg r "$origin" '.plugin_repo = $r' "$here/lane.json" > "$stage/lane.json"
 fi

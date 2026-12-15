@@ -392,6 +392,18 @@ def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, 
         assert out["hookEventName"] == "SessionStart" and says in out["additionalContext"]
 
 
+def test_a_session_still_gets_its_intro_when_the_store_file_is_unusable(run, monkeypatch, capsys):
+    started(run)
+    (run / "store.json").write_text("{not json")
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    capsys.readouterr()
+    team_start.main()
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert "You are seat agent2" in out["additionalContext"] and "everyone/seat-basics/SKILL.md" in out["additionalContext"]
+
+
 def test_a_session_that_starts_is_recorded_as_its_seats(run, monkeypatch, capsys):
     started(run)
     monkeypatch.setenv("TEAM_RUN", str(run))

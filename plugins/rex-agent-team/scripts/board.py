@@ -1524,7 +1524,8 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
 
     tid = change(run, build)[0]["id"]
     if tree:
-        print(f"run first: git worktree add {shlex.quote(tree[0])} origin/{tree[1]}, from the repo's clone;"
+        # the branch's name, not origin/<branch>: git checks out a local branch tracking it, not a detached head
+        print(f"run first: git worktree add {shlex.quote(tree[0])} {shlex.quote(tree[1])}, from the repo's clone;"
               f" then board note {tid} \"worktree back\" --worktree {shlex.quote(tree[0])}")
     return print_taken(run, seat, tid)
 

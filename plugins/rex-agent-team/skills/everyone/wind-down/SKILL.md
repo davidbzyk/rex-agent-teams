@@ -68,7 +68,8 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    In a cloud lane the plugin's clone is `$LANE_PLUGIN_CHECKOUT`. Add a board ticket for the agreed
    changes; a seat makes them in its own worktree of that clone, by the plugin repo's own rules (its
    AGENTS.md: a test per fix, README, CHANGELOG), and opens the PR through Stop 2 and
-   `board bg <id> -- git push` like any other. The team never merges it. Name the PR in the Pick-up-here issue. When
+   `board bg <id> -- git push` like any other, with `gh pr create --repo` set to the plugin repo (`GH_REPO`
+   names the project). The team never merges it. Name the PR in the Pick-up-here issue. When
    `$LANE_PLUGIN_CHECKOUT` is empty, the lane has no clone (`lane-start` said why on the Mac): write each
    agreed change verbatim under 'Plugin change' in the handoff, with the files it touches.
 4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in

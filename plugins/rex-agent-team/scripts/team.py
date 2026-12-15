@@ -913,9 +913,10 @@ def draft(term: Tmux | Cmux | Rex, agent: Agent) -> bool:
     Its last prompt row near the bottom of the screen (pi: a row between its last two rules); the
     text an empty prompt shows is no draft."""
     harness = "cursor-agent" if agent.harness == "grok" else agent.harness
-    tail = nonblank(term.capture(agent.target, 60) or "")[-BUSY_TAIL:]
-    if harness == "pi":
-        rules = [i for i, ln in enumerate(tail) if RULE.match(ln.strip())]
+    screen = nonblank(term.capture(agent.target, 60) or "")
+    tail = screen[-BUSY_TAIL:]
+    if harness == "pi":  # the whole screen: a draft of a few lines pushes the box's upper rule past the tail
+        rules = [i for i, ln in enumerate(screen) if RULE.match(ln.strip())]
         return len(rules) >= 2 and rules[-1] - rules[-2] > 1
     row = PROMPT_ROWS.get(harness, PROMPT_ROW)
     for ln in reversed(tail):
@@ -1148,8 +1149,12 @@ def cmd_send(
             until = "its open prompt is gone" if state == "blocked" else "its pane is idle"
             print(f"held for {agent.tab}, {state}: sent once {until} ({hold(run, row)})")
             return 0
-        # never typed onto someone's draft, idle or busy, forced or not (a busy codex over cmux gets a message)
-        messaged = isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex" and state == "busy"
+        # never typed onto someone's draft, idle or busy, forced or not (a busy codex over cmux, or a busy
+        # Rex seat whose hooks take its inbox, gets a message; Rex.deliver checks the draft before typing)
+        messaged = state == "busy" and (
+            (isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex")
+            or (isinstance(tmux, Rex) and tmux.takes(agent, run))
+        )
         if not (untyped or messaged) and state in ("idle", "busy") and draft(tmux, agent):
             if args.held:
                 raise Refused(f"{agent.tab}: its prompt holds a draft")

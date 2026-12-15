@@ -2243,7 +2243,7 @@ def test_a_carried_ticket_whose_worktree_is_gone_is_taken_with_the_line_to_make_
     capsys.readouterr()
     assert b(run, "take", "T1", "--seat", "agent1") == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[0].startswith(f"run first: git worktree add {gone.resolve()} origin/eq/T1")
+    assert out.splitlines()[0].startswith(f"run first: git worktree add {gone.resolve()} eq/T1,")
     assert tickets(run)["T1"]["worktree"] is None and tickets(run)["T1"]["branch"] == "eq/T1"
 
 
