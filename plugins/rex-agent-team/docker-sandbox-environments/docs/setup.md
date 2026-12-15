@@ -68,7 +68,7 @@ psql -XqAt -d postgres -c "show server_version"    # 18.x
 psql lanes -c "select name, vm, copied from lane"
 ```
 
-It has one row per lane. If Postgres is down when a lane starts, `./lane up` stops after Docker made the lane and before its team starts: start Postgres, delete the half-made lane with `./lane rm <lane>` (say `y` when it asks to delete it anyway), and run `./lane up` again. If Postgres goes down while a lane runs, `./lane` says `could not copy ...` and catches up once it is back.
+It has one row per lane. If Postgres is down when a lane starts, `./lane up` stops after Docker made the lane and before its team starts: start Postgres, delete the half-made lane with `./lane rm <lane>` (say `y` when it asks to delete it anyway), and run `./lane up` again. If Postgres goes down while a lane runs, the Mac writes each failed copy to `sync/<lane>.log`, sends the notification `<lane> has not been copied for at least 10 minutes` if it stays down that long, and catches up once it is back.
 
 **The lane's own Postgres.** Inside each lane, `lane-start` makes a Postgres cluster on port 5433, a database `rex_agent_team` and a role for the lane's user, with no password. The team's tickets and messages live there. There is nothing to set up. To check it from the Mac once a lane is up:
 
@@ -249,11 +249,11 @@ Make one for each kind of user the site has (`admin`, `owner`, `user`):
 
 ```
 PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 open --headed https://<site>
-PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 state-save local/auth-admin.json
+(umask 077; PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 state-save local/auth-admin.json)
 chmod 600 local/auth-admin.json
 ```
 
-Sign in, finish the two-factor step in the window that opens, then run the save line. Repeat with `owner` and `local/auth-owner.json`, and `user` and `local/auth-user.json`. Each file is a live sign-in, and `state-save` makes it readable by every user of this Mac, so keep the `chmod`. [Browser](../README.md#your-settings) says how long a file lasts, who can use it, and `local/sign-in`.
+Sign in, finish the two-factor step in the window that opens, then run the save line. Repeat with `owner` and `local/auth-owner.json`, and `user` and `local/auth-user.json`. Each file is a live sign-in, and `state-save` alone makes it readable by every user of this Mac: the `umask 077` keeps it yours from the moment it is written, and the `chmod` fixes a file saved without it. [Browser](../README.md#your-settings) says how long a file lasts, who can use it, and `local/sign-in`.
 
 If `open` says it has no browser, run `npx -y @playwright/cli@0.1.25 install-browser chromium` once (unverified on a clean Mac). The `local/` folder is ignored by git, so the files stay out of the repo. Never commit one.
 
