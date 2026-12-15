@@ -134,9 +134,9 @@ After your first lane starts, it has a row in `psql lanes -c "select name, copie
 | `Connection timed out during banner exchange`, `error: dial gateway ssh.sandboxes-cloud.docker.com:22: ... i/o timeout` | The gateway did not answer in time. Your network, or Docker |
 | `error: could not reach api.sandboxes-cloud.docker.com; a firewall or TLS-inspecting proxy may be dropping the connection`, or `issue ssh cert for "<vm id>": ... timeout` | `ssh-connect` could not get a certificate. Run `sbx --cloud diagnose`, which `sbx` suggests there |
 | `error: init dispatcher: init cloud client: access token source: get Docker Hub access token: docker login service unavailable ...`, or `WARN: another sbx process is refreshing the Docker sign-in ...` | Docker's sign-in could not be refreshed. Wait, or run `sbx login` again |
-| `lane: <lane> was NOT deleted: its session logs could not be copied` (or `its record could not be copied`) | One of the above hit the save of a finished lane. The lane stays up, still billing, and the Mac tries again every 5 minutes. `./lane rm <lane>` tries at once |
+| `lane: <lane> was NOT deleted: its session logs could not be copied` (or `its record could not be copied`) | One of the above hit the save of a finished lane, on each of its 5 tries 3 seconds apart. The lane stays up, still billing, and the Mac tries again every 5 minutes. `./lane rm <lane>` tries at once |
 
-One failed connection is not a problem: the Mac connects again within 10 seconds, and the lane sends what was missed. Worry when the log shows the same error for minutes, or when you get the notification `<lane> has not been copied for at least 10 minutes`. Then run `sbx --cloud ls` to see whether `sbx` itself works, and look in the [problems table](problems.md).
+One failed connection is not a problem: the Mac connects again within 10 seconds, and the lane sends what was missed. A save or a copy whose connection does not connect tries again up to 4 times, 3 seconds apart. Worry when the log shows the same error for minutes, or when you get the notification `<lane> has not been copied for at least 10 minutes`. Then run `sbx --cloud ls` to see whether `sbx` itself works, and look in the [problems table](problems.md).
 
 ## 5. Your settings: `.env`
 
