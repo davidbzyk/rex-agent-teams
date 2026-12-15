@@ -842,6 +842,22 @@ def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
     assert "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
 
 
+def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_path):
+    """A lane's image and an eval's se.toml both install it for Grok, then drop the hooks the launcher writes Grok itself."""
+    put = 'mkdir -p "$HOME/.grok/installed-plugins/p1/hooks" "$HOME/.grok/installed-plugins/p1/commands"; touch "$HOME/.grok/installed-plugins/p1/hooks/hooks.json"'
+    env = fake(tmp_path, grok=f'echo "$*" >> {tmp_path}/grok; {put}')
+    plugin = HERE.parent
+    setup = tomllib.loads((plugin / "se.toml").read_text())["team"]["load"]["cursor-agent"]["setup"]
+    run = subprocess.run(["bash", "-c", setup.replace("{plugin}", str(plugin))], cwd=plugin, env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "grok").read_text() == f"plugin install {plugin} --trust\n"
+    assert not (tmp_path / ".grok/installed-plugins/p1/hooks/hooks.json").exists()
+    assert (tmp_path / ".grok/installed-plugins/p1/commands").is_dir()
+    assert (tmp_path / ".agents/skills/seat-basics/SKILL.md").exists()
+    image = (HERE / "lane.dockerfile").read_text()
+    assert "RUN grok plugin install /opt/lane/plugin --trust && rm ~/.grok/installed-plugins/*/hooks/hooks.json\n" in image
+
+
 @pytest.mark.parametrize("extra", [True, False], ids=["local plugins", "none"])
 def test_build_puts_the_plugins_in_local_into_the_image_and_hands_their_root_on(tmp_path, extra):
     """The build context holds local/plugins/ as plugins/, and Claude seats find it through TEAM_PLUGINS_ROOT."""
