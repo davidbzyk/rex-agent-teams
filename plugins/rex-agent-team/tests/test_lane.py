@@ -713,6 +713,7 @@ def test_roster_c_puts_a_codex_orchestrator_over_roster_a_and_keeps_its_seats(tm
     assert (used["orchestrator"]["cli"], used["orchestrator"]["model"]) == ("codex", "gpt-6.3-astra")
     assert used["orchestrator"]["command"].startswith("codex --dangerously-bypass-approvals-and-sandbox ")
     assert used["orchestrator"]["model_window"] == "astra"
+    assert [s["model_window"] for s in used["seats"]] == [s["model_window"] for s in a["seats"]]
 
 
 def test_roster_d_puts_a_grok_orchestrator_over_roster_a_and_keeps_its_seats(tmp_path):
@@ -728,7 +729,6 @@ def test_roster_d_puts_a_grok_orchestrator_over_roster_a_and_keeps_its_seats(tmp
     assert used["orchestrator"]["command"].startswith("cursor-agent --yolo ") and "--no-subagents" in used["orchestrator"]["command"]
     assert used["orchestrator"]["model_window"] == "grok"
     assert used["seats"] == a["seats"]
-    assert [s["model_window"] for s in used["seats"]] == [s["model_window"] for s in a["seats"]]
 
 
 def test_a_lane_without_roster_b_starts_roster_a(tmp_path):
