@@ -11,7 +11,7 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
 
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
    Going without is a deduction (`no-handoff`). Your final handoff names every `mistake` row of this run
-   that is yours, not only the current ticket's (`board handoff --seat <seat>` lists them), by number with
+   that is yours, not only the current ticket's (`board handoff` with no ticket lists every mistake by number and seat), by number with
    its state ("mistakes 8, 13, 17: answered, fixed"), and your redesign stops, one clause each. `board outcome` is the orchestrator's: ask for it.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
@@ -20,7 +20,7 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    `cd <root checkout> && git worktree remove --force <path>`. Never from inside it.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
-   first. Leaving it out is a deduction (`no-what-went-wrong`). Each mistake of yours gets its cause, fix
+   first. Leaving it out is a deduction (`no-what-went-wrong`). Each mistake of yours not struck gets its cause, fix
    and whether the fix is in place (yes, no or a plugin change) in its own `board answer <n> "<cause; fix;
    in place>"`: an answer has 600 characters of its own, and `board handoff` with no ticket prints it
    beside the mistake. Never cut a cause to fit the handoff row. A slip with no mistake row gets one
@@ -91,4 +91,5 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    merges, is carried by its ticket's handoff). Don't wait for the user to say
    so: nobody watches the lane, and until it runs the lane keeps billing. It saves every seat's logs and
    pane, then deletes the lane. A lane where no ticket is taken or ready and every open one waits on the
-   user or a release is at its end too: hand off and run `lane-done` in that turn.
+   user or a release is at its end too: push every branch, hand off, and run `lane-done` in that turn once `board left`
+   names nothing.

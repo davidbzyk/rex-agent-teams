@@ -1474,6 +1474,15 @@ def test_a_seat_is_not_told_to_fix_a_pr_the_orchestrator_blocked(run, monkeypatc
     assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 1 open review thread, a conflict with its base"
 
 
+def test_a_kept_hold_ends_when_its_seat_puts_the_ticket_in_review(run, monkeypatch):
+    started(run, pr=7)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "a conflict with its base")
+    assert b(run, "reopen", "T1", "a finding", *ORCH) == 0 and b(run, "take", "T1", "--seat", "agent2") == 0
+    assert b(run, "block", "T1", "may it force-push?", "--human", "--keep", *ORCH) == 0
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0  # the seat went on, and says its PR is ready
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
+
+
 def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
     started(run)
     second(wrong())

@@ -64,8 +64,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    the cue. When one seat or none is working and
    every other ticket waits on the user, tell the user that turn, once per change: which seats are idle,
    what waits on them (each with its one exact action), and that the lane keeps billing when the run is in a cloud lane.
-   In a cloud lane, that same turn is the lane's end: write the handoff and run `lane-done` (the wind-down skill, step 7),
-   since nobody watches the lane and `./lane up <name>` carries the board on. On a Mac or server, offer to wind down the idle seats.
+   In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
+   `lane-done` (the wind-down skill, step 7), since nobody watches the lane and `./lane up <name>` carries the board on;
+   while one seat still works, tell the user and let it finish. On a Mac or server, offer to wind down the idle seats.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so. A hold you send by
    message is a `board block <ticket> "<why>"` in the same turn; until the board says it is held, the stop hook tells the
    seat to finish its PR now.

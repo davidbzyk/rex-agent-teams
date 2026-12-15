@@ -97,7 +97,7 @@ def unfinished(run: Path, seat: str) -> str | None:
             continue
         needs = board.pr_checked(run, t) if t["pr"] and board.unmerged(t) else None
         lead = [e for e in events if str(e["id"]) == t["id"] and e.get("by") == "orchestrator"]
-        if needs and lead and lead[-1]["op"] == "block":  # held: none of its PR is the seat's until the orchestrator's next word
+        if needs and lead and lead[-1]["op"] == "block" and t["state"] == "taken":  # held, until the next word or the seat's put
             needs = None
         elif needs and lead and lead[-1]["op"] == "ruling":  # leave its threads; a redesign is still the seat's
             needs = ", ".join(n for n in needs.split(", ") if "open review thread" not in n)
