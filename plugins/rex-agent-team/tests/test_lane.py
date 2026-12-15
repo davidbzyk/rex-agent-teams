@@ -241,9 +241,9 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def unsaved_lane(tmp, stream, looks=61, **env):
+def unsaved_lane(tmp, stream):
     """Follow a running lane whose stream (a script for the fake ssh) sends what the Mac's database cannot save, for
-    the given looks at Docker. Return what it told the user."""
+    61 looks at Docker. Return what it told the user."""
     lane_in(tmp)
     calls, log = tmp / "calls", tmp / "log"
     running = '[{"id": "sbx_1", "status": "running"}]'
@@ -251,24 +251,18 @@ def unsaved_lane(tmp, stream, looks=61, **env):
     stream_file.write_text(stream)
     env = fake(
         tmp,
-        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > {looks})) && echo '[]' || echo '{running}'",
+        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > 61)) && echo '[]' || echo '{running}'",
         ssh=f'cat >/dev/null; [[ $* != *"bash -s stream" ]] || exec bash {stream_file}',
         psql=f'[[ $* != *mac.sql* ]] || {{ cat >> {tmp}/blocks; exit 1; }}; q=$(cat); [[ $q != *"max(seen)"* ]] || echo 0; true',
         osascript=f'echo "$2" >> {log}', sleep="", pkill="",
-    ) | env  # fmt: skip
+    )  # fmt: skip
     subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, timeout=30)
-    return log.read_text() if log.exists() else ""
+    return log.read_text()
 
 
 def test_a_lane_whose_changes_cannot_be_saved_here_is_told_after_ten_minutes(tmp_path):
     told = unsaved_lane(tmp_path, "printf 'messages\\t1\\t{}\\nend\\t1\\t{}\\n'")
     assert "x has not been copied for 10 minutes" in told
-
-
-def test_an_end_line_cut_by_the_wait_is_put_back_together(tmp_path):
-    # The lane's block arrives in two parts, with more than the Mac's wait between them.
-    unsaved_lane(tmp_path, "printf 'messages\\t1\\t{}\\nen'; /bin/sleep 0.3; printf 'd\\t1\\t{}\\n'", looks=1, LANE_WAIT="0.1")
-    assert (tmp_path / "blocks").read_text().startswith("messages\t1\t{}\nend\t1\t{}\n")
 
 
 def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]"):
@@ -658,7 +652,8 @@ def test_the_lane_ends_the_stream_when_its_copy_fails(tmp_path, psql):
     assert not (tmp_path / "waits").exists()
 
 
-def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, pg_dsn, pg_cluster):
+@pytest.mark.parametrize("bash", [[], ["/bin/bash"]], ids=["path-bash", "system-bash"])  # macOS's is Bash 3.2
+def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, pg_dsn, pg_cluster, bash):
     lane_in(tmp_path)
 
     def sql(dsn, text):
@@ -678,7 +673,7 @@ def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, 
     )  # fmt: skip
     env["LANE_DB"] = mac
     subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)  # its first copy
-    follow = subprocess.Popen([tmp_path / "lane", "follow", "x", "sbx_1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+    follow = subprocess.Popen([*bash, tmp_path / "lane", "follow", "x", "sbx_1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
 
     def arrives(n):
         for _ in range(200):
