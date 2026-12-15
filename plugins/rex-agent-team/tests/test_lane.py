@@ -845,23 +845,28 @@ def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
 def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_path):
     """A lane's image and an eval's se.toml both install it for Grok, then drop the hooks the launcher writes Grok itself."""
     plugin = HERE.parent
-    put = f'p="$HOME/.grok/installed-plugins/p1"; mkdir -p "$p/hooks" "$p/commands"; cp -R {plugin}/.claude-plugin "$p/"; touch "$p/hooks/hooks.json"'
-    env = fake(tmp_path, grok=f'echo "$*" >> {tmp_path}/grok; {put}')
-    other = tmp_path / ".grok/installed-plugins/p0"  # another plugin's hooks stay
-    (other / ".claude-plugin").mkdir(parents=True)
-    (other / ".claude-plugin/plugin.json").write_text('{"name": "other"}')
-    (other / "hooks").mkdir()
-    (other / "hooks/hooks.json").write_text("{}")
     setup = tomllib.loads((plugin / "se.toml").read_text())["team"]["load"]["cursor-agent"]["setup"]
-    run = subprocess.run(["bash", "-c", setup.replace("{plugin}", str(plugin))], cwd=plugin, env=env, capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
-    assert (tmp_path / "grok").read_text() == f"plugin install {plugin} --trust\n"
-    assert not (tmp_path / ".grok/installed-plugins/p1/hooks/hooks.json").exists()
-    assert (tmp_path / ".grok/installed-plugins/p1/commands").is_dir()
-    assert (other / "hooks/hooks.json").exists()
-    assert (tmp_path / ".agents/skills/seat-basics/SKILL.md").exists()
-    image = (HERE / "lane.dockerfile").read_text()
-    assert "RUN grok plugin install /opt/lane/plugin --trust && rm \"$(dirname \"$(dirname \"$(grep -l '\"name\": \"rex-agent-team\"'" in image
+    image = (HERE / "lane.dockerfile").read_text().replace("\\\n", "").split("\nRUN grok plugin install ")[1].split("\n")[0]
+    image = "grok plugin install " + image.replace("/opt/lane/plugin", str(plugin))
+    for name, shell, line in (("eval", "bash", setup.replace("{plugin}", str(plugin))), ("image", "sh", image)):
+        home = tmp_path / name
+        home.mkdir()
+        # Grok copies the plugin into a folder named by a hash, the way `grok plugin install` does
+        put = f'p="$HOME/.grok/installed-plugins/p1"; mkdir -p "$p/hooks"; cp -R {plugin}/.claude-plugin {plugin}/commands "$p/"; touch "$p/hooks/hooks.json"'
+        env = fake(home, grok=f'echo "$*" >> {home}/grok; {put}')
+        other = home / ".grok/installed-plugins/p0"  # another plugin's hooks stay
+        (other / ".claude-plugin").mkdir(parents=True)
+        (other / ".claude-plugin/plugin.json").write_text('{"name": "other"}')
+        (other / "hooks").mkdir()
+        (other / "hooks/hooks.json").write_text("{}")
+        run = subprocess.run([shell, "-c", line], cwd=plugin, env=env, capture_output=True, text=True)
+        assert run.returncode == 0, (name, run.stderr)
+        assert (home / "grok").read_text() == f"plugin install {plugin} --trust\n", name
+        assert not (home / ".grok/installed-plugins/p1/hooks/hooks.json").exists(), name
+        for command in ("start-team.md", "start-backlog.md"):
+            assert (home / ".grok/installed-plugins/p1/commands" / command).exists(), name
+        assert (other / "hooks/hooks.json").exists(), name
+    assert (tmp_path / "eval/.agents/skills/seat-basics/SKILL.md").exists()
 
 
 @pytest.mark.parametrize("extra", [True, False], ids=["local plugins", "none"])
