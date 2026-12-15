@@ -131,11 +131,14 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     umask 077
     # A save tried again after its copy was kept only deletes the lane: that save stopped the team, so nothing is
     # left to copy, and a second copy would be a second run of it (2026-12-15).
-    dir=
-    for f in "$saved/$lane"/*/run.json; do
-        [[ ! -f $f || $(jq -r .vm "$f") != "$vm" ]] || dir=${f%/run.json}
-    done
-    if [[ -n $dir ]]; then
+    kept() {  # a run of this VM saved already: its folder in dir
+        local f
+        for f in "$saved/$lane"/*/run.json; do
+            [[ ! -f $f || $(jq -r .vm "$f") != "$vm" ]] || { dir=${f%/run.json}; return 0; }
+        done
+        return 1
+    }
+    if kept; then
         cd "$dir" || keep "could not open $dir"
         echo "$lane is saved already, in $dir"
     else
@@ -174,10 +177,16 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
             sleep 0.1
         done
         trap 'rmdir "$lock"' EXIT
-        [[ ! -e $dir ]] || keep "$dir is already there"
-        mkdir -p "$saved/$lane" && mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
+        if kept; then  # by the other, while this one was copying
+            cd "$dir" || keep "could not open $dir"
+            rm -rf -- "$part"
+            echo "$lane is saved already, in $dir"
+        else
+            [[ ! -e $dir ]] || keep "$dir is already there"
+            mkdir -p "$saved/$lane" && mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
+            echo "Saved $lane in $dir: $(wc -l <lane-saved/files.sha256 | tr -d ' ') files, all checked; its record is in psql $db"
+        fi
         rmdir "$lock" && trap - EXIT
-        echo "Saved $lane in $dir: $(wc -l <lane-saved/files.sha256 | tr -d ' ') files, all checked; its record is in psql $db"
     fi
     [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
     sbx --cloud rm "$lane" --force || keep "Docker would not delete it"
@@ -293,6 +302,8 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
     done
     unboard "$2"
     [[ $why != *deleted ]] || rm -f -- "$mark"  # a stopped lane may start again, and has been told
+    # A lane that stops before a failed save is tried again is still there to save, by hand (2026-12-15).
+    [[ $why == *deleted || $again == 0 ]] || why+=", and its save failed: ./lane rm $1 saves and deletes it"
     [[ $why != "is deleted" ]] || revoke "$2"  # by Docker, at its 24 hours
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
