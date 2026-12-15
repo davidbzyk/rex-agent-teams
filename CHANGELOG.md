@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- seat-basics: before an edit changes a function, flag, file layout or rule, a seat searches for every caller and every doc that names it, and updates or checks each one in the same PR. `AGENTS.md` has the same rule for agents working in this repo.
+- seat-basics: before an edit changes a function, flag, file layout or rule, a seat searches for every caller and every doc that names it, and updates or checks each one in the same PR. `AGENTS.md` has the same rule for agents working in this repo, and the lane image now has ripgrep. Needs `./build && ./lane upload`.
 - `plugins/rex-agent-team/se.toml` says how a seat loads the plugin on Claude Code, Codex and Antigravity when a team eval runs the team in containers, copied from the lane image and `orchestra.py`. See the plugin README's "Team evals".
 - A message to a busy Codex, Antigravity, Grok, Cursor or Pi seat over Rex goes to its inbox, not its prompt: its hooks hand it over with its next tool result, or hold its turn until it has read it, with secrets hidden. `team send` says `delivered`, or `queued: it takes it at its next tool call`; an idle seat is still typed to, and so is one that went idle before its hooks took the message. A turn held on its messages still gets its unfinished-work check. A message still queued at a seat that went idle is typed by the minder within a minute, the wind-down reads a late reply before `lane-done`, and `inbox.py post` works for every orchestrator, its secrets hidden. Needs `./build && ./lane upload`.
 - `board outcome`'s row says the same round count as its grade: a clean first pass is `1 round`, not `0 rounds`.
