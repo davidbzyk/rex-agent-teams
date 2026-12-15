@@ -291,10 +291,22 @@ def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tm
 
 
 def test_a_finished_lane_that_is_saved_but_not_deleted_is_not_saved_again(tmp_path):
-    _, told, *_ = quiet_lane(tmp_path, 1, rounds=33, pack=copy_of(GOOD))  # Docker never deletes it here
+    out, told, *_ = quiet_lane(tmp_path, 1, rounds=33, pack=copy_of(GOOD))  # Docker never says which lane is x here
     assert (tmp_path / "saves").read_text().split() == ["save"]
     assert len(list((tmp_path / "saved" / "x").iterdir())) == 1
-    assert "could NOT be deleted" in told and "could NOT be saved" not in told
+    assert "x is saved already" in out  # the second try goes straight to deleting it
+    assert told.count("could NOT be saved and deleted") == 1
+
+
+def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_path):
+    kept = tmp_path / "saved" / "x" / "2026-01-04-090653-sbx_1"
+    kept.mkdir(parents=True)
+    (kept / "run.json").write_text('{"lane": "x", "session": null, "vm": "sbx_1", "saved_at": "2026-01-04T09:06:53+0000"}')
+    deleted, run = end(tmp_path, b"", ssh=f"echo copied >> {tmp_path}/copied; exit 1")
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    assert not (tmp_path / "copied").exists()
+    assert [d.name for d in (tmp_path / "saved" / "x").iterdir()] == [kept.name]
+    assert (tmp_path / "events").read_text().startswith("saved ")  # announced now, as the first try never got that far
 
 
 def hour_left(tmp, marker=False, exec_exit=0):

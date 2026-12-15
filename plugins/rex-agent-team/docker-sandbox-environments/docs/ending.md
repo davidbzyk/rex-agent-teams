@@ -8,7 +8,7 @@
 4. Deletes the lane.
 5. Converts the logs to ATIF, one shared format for every CLI's logs, if `.env` sets `LANE_CONVERT`.
 
-**If any check fails, the lane stays up**, still billing, and the Mac shows a notification, once. `sync/<lane>.log` says why. The Mac tries again after 5 minutes of copying the lane's record (it waits while it cannot reach the lane), and keeps no copy that failed; `./lane rm <lane>` tries at once. A lane that was saved but that Docker would not delete is not saved again: `./lane rm <lane>` ends it.
+**If any check fails, the lane stays up**, still billing, and the Mac shows a notification, once. `sync/<lane>.log` says why. The Mac tries again after 5 minutes of copying the lane's record (it waits while it cannot reach the lane), and keeps no copy that failed; `./lane rm <lane>` tries at once. A lane saved before a step after it failed (Docker would not delete it) is not copied again: the next try, or `./lane rm <lane>`, goes straight to deleting it.
 
 The Mac has to be awake, and copying the lane's record. `./lane up` starts that, and `./lane sync <lane>` starts it again after a Mac restart. It keeps copying while the lane runs, however quiet, so a late `lane-done` is still seen; a lane quiet for 20 minutes gets its orchestrator nudged and you notified. That copy is also what the next lane of the same name starts from: a board's report cards last only as long as the Mac's database `lanes` does.
 

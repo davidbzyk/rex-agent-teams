@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- A finished lane whose save fails is tried again every 5 minutes, with one notification: the Mac tried once, so one dropped ssh connection while saving left a lane that had run `lane-done` up and billing until Docker's 24 hours. A copy that fails its checks is no longer left in `LANE_SAVED`, and a lane saved but not deleted is not saved again.
+- A finished lane whose save fails is tried again every 5 minutes, with one notification: the Mac tried once, so one dropped ssh connection while saving left a lane that had run `lane-done` up and billing until Docker's 24 hours. A copy that fails its checks is no longer left in `LANE_SAVED`, and a lane saved but not deleted is not copied again: the next try, or `./lane rm`, only deletes it.
 - A lane's Grok seats get Grok 4.7's 500k window and its model family: `lane-proxy`'s own model names got Grok's 200k default, so they compacted early and could not switch window. Lanes made after `./build && ./lane upload` get it; a running lane keeps its image.
 - A lane's Grok has the plugin's commands (`/start-team` and the rest), so a roster D Grok orchestrator can start a team: the image installs the plugin for Grok, without its Claude hooks, as it does for Antigravity, and `se.toml` loads it the same way for evals. Lanes get it after `./build && ./lane upload`.
 - A lane no longer says `Codex seats have no MCP servers` when Codex has them: Codex's `mcp add` can fail after saving the server, so `lane-mcp` names a CLI only when its own `mcp list` then has no `docker` server. Needs `./build && ./lane upload`.
