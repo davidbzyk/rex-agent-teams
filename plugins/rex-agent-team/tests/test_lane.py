@@ -169,6 +169,7 @@ def test_a_bad_copy_never_deletes_the_lane(tmp_path, tgz, ssh_exit):
     deleted, run = end(tmp_path, tgz, ssh_exit)
     assert not deleted
     assert "x was NOT deleted" in run.stderr
+    assert not list((tmp_path / "saved").iterdir())  # a copy that did not pass is not kept, as a save tried again makes another
 
 
 def test_the_board_is_closed_while_docker_does_not_answer(tmp_path):
@@ -238,21 +239,25 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def quiet_lane(tmp, said_after, seat="block:orch", rounds=8):
+def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None):
     """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
     until Docker reports it deleted. Return what it printed, what it told the user, typed to the lane, and closed."""
     lane_in(tmp)
     looks, told, typed, closed, sbx_calls = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls"))
+    saving = "false"  # saving the lane fails, or with pack, sends that .tgz
+    if pack is not None:
+        (tmp / "tgz").write_bytes(pack)
+        saving = f"cat {tmp}/tgz"
     run = subprocess.run(
         [tmp / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True, text=True,
         env=fake(
             tmp,
             sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '[]' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
-            ssh=f'cat >/dev/null; [[ $* != *"bash -s" ]] || {{ echo save >> {tmp}/saves; false; }}',  # copies work, saving the lane does not
-            psql=f'q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
+            ssh=f'cat >/dev/null; [[ $* != *"bash -s" ]] || {{ echo save >> {tmp}/saves; {saving}; }}',  # copies work
+            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
                  f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
             rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
-            sleep="", createdb="",
+            sleep="", createdb="", date=DATE,
         ) | {"LANE_IDLE": "-1"},
     )  # fmt: skip
     typed = typed.read_text() if typed.exists() else ""  # nothing typed when no orchestrator is found
@@ -283,6 +288,13 @@ def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tm
     assert (tmp_path / "saves").read_text().split() == ["save"] * 2
     assert out.count("x says it is finished") == 1
     assert told.count("could NOT be saved") == 1
+
+
+def test_a_finished_lane_that_is_saved_but_not_deleted_is_not_saved_again(tmp_path):
+    _, told, *_ = quiet_lane(tmp_path, 1, rounds=33, pack=copy_of(GOOD))  # Docker never deletes it here
+    assert (tmp_path / "saves").read_text().split() == ["save"]
+    assert len(list((tmp_path / "saved" / "x").iterdir())) == 1
+    assert "could NOT be deleted" in told and "could NOT be saved" not in told
 
 
 def hour_left(tmp, marker=False, exec_exit=0):

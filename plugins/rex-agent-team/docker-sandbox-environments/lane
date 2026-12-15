@@ -121,8 +121,13 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
 # How a lane ends: its orchestrator runs lane-done, follow sees that in the record, and this saves the lane and deletes it.
 saved=${LANE_SAVED:-$HOME/.local/share/rex-lanes}
 end() (  # <lane> <vm id>: copy its record and session logs here, check both against the lane, and only then delete it
-    keep() { echo "lane: $lane was NOT deleted: $1" >&2; exit 1; }
-    lane=$1 vm=$2
+    keep() {  # <why> [3: the copy is saved, and only deleting the lane failed]
+        echo "lane: $lane was NOT deleted: $1" >&2
+        # A copy that did not pass is not kept: a save tried again makes a new one (2026-12-15).
+        [[ -z $part || ! -d $part ]] || rm -rf -- "$part"
+        exit "${2:-1}"
+    }
+    lane=$1 vm=$2 part=
     umask 077
     mkdir -p "$saved" && part=$(mktemp -d "$saved/.unchecked-$vm.XXXXXX") && cd "$part" || keep "could not make a folder in $saved"
     ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$vm@sbx_cloud" bash -s <"$here/sync/pack.sh" |
@@ -163,8 +168,8 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     mkdir -p "$saved/$lane" && mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
     rmdir "$lock" && trap - EXIT
     echo "Saved $lane in $dir: $(wc -l <lane-saved/files.sha256 | tr -d ' ') files, all checked; its record is in psql $db"
-    [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
-    sbx --cloud rm "$lane" --force || keep "Docker would not delete it"
+    [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now" 3
+    sbx --cloud rm "$lane" --force || keep "Docker would not delete it" 3
     revoke "$vm"
     rex hosts remove "$lane" >/dev/null 2>&1 || true
     note "$lane" "$vm" gone || true
@@ -242,6 +247,8 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
             if ((again && !--again)); then
                 if end "$1" "$2"; then
                     why="is saved and deleted"
+                elif (($? == 3)); then  # saved: another try would only save it again
+                    tell "$1 is saved, but could NOT be deleted, so it is still running. ./lane rm $1 ends it: see sync/$1.log"
                 else
                     again=30
                     ((failed++)) || tell "$1 is finished but could NOT be saved, so it is still running. Trying again every 5 minutes: see sync/$1.log"
