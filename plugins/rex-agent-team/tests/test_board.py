@@ -2098,7 +2098,13 @@ def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_th
 
 
 def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run, tmp_path, monkeypatch, capsys):
-    b(run, "add", "one", "--worktree", str(tmp_path), "--seat", "user")
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    git = ["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+    subprocess.run([*git, "config", "status.showUntrackedFiles", "no"], check=True)  # an untracked file is still an edit
+    sha = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
     sent = tmp_path / "sent.jsonl"
     stub = tmp_path / "team_stub.py"
@@ -2113,10 +2119,13 @@ def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run
     capsys.readouterr()
     assert b(run, "--seat", "agent1", "bg", "T1", "--", "pwd; exit 3") == 0
     log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
-    assert Path(log).name.startswith("T1-bg-") and Path(log).read_text().strip() == str(tmp_path)
+    assert Path(log).name.startswith("T1-bg-") and Path(log).read_text().strip() == str(wt)
     assert not tickets(run)["T1"]["ran"] and not [e for e in board.read_events(run)[0] if e["op"] == "ran"]
     said = [json.loads(ln) for ln in sent.read_text().splitlines()]
-    assert len(said) == 1 and said[0][-1] == f"T1: `pwd; exit 3` ended, exit 3 — log {log}"
+    assert len(said) == 1 and said[0][-1] == f"T1: `pwd; exit 3` ended, exit 3, on {sha} — log {log}"
+    (wt / "edit.py").write_text("x = 1\n")  # the check ran on an edit no commit holds
+    assert b(run, "--seat", "agent1", "bg", "T1", "--", "true") == 0
+    assert f"ended, exit 0, on {sha} with uncommitted edits — log " in json.loads(sent.read_text().splitlines()[-1])[-1]
     key = "sk-ant-api03-" + "A" * 40  # as the shell expanded it into the command
     assert b(run, "--seat", "agent1", "bg", "T1", "--", f"curl -H 'x-api-key: {key}' localhost; true") == 0
     assert "A" * 40 not in sent.read_text().splitlines()[-1]
@@ -2147,6 +2156,45 @@ def test_a_long_note_keeps_its_full_text_in_a_file_and_a_short_head_on_the_row(r
     assert not list(run.parent.glob("away-*")) and len(list((run / "notes").iterdir())) == 1
     assert b(run, "--seat", "agent1", "note", "T1", f"{text} sk-ant-api03-{'A' * 40}") == 0  # hidden as the row is
     assert not any("A" * 40 in p.read_text() for p in (run / "notes").iterdir())
+
+
+@pytest.mark.parametrize("where", ["before the verb", "after the verb", "after the arguments"])
+@pytest.mark.parametrize("verb, kind", [("round", "fix"), ("ruling", "redesign")])
+def test_a_long_round_or_ruling_keeps_its_full_text_in_a_file(run, monkeypatch, verb, kind, where):
+    """A redesign ruling over 300 characters was refused, and written again shorter, 10 times in one run (2026-12-13)."""
+    monkeypatch.setattr(board, "pr_facts", lambda number, cwd, repo: {"head": "abc123"})
+    b(run, "add", "work", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent1") == 0
+    text = "x" * 200 + f" sk-ant-api03-{'A' * 40} " + "y" * 200
+    seat = ["--seat", "orchestrator"]
+    argv = {
+        "before the verb": [*seat, verb, "T1", kind, text],
+        "after the verb": [verb, *seat, "T1", kind, text],
+        "after the arguments": [verb, "T1", kind, text, *seat],
+    }[where]
+    assert b(run, *argv) == 0
+    row = [e for e in board.read_events(run)[0] if e["op"] == verb][-1]["text"]
+    head, path = row.split(" … full text: ")
+    whole = Path(path).read_text()
+    assert f"{kind}: {'x' * 200}" in head and Path(path).parent == run / "notes"
+    assert whole.startswith("x" * 200) and whole.endswith("y" * 200 + "\n")
+    assert "A" * 40 not in row and "A" * 40 not in whole  # hidden in the file as on the row
+
+
+@pytest.mark.parametrize("verb", ["put", "done"])
+def test_a_long_put_or_done_note_keeps_its_full_text_in_a_file(run, monkeypatch, verb):
+    monkeypatch.setattr(board, "pr_facts", lambda number, cwd, repo: {"head": "abc123"})
+    b(run, "add", "work", "--class", "research", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent1")
+    text = "x" * 200 + f" sk-ant-api03-{'A' * 40} " + "y" * 200
+    argv = ["put", "T1", text, "--pr", "7"] if verb == "put" else ["done", "T1", text]
+    assert b(run, *argv, "--seat", "agent1") == 0
+    row = [e for e in board.read_events(run)[0] if e["op"] in ("note", "put", "done") and e.get("text")][-1]["text"]
+    head, path = row.split(" … full text: ")
+    whole = Path(path).read_text()
+    assert head.startswith("x" * 200) and Path(path).parent == run / "notes"
+    assert whole.startswith("x" * 200) and whole.endswith("y" * 200 + "\n") and "A" * 40 not in whole
 
 
 def test_take_refuses_a_carried_ticket_whose_spec_is_gone(run, tmp_path, monkeypatch, capsys):

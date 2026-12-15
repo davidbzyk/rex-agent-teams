@@ -17,7 +17,8 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
   2. The ping: each `clear` row the orchestrator has not been told, of a PR on one of the run's
      tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
      `pinged` row with the same key is written once the message has gone. One that does not go is
-     sent at the next minute. A PR on no ticket of the run is on the board page only.
+     sent at the next minute. A PR on no ticket of the run is on the board page only, and one whose
+     ticket waits on the user is told once per head.
 
 A read GitHub refuses is asked again at the next minute. One per run; each launcher starts it, and it
 ends when the run's workspace is another run's.
@@ -166,9 +167,15 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
     told = {e.get("key") for e in mine if e["op"] == "pinged"}
     tickets = board.fold(every).values()
     here = os.environ["GH_REPO"].lower()  # a row of another repo waits until that repo is watched again
-    for e in [e for e in mine if e["op"] == "clear" and e.get("repo") == here and e.get("key") not in told]:
+    rows = [e for e in mine if e["op"] == "clear" and e.get("repo") == here]
+    heads = {(e["pr"], e["head"]) for e in rows if e.get("key") in told}  # each PR and head it was told of
+    for e in [e for e in rows if e.get("key") not in told]:
         t = ticket(run, tickets, e["pr"])
         if not t:
+            continue
+        # One ping per head while its ticket waits on the user: one parked PR's rows flapped between a failed
+        # check and `board ready` at one head, 23 pings (2026-12-13). The rows stay on the board page.
+        if t.get("state") == "waiting" and (e["pr"], e["head"]) in heads:
             continue
         who = t["seat"] or t["owner"]
         whose = f"{t['id']}, {who}'s" if who else f"{t['id']}, no seat on it"
@@ -183,6 +190,7 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
         if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
             board.change(run, lambda _, done=done: [done])
+            heads.add((e["pr"], e["head"]))
 
 
 def main(argv: list[str] | None = None) -> int:

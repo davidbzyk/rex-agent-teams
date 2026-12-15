@@ -38,7 +38,7 @@ gh issue view <n> --json body,comments --jq '.body, .comments[].body | scan("htt
     sort -u | while read -r url; do curl -sL -H "Authorization: token $(gh auth token)" -o "${url##*/}" "$url"; done
 ```
 
-A Linear issue: `{{run_dir}}/plans/issues/<ID>.md`, which the orchestrator wrote (if your CLI has the Linear MCP, you may read the issue there too). If the file is missing, ask the orchestrator for it. Confirm it still happens on a fresh `origin/main`. If it is already fixed, stop: report the commit or test that shows it, and `board put <id> --done`.
+A Linear issue: `{{run_dir}}/plans/issues/<ID>.md`, which the orchestrator wrote. If your CLI has the tracker's tools, read the issue and its comments there too; otherwise ask the orchestrator for the comments. If the file is missing, ask the orchestrator for it. Confirm it still happens on a fresh `origin/main`. If it is already fixed, stop: report the commit or test that shows it, and `board put <id> --done`.
 
 ## Stop 1: the plan, before any code
 

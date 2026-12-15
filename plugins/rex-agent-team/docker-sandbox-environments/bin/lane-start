@@ -57,9 +57,24 @@ if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
     rm -r -- "$certs"
 fi
 roster=$(lane-roster "$(jq -r .roster /opt/lane/lane.json)")
-grep -qxF '. ~/.lane-env' /etc/sandbox-persistent.sh || echo '. ~/.lane-env' >> /etc/sandbox-persistent.sh
+# Every shell reads the lane's settings, and one whose HOME has none (a repo's test that sets its own) still starts:
+# the bare line a lane made before this wrote failed that test in the repo's pre-push hook (2026-12-13).
+persist=/etc/sandbox-persistent.sh
+src='if [ -r "$HOME/.lane-env" ]; then . "$HOME/.lane-env"; fi'
+bare=$(printf '. %s/.lane-env' '~')  # the line as those lanes wrote it, with its tilde
+if grep -qxF "$bare" "$persist"; then
+    kept=$(grep -vxF "$bare" "$persist" || true)
+    { [[ -z $kept ]] || printf '%s\n' "$kept"; } > "$persist"
+fi
+grep -qxF "$src" "$persist" || printf '%s\n' "$src" >> "$persist"
 # Linear and whatever else the lane was created with, for every seat's CLI.
 [[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
+# LANE_PLUGIN_REPO: this plugin's repo, where the orchestrator opens the run's agreed plugin changes as a PR.
+if [[ -n ${LANE_PLUGIN_REPO-} && ! -e $HOME/plugin-repo ]]; then
+    plugin=$LANE_PLUGIN_REPO
+    [[ $plugin == *:* ]] || plugin=https://github.com/$plugin.git
+    said=$(git clone -q "$plugin" "$HOME/plugin-repo" 2>&1) || echo "lane-start: no plugin checkout: ${said##*$'\n'}" >&2
+fi
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
 # same name: the page takes comments only at its own port, so the tunnel has to use it at both ends.
 /opt/lane/plugin/server/setup-db
@@ -77,8 +92,12 @@ if [[ -n ${LANE_REVIEW-} ]]; then
     set=$(line="review_command = $(jq -n env.LANE_REVIEW)" awk '/^(# )?review_command = / { print ENVIRON["line"]; next } 1' "$run")
     printf '%s\n' "$set" > "$run"
 fi
-# The orchestrator runs setup_check once, in the repo, before any seat pushes: it says what the repo's pre-push hook lacks.
-set=$(awk '/^setup_check = / { print "setup_check = \"lane-ready --check\""; next } 1' "$run")
+# The orchestrator runs setup_check once, in the repo, before any seat pushes: it says which CLI has no tracker
+# tools and what the repo's pre-push hook lacks, and fails if either finds a gap. A lane made with no MCP
+# servers (LANE_MCP=) has no gateway, and only the hook is checked.
+check="lane-ready --check"
+[[ -z ${MCP_GATEWAY_URL-} ]] || check="lane-mcp --check; m=\$?; $check && [ \$m = 0 ]"
+set=$(c=$check awk '/^setup_check = / { print "setup_check = \"" ENVIRON["c"] "\""; next } 1' "$run")
 printf '%s\n' "$set" > "$run"
 rex server start >/dev/null 2>&1 || true
 # How busy the VM is over the run, kept with its record. It writes its id within milliseconds, long before a save can

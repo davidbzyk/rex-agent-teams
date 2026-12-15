@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1311,9 +1312,35 @@ def test_the_repos_setup_gets_none_of_the_lanes_logins(tmp_path):
     assert "NODE_EXTRA_CA_CERTS=/etc/ca.pem" in seen  # only the logins go
 
 
-def test_a_lane_prepares_its_repo_and_the_run_checks_it(tmp_path):
+def test_a_lane_prepares_its_repo():
     assert '"$ready" ||' in (HERE / "bin" / "lane-repo").read_text()  # the absolute path, resolved before lane-repo changes folder
-    assert 'setup_check = \\"lane-ready --check\\"' in (HERE / "bin" / "lane-start").read_text()
+
+
+def setup_check(tmp_path: Path, gateway: str) -> str:
+    """The setup_check lane-start writes into the run's team.toml, for a lane with or without an MCP gateway."""
+    start = (HERE / "bin/lane-start").read_text().splitlines()
+    first = next(i for i, x in enumerate(start) if x.startswith('check="lane-ready --check"'))
+    run = tmp_path / "team.toml"
+    run.write_text((HERE.parent / "templates/team-run/team.toml").read_text())
+    script = "\n".join([f"run={run}", *start[first : first + 4]])
+    subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "MCP_GATEWAY_URL": gateway}, check=True)
+    return tomllib.loads(run.read_text())["setup_check"]
+
+
+@pytest.mark.parametrize("mcp, ready", [(0, 0), (1, 0), (0, 1)], ids=["both pass", "a CLI lacks the tracker", "the hook lacks a tool"])
+def test_the_runs_setup_check_runs_both_checks_and_fails_on_either(tmp_path, mcp, ready):
+    check = setup_check(tmp_path, "http://gateway")
+    env = fake(tmp_path, **{"lane-mcp": f"echo mcp $* >> {tmp_path}/ran; exit {mcp}", "lane-ready": f"echo ready $* >> {tmp_path}/ran; exit {ready}"})
+    run = subprocess.run(["bash", "-c", check], env=env, capture_output=True, text=True)
+    assert (run.returncode == 0) == (mcp == ready == 0)
+    assert (tmp_path / "ran").read_text() == "mcp --check\nready --check\n"  # each says what it finds, whatever the other did
+
+
+def test_a_lane_made_with_no_mcp_servers_checks_only_the_hook(tmp_path):
+    check = setup_check(tmp_path, "")
+    env = fake(tmp_path, **{"lane-mcp": f"echo mcp $* >> {tmp_path}/ran; exit 1", "lane-ready": f"echo ready $* >> {tmp_path}/ran"})
+    assert subprocess.run(["bash", "-c", check], env=env).returncode == 0
+    assert (tmp_path / "ran").read_text() == "ready --check\n"
 
 
 def test_a_tool_whose_setup_failed_halfway_is_not_ready_because_node_modules_exists(tmp_path):
@@ -1439,3 +1466,86 @@ def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken):
     assert all(GATEWAY in c and " mcp add " in f" {c} " for c in calls)
     assert "--transport http" in next(c for c in calls if c.startswith("grok "))  # whatever Grok's default
     assert ("Antigravity seats have no MCP servers" in run.stderr) == (broken == "agy")
+
+
+BARE = ". %s/.lane-env" % "~"  # the line a lane made before the fix wrote
+
+
+def put_in_shells(persist):
+    """lane-start's step that has every shell read $HOME/.lane-env, run on a stand-in for the sandbox's persistent file."""
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("persist=/etc/sandbox-persistent.sh") : start.index("# Linear and whatever")]
+    run = subprocess.run(["bash", "-c", step.replace("/etc/sandbox-persistent.sh", str(persist))], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+
+
+def test_a_shell_whose_home_has_no_lane_env_still_starts(tmp_path):
+    """A repo's test that starts a shell with its own HOME failed the pre-push hook in every lane (2026-12-13)."""
+    persist = tmp_path / "persistent.sh"
+    persist.touch()
+    put_in_shells(persist)
+    (line,) = persist.read_text().splitlines()
+    (tmp_path / "empty").mkdir()
+    run = subprocess.run(["bash", "-c", line], env={"HOME": str(tmp_path / "empty")}, capture_output=True, text=True)
+    assert (run.returncode, run.stderr) == (0, "")
+    (tmp_path / "lane").mkdir()
+    (tmp_path / "lane/.lane-env").write_text("export X=1\n")
+    run = subprocess.run(["bash", "-c", f'{line}; echo "$X"'], env={"HOME": str(tmp_path / "lane")}, capture_output=True, text=True)
+    assert run.stdout == "1\n"
+
+
+def test_a_lane_made_before_swaps_its_bare_line_for_the_guarded_one(tmp_path):
+    persist = tmp_path / "persistent.sh"
+    persist.write_text(f"export A=1\n{BARE}\nexport B=2\n")
+    for _ in range(2):
+        put_in_shells(persist)
+        lines = persist.read_text().splitlines()
+        assert lines[:2] == ["export A=1", "export B=2"]
+        assert BARE not in lines
+        assert [x for x in lines if "lane-env" in x] == ['if [ -r "$HOME/.lane-env" ]; then . "$HOME/.lane-env"; fi']
+
+
+def mcp_lists(tmp_path, lacking=None):
+    """lane-mcp --check, with each seat CLI's list as it prints one; pi's exits 1, as it does when a server fails."""
+    lists = {c: f"echo 'NAME  TYPE  URL'; echo '{'linear' if c == lacking else 'docker'}  http  {GATEWAY}'" for c in SEAT_CLIS}
+    lists["pi"] += "; exit 1"
+    env = fake(tmp_path, **{c: f'[[ $* == "mcp list" ]] || exit 9; {body}' for c, body in lists.items()})
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"docker": {"type": "http", "url": GATEWAY}}}))
+    return subprocess.run([HERE / "bin/lane-mcp", "--check"], env=env, capture_output=True, text=True)
+
+
+def test_the_setup_check_names_a_cli_whose_seats_have_no_tracker_tools(tmp_path):
+    run = mcp_lists(tmp_path, lacking="grok")
+    assert run.returncode == 1
+    assert (run.stdout, run.stderr) == ("", "lane-mcp: Grok seats have no tracker tools\n")
+
+
+def test_the_setup_check_is_quiet_when_every_cli_has_the_tracker(tmp_path):
+    run = mcp_lists(tmp_path)
+    assert (run.returncode, run.stdout, run.stderr) == (0, "", "")
+
+
+def test_up_hands_lane_start_the_plugins_repo(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=owner/mine\nLANE_PLUGIN_REPO=owner/plugins\n")
+    assert run.returncode == 0, run.stderr
+    (start,) = [c for c in did.split("\n> ") if "lane-start" in c]
+    assert "export LANE_PLUGIN_REPO=owner/plugins\n" in start
+
+
+@pytest.mark.parametrize("git, says", [("exit 0", ""), ("echo 'fatal: repository not found' >&2; exit 128", "lane-start: no plugin checkout: fatal: repository not found\n")])
+def test_lane_start_clones_the_plugins_repo_or_says_why_not(tmp_path, git, says):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("if [[ -n ${LANE_PLUGIN_REPO-}") : start.index("# The team's record is Postgres")]
+    env = fake(tmp_path, git=f'echo "$*" >> {tmp_path}/git; {git}') | {"LANE_PLUGIN_REPO": "owner/plugins"}
+    run = subprocess.run(["bash", "-c", f"set -euo pipefail; {step}echo started"], env=env, capture_output=True, text=True)
+    assert (run.stdout, run.stderr) == ("started\n", says)  # the lane starts either way
+    assert (tmp_path / "git").read_text() == f"clone -q https://github.com/owner/plugins.git {tmp_path}/plugin-repo\n"
+    (tmp_path / "plugin-repo").mkdir(exist_ok=True)
+    subprocess.run(["bash", "-c", step], env=env, check=True)
+    assert len((tmp_path / "git").read_text().splitlines()) == 1  # a checkout already there is kept
+
+
+def test_a_lane_saves_the_plugin_checkouts_unpushed_work_too():
+    """Unpushed plugin changes in ~/plugin-repo were not in the save, so `./lane rm` would drop them."""
+    loop = next(line for line in (HERE / "sync" / "pack.sh").read_text().splitlines() if line.startswith("for repo in"))
+    assert "~/workspace/*/" in loop and "~/plugin-repo/" in loop

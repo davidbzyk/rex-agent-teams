@@ -33,6 +33,7 @@ import team_after
 import team_guard
 import team_start
 import team_stop
+import transcript
 from test_board_rules import b, run, tickets  # noqa: F401  (run is a fixture)
 
 PR_NEEDS = board.pr_needs  # conftest.py stands in for it
@@ -1204,6 +1205,25 @@ def test_the_second_ai_is_sent_no_secret(run, second):
     second(rows=({"message": {"role": "user", "content": got}}, {"message": {"role": "assistant", "content": "ok"}}))
     second()  # and from the part already checked
     assert len(second.asked) == 2 and all("[secret hidden]" in a and KEY[:12] not in a for a in second.asked)
+
+
+def test_the_checkers_own_cut_is_marked_as_its_own(tmp_path):
+    """A full read of 6,657 characters, cut to 700 at each end, was called unread three times (2026-12-13)."""
+    read = "".join(f"line {i:05} of the diff\n" for i in range(300))[:6657]
+    session = tmp_path / "antigravity.jsonl"
+    rows = [{"step_index": 1, "source": "MODEL", "content": "Reading the diff.", "tool_calls": [{"name": "view_file", "args": {"path": "d"}}]},
+            {"step_index": 2, "type": "GENERIC", "content": read}]  # fmt: skip
+    session.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (got,) = [text for entries, _ in transcript.lines(session) for who, text in entries if who == "got"]
+    assert f"[... checker's cut: {6657 - 1400} characters of this entry are left out here; the seat had them whole ...]" in got
+    assert got.startswith(read[:700]) and got.endswith(read[-700:])
+
+
+def test_both_readers_are_told_the_cut_is_their_own():
+    told = transcript.CUT.format(n="n")
+    for prompt in (checker.ASK, checker.DOUBT):
+        assert told in prompt and "never the seat's truncation" in prompt
+        assert "n characters ...]" not in prompt
 
 
 def test_the_orchestrator_is_told_and_never_held(run, second):

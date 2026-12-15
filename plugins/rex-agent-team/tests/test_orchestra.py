@@ -1095,3 +1095,14 @@ def test_a_grok_hook_file_an_earlier_launcher_wrote_is_written_again(tmp_path):
         path.write_text(theirs)  # their own hook beside ours or after it, none, another plugin's, not JSON
         assert "is not this team's" in orchestra.write_hook_files(tmp_path, ["cursor-agent"])[0]
         assert path.read_text() == theirs
+
+
+def test_a_helper_started_from_a_seats_pane_is_no_seat_and_in_no_pane(tmp_path, monkeypatch):
+    """The minder, started from a seat's pane, sent as that pane and was refused every message to that seat."""
+    got = {}
+    monkeypatch.delenv("ORCHESTRA_WATCH", raising=False)
+    for k in ("TEAM_SEAT", "TEAM_RUN", "REX_BLOCK", "CMUX_TUI_TERMINAL_ID"):
+        monkeypatch.setenv(k, "x")
+    monkeypatch.setattr(orchestra.subprocess, "Popen", lambda argv, **kw: got.update(kw["env"]))
+    orchestra.in_background(tmp_path, "minder", "minder.py", "--run", str(tmp_path))
+    assert got and not {"TEAM_SEAT", "TEAM_RUN", "REX_BLOCK", "CMUX_TUI_TERMINAL_ID"} & set(got)
