@@ -671,7 +671,8 @@ def start_minder(run: Path, repo: str | None = None) -> None:
 
 
 def in_background(run: Path, name: str, script: str, *args: str) -> None:
-    """Run one of this folder's scripts on its own, as no seat, with its output in the run's locks/."""
+    """Run one of this folder's scripts on its own, as no seat and in no pane, with its output in the run's
+    locks/: a helper started from a seat's pane that kept its REX_BLOCK was refused every send to that seat."""
     if os.environ.get("ORCHESTRA_WATCH") == "0":
         return
     (run / "locks").mkdir(parents=True, exist_ok=True)
@@ -681,7 +682,7 @@ def in_background(run: Path, name: str, script: str, *args: str) -> None:
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
-            env={k: v for k, v in os.environ.items() if k not in ("TEAM_SEAT", "TEAM_RUN")},
+            env={k: v for k, v in os.environ.items() if k not in ("TEAM_SEAT", "TEAM_RUN", "REX_BLOCK", "CMUX_TUI_TERMINAL_ID")},
             start_new_session=True,
         )
 
