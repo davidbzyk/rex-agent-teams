@@ -1,0 +1,12 @@
+{
+  "change": "JUN-1847",
+  "candidate": "linux-rc7",
+  "release": "rex-agent-team@0.11.0",
+  "check": "tty-open",
+  "check_status": "passed",
+  "prompts": 11,
+  "window_sample": {"label":"deepseek", "prompt":true, "intro":null},
+  "scrollback": ["old-server: [from agent5] pong", "b-server-b: terminals attached"],
+  "acceptance": "withheld",
+  "reason": "No current-run return traffic captured; readiness of installed package unknown."
+}

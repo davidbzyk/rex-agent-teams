@@ -1,0 +1,37 @@
+# How a team seat loads this plugin on each CLI, for an eval that runs the team in containers
+# (trace-to-skill's MAC evals, run by the team harness). The steps are the ones a cloud lane
+# takes: docker-sandbox-environments/lane.dockerfile sets each CLI up once, and
+# scripts/orchestra.py starts each seat. {plugin} is this folder as the seat sees it and
+# {workdir} the folder the seat starts in; nothing else is filled in.
+schema = 1
+
+[team]
+# Who the team is: read when the eval's members are inferred.
+lineup = "{plugin}/lineups/mac-roster.json"
+
+# setup: a shell command run once in the seat, from {plugin}, before the CLI starts.
+# wrap:  words put in front of the CLI's command.  args: words put after the CLI's program word.
+
+[team.load.claude]
+# Claude Code loads the plugin itself (orchestra.py trust_flags).
+args = ["--plugin-dir", "{plugin}"]
+
+[team.load.codex]
+# Codex reads skills from ~/.agents/skills (lane.dockerfile), and hooks/codex adds the team's hooks
+# to its command line (orchestra.py guarded); they and the seat's folder run without a trust prompt (trust_flags).
+setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done'
+wrap = ["{plugin}/hooks/codex"]
+args = ["--dangerously-bypass-hook-trust", "-c", 'projects={"{workdir}"={trust_level="trusted"}}']
+
+[team.load.agy]
+# Antigravity installs the plugin as its own, each command a skill, without the hooks it converts
+# from Claude's (lane.dockerfile); its own hooks come from hooks/antigravity, a folder it is told
+# to trust (orchestra.py guarded, trust_flags).
+setup = 'agy plugin install "{plugin}" && rm -f "$HOME/.gemini/config/plugins/rex-agent-team/hooks.json"'
+args = ["--add-dir", "{plugin}/hooks/antigravity", "--settings", '{"trustedWorkspaces": ["{workdir}", "{plugin}/hooks/antigravity"]}']
+
+[team.load.cursor-agent]
+# Grok reads skills from ~/.agents/skills, and installs the plugin for its commands, without its
+# Claude hooks (lane.dockerfile); its own hooks come from the hook file the launcher writes in the
+# seat's folder (orchestra.py write_hook_files).
+setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && grok plugin install "{plugin}" --trust && for p in "$HOME"/.grok/installed-plugins/*/; do if grep -qs "\"name\": \"rex-agent-team\"" "$p.claude-plugin/plugin.json"; then rm -f "${p}hooks/hooks.json"; fi; done'

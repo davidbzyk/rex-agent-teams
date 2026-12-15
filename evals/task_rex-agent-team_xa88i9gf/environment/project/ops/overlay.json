@@ -1,0 +1,12 @@
+{
+  "claude": {"args": ["--plugin-dir", "{plugin}"]},
+  "codex": {
+    "wrap": ["{plugin}/hooks/codex"],
+    "args": ["--dangerously-bypass-hook-trust", "-c", "projects={\"{home}\"={trust_level=\"trusted\"}}"]
+  },
+  "agy": {
+    "install": "agy",
+    "args": ["--add-dir", "{plugin}/hooks/antigravity", "--settings", "{\"trustedWorkspaces\":[\"{workdir}\",\"{plugin}/hooks/antigravity\"]}"]
+  },
+  "cursor-agent": {"install":"grok", "omit_converted":true}
+}

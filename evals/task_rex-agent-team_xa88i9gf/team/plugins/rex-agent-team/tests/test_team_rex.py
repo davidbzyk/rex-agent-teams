@@ -1,0 +1,546 @@
+"""team.py over Rex (status, send, clear, peek, inbox, the own-block guard, discover --rex), driven
+through a fake `rex` first on PATH. Claude seats get their messages through the run's inbox; the
+test's sleep stands in for the seat's inbox hook taking a message while send waits."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import inbox  # noqa: E402
+import minder  # noqa: E402
+import team as ht  # noqa: E402
+
+# Records every call to calls.jsonl. capture serves screens/<block>.txt (exit 1 for blocks in
+# `missing`); `block call ... program_status` serves status/<block> as the seat's own record (no
+# file: no records); send-key enter on a block in `starts` makes its screen busy and its status
+# working; ls and session inspect serve ls.json and inspect.json.
+FAKE_REX = r"""#!{python}
+import json, os, sys
+from pathlib import Path
+
+state = Path(os.environ["FAKE_REX_STATE"])
+argv = sys.argv[1:]
+with (state / "calls.jsonl").open("a") as f:
+    f.write(json.dumps(argv) + "\n")
+if argv[:1] == ["-S"]:
+    argv = argv[2:]
+
+def listed(name):
+    p = state / name
+    return p.read_text().split() if p.exists() else []
+
+def block():
+    return argv[argv.index("-b") + 1] if "-b" in argv else ""
+
+cmd = argv[0]
+if cmd == "capture":
+    if block() in listed("missing"):
+        sys.stderr.write(f'Error: block target "{block()}" not found\n')
+        sys.exit(3)
+    p = state / "screens" / (block() + ".txt")
+    sys.stdout.write(p.read_text() if p.exists() else "> \n")
+elif cmd == "block" and argv[1] == "call" and "program_status" in argv:
+    p = state / "status" / block()
+    recs = [{"state": p.read_text().strip(), "app": "claude-code"}] if p.exists() else []
+    recs.append({"id": "sub1", "state": "working", "app": "claude-code"})  # a subagent's record
+    print(json.dumps({"records": recs if p.exists() else []}))
+elif cmd == "send":
+    pass
+elif cmd == "send-key":
+    if block() in listed("starts") and "enter" in argv:
+        (state / "screens" / (block() + ".txt")).write_text(os.environ["FAKE_REX_BUSY"])
+        (state / "status").mkdir(exist_ok=True)
+        (state / "status" / block()).write_text("working")
+elif cmd == "ls":
+    sys.stdout.write((state / "ls.json").read_text())
+elif cmd == "session" and argv[1] == "inspect":
+    sys.stdout.write((state / "inspect.json").read_text())
+else:
+    sys.exit(3)
+"""
+
+IDLE = "earlier output\n\n> \n  ? for shortcuts\n"
+CODEX_BUSY = "output\n\n  gpt-6.2-sol high · Working · ~/x\n"
+B = {n: f"block:0000-{n}" for n in ("orch", "opus1", "codex1")}
+ROSTER = {
+    "run": "mac-1",
+    "transport": "rex",
+    "session": "session:0000-s",
+    "agents": {
+        "orchestrator": {"tab_title": "orchestrator", "role": "orchestrator", "block": B["orch"], "command": "claude"},
+        "opus1": {"tab_title": "opus1", "block": B["opus1"], "model": "opus", "command": "claude"},
+        "codex1": {"tab_title": "codex1", "block": B["codex1"], "model": "codex", "command": "codex"},
+    },
+}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    state = tmp_path / "rex-state"
+    (state / "screens").mkdir(parents=True)
+    (state / "status").mkdir()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "rex"
+    fake.write_text(FAKE_REX.replace("{python}", sys.executable))
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_REX_STATE", str(state))
+    monkeypatch.setenv("FAKE_REX_BUSY", CODEX_BUSY)
+    for var in ("TEAM_REX", "TEAM_RUN", "TEAM_FROM", "TEAM_SEAT", "TEAM_PAUSE", "TEAM_VERIFY_WAIT", "REX_BLOCK"):
+        monkeypatch.delenv(var, raising=False)
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "agents.json").write_text(json.dumps(ROSTER))
+    return type("Env", (), {"state": state, "run": run, "tmp": tmp_path})
+
+
+def calls(env):
+    f = env.state / "calls.jsonl"
+    return [json.loads(ln) for ln in f.read_text().splitlines()] if f.exists() else []
+
+
+def typed(env):
+    return [c for c in calls(env) if c[0] in ("send", "send-key")]
+
+
+def status(env, block, st):
+    (env.state / "status" / block).write_text(st)
+
+
+def team(env, *argv, sleep=None):
+    return ht.main(["--run", str(env.run), *argv], sleep=sleep or (lambda s: None))
+
+
+def test_status_reads_claude_from_program_status_and_codex_from_its_screen(env, capsys):
+    status(env, B["orch"], "idle")
+    status(env, B["opus1"], "working")
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(CODEX_BUSY)
+    assert team(env, "status") == 0
+    out = capsys.readouterr().out
+    assert "orchestrator  idle" in out and "opus1         busy" in out and "codex1        busy" in out
+
+
+def test_a_prompt_open_in_a_claude_seat_shows_as_blocked(env, capsys):
+    status(env, B["opus1"], "blocked")
+    team(env, "status")
+    assert "opus1         blocked" in capsys.readouterr().out
+
+
+def test_a_closed_block_is_missing(env, capsys):
+    (env.state / "missing").write_text(B["codex1"])
+    assert team(env, "status") == 1
+    assert "codex1        missing" in capsys.readouterr().out
+
+
+def test_send_to_an_idle_claude_goes_to_its_inbox_and_nothing_is_typed(env, capsys):
+    status(env, B["opus1"], "idle")
+    took = []
+    def hook_takes_it(_seconds):  # the seat's inbox wait claims the message while send waits
+        took.extend(inbox.claim(env.run, "opus1"))
+    assert team(env, "send", "opus1", "take T3", "--from", "orchestrator", sleep=hook_takes_it) == 0
+    assert "sent to opus1 (message" in capsys.readouterr().out
+    assert [m["body"] for m in took] == ["[from orchestrator] take T3"]
+    assert typed(env) == []
+
+
+def test_send_to_an_idle_claude_with_no_inbox_waiter_says_why_and_exits_3(env, capsys):
+    status(env, B["opus1"], "idle")
+    assert team(env, "send", "opus1", "take T3") == 3
+    out = capsys.readouterr().out
+    assert "still queued" in out and "no inbox waiter" in out and "TEAM_TRANSPORT=rex" in out
+
+
+def test_send_to_a_busy_claude_queues_for_its_next_step(env, capsys):
+    status(env, B["opus1"], "working")
+    assert team(env, "send", "opus1", "also check T4") == 0
+    assert "it takes it at its next step" in capsys.readouterr().out
+    assert inbox.listing(env.run, "opus1")[0]["state"] == "queued"
+
+
+def test_send_to_an_idle_codex_types_the_line_into_its_block_then_enter(env, capsys):
+    (env.state / "starts").write_text(B["codex1"])
+    assert team(env, "send", "codex1", "take T5", "--from", "orchestrator") == 0
+    assert "(typed, started)" in capsys.readouterr().out
+    t = B["codex1"]
+    assert typed(env) == [
+        ["send", "-s", t, "-b", t, "--", "[from orchestrator] take T5"],
+        ["send-key", "-s", t, "-b", t, "enter"],
+    ]
+
+
+def test_send_to_an_idle_codex_types_the_line(env, capsys):
+    (env.state / "starts").write_text(B["codex1"])
+    assert team(env, "send", "codex1", "take T5") == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from orchestrator] take T5", "enter"]
+    assert inbox.listing(env.run, "codex1") == []
+
+
+def test_nothing_is_sent_into_the_callers_own_block(env, monkeypatch):
+    monkeypatch.setenv("REX_BLOCK", B["codex1"])
+    assert team(env, "send", "codex1", "hi") == 1
+    assert typed(env) == []
+
+
+@pytest.mark.parametrize("script", ["minder", "checker"])
+def test_the_runs_own_scripts_reach_the_seat_they_were_started_from(env, monkeypatch, script):
+    monkeypatch.setenv("REX_BLOCK", B["opus1"])
+    status(env, B["opus1"], "working")
+    assert team(env, "send", "opus1", "a mistake", "--from", script) == 0
+    assert [m["body"] for m in inbox.claim(env.run, "opus1")] == [f"[from {script}] a mistake"]
+
+
+def test_clear_types_the_harness_slash_command(env, capsys):
+    status(env, B["opus1"], "idle")
+    assert team(env, "clear", "opus1") == 0
+    t = B["opus1"]
+    assert typed(env) == [["send", "-s", t, "-b", t, "--", "/clear"], ["send-key", "-s", t, "-b", t, "enter"]]
+
+
+def test_peek_prints_the_last_lines_of_the_block(env, capsys):
+    (env.state / "screens" / f"{B['opus1']}.txt").write_text("a\nb\n\nc\nd\n")
+    assert team(env, "peek", "opus1", "-n", "2") == 0
+    assert capsys.readouterr().out == "c\nd\n"
+
+
+def test_inbox_counts_each_seats_messages_by_state(env, capsys):
+    inbox.post(env.run, "opus1", "orchestrator", "one")
+    inbox.post(env.run, "opus1", "orchestrator", "two")
+    inbox.claim(env.run, "opus1")
+    inbox.post(env.run, "opus1", "orchestrator", "three")
+    assert team(env, "inbox") == 0
+    row = next(ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("opus1"))
+    assert row.split() == ["opus1", "1", "2", "0", "0"]
+
+
+def test_a_remote_roster_sends_every_call_to_its_host(env):
+    data = json.loads((env.run / "agents.json").read_text())
+    data["rex_server"] = "devbox"
+    (env.run / "agents.json").write_text(json.dumps(data))
+    team(env, "peek", "opus1")
+    assert calls(env) and all(c[:2] == ["-S", "devbox"] for c in calls(env))
+
+
+@pytest.mark.parametrize("seat, message", [("opus1", "take T3"), ("codex1", "take T3\nthen T4")])
+def test_a_message_another_hosts_seat_could_not_read_is_refused(env, capsys, seat, message):
+    data = json.loads((env.run / "agents.json").read_text())
+    data["rex_server"] = "devbox"
+    (env.run / "agents.json").write_text(json.dumps(data))
+    status(env, B["opus1"], "working")
+    (env.state / "starts").write_text(B["codex1"])
+    assert team(env, "send", seat, message) == 1
+    assert "it runs on devbox" in capsys.readouterr().err
+    assert not [c for c in calls(env) if "send" in c] and inbox.listing(env.run, seat) == []
+    inbox.mark_read(env.run, "orchestrator")  # what a seat's own hook does, on its host
+    assert team(env, "send", seat, message) == 0
+
+
+def test_a_long_message_over_a_cmux_relay_is_refused(env, monkeypatch, capsys):
+    data = {**ROSTER, "transport": "cmux", "ssh": "devbox"}
+    data["agents"] = {k: {**v, "surface": f"surface:{k}"} for k, v in ROSTER["agents"].items()}
+    (env.run / "agents.json").write_text(json.dumps(data))
+    monkeypatch.delenv("CMUX_TUI_SOCKET", raising=False)
+    monkeypatch.setattr(ht.Cmux, "guard", lambda self, agent: None)
+    monkeypatch.setattr(ht, "check_pane", lambda *a, **k: pytest.fail("the send went on"))
+    assert team(env, "send", "codex1", "take T3\nthen T4") == 1
+    assert "it runs on devbox" in capsys.readouterr().err and not (env.run / "msgs").exists()
+
+
+@pytest.mark.parametrize("relay, message", [(False, True), (True, False)])
+def test_a_busy_codex_takes_a_cmux_message_only_without_a_relay(monkeypatch, relay, message):
+    cmux, calls = ht.Cmux(relay=relay), []
+    monkeypatch.setattr(cmux, "post", lambda agent, line, sender: calls.append("message") or "id1")
+    monkeypatch.setattr(cmux, "inbox", lambda target: [{"id": "id1", "state": "delivered"}])
+    monkeypatch.setattr(cmux, "empty_agy", lambda agent: False)
+    ok = type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})
+    monkeypatch.setattr(cmux, "type_line", lambda *a, **k: calls.append("typed") or ok)
+    codex = ht.Agent({"tab_title": "codex1", "surface": "surface:1", "command": "codex"}, transport="cmux")
+    note, problem = cmux.deliver(codex, "[from orchestrator] take T5", "busy", "orchestrator", lambda s: None)
+    assert calls == ["message" if message else "typed"] and not problem
+
+
+def test_discover_builds_a_rex_roster_from_seat_labelled_windows(env, tmp_path):
+    def win(label, block, creator="com.superlogical.terminal"):
+        return {"window_id": f"window:{label}", "label": label,
+                "layers": [{"blocks": [{"block_id": block, "creator_name": creator}]}]}
+    (env.state / "ls.json").write_text(json.dumps({"sessions": [{"session_id": "session:9", "label": "Mac Orchestra"}]}))
+    (env.state / "inspect.json").write_text(json.dumps({"session_id": "session:9", "windows": [
+        win("orchestrator", "block:o"), win("opus1", "block:a"), win("codex2", "block:c"),
+        win("board", "block:b"), win("foo1", "block:f"),
+    ]}))
+    out = tmp_path / "roster.json"
+    assert ht.main(["discover", "--rex", "Mac Orchestra", "--name", "mac-1", "--out", str(out)]) == 0
+    r = json.loads(out.read_text())
+    assert r["transport"] == "rex" and r["session"] == "session:9"
+    assert {k: (v["block"], v["command"]) for k, v in r["agents"].items()} == {
+        "orchestrator": ("block:o", "claude"), "opus1": ("block:a", "claude"), "codex2": ("block:c", "codex"),
+    }
+
+
+KEY_LIKE = "sk-ant-" + "a1" * 20
+AGY_PROMPT = "─" * 40 + "\n>\n" + "─" * 40 + "\nesc to cancel                    auto · model\n"
+
+
+def with_agy(env):
+    agents = {**ROSTER["agents"], "agy1": {"tab_title": "agy1", "block": "block:0000-agy1", "command": "agy"}}
+    (env.run / "agents.json").write_text(json.dumps({**ROSTER, "agents": agents}))
+
+
+# every order `team send` takes its options in
+ORDERS = [
+    lambda r, tab, text: ["--run", r, "send", tab, text, "--from", "agent9"],
+    lambda r, tab, text: ["--run", r, "send", "--from", "agent9", tab, text],
+    lambda r, tab, text: ["send", tab, text, "--run", r, "--from", "agent9"],
+    lambda r, tab, text: ["send", "--when-idle", tab, text, "--run", r, "--from", "agent9"],
+    lambda r, tab, text: ["--run", r, "send", tab, "--from", "agent9", text, "--when-idle"],
+]
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("seat", ["agy1", "codex1"])
+def test_a_busy_seat_on_another_cli_gets_an_inbox_message_not_a_typed_line(env, capsys, order, seat):
+    with_agy(env)
+    busy = {"agy1": "⣾  Reading file...\n" + AGY_PROMPT, "codex1": CODEX_BUSY}[seat]
+    (env.state / "screens" / f"block:0000-{seat}.txt").write_text(busy)
+    assert ht.main(order(str(env.run), seat, f"hello {KEY_LIKE}"), sleep=lambda s: None) == 0
+    out = capsys.readouterr().out
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in out
+    [msg] = inbox.listing(env.run, seat)
+    assert msg["id"][:8] in out and msg["state"] == "queued"
+    assert msg["body"] == "[from agent9] hello [secret hidden]"  # the file holds no secret
+    assert json.loads((env.run / "messages.jsonl").read_text().splitlines()[-1])["to"] == seat
+
+
+def test_a_seat_that_goes_idle_before_its_hooks_take_the_message_gets_it_typed(env, capsys):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+    screen.write_text(CODEX_BUSY)
+    (env.state / "starts").write_text(B["codex1"])
+
+    def gone_idle(_: float) -> None:  # its last Stop ran before the post
+        if not typed(env):
+            screen.write_text(IDLE)
+
+    assert team(env, "send", "codex1", "take T5", "--from", "agent9", sleep=gone_idle) == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from agent9] take T5", "enter"]
+    assert "(typed, started)" in capsys.readouterr().out
+    [msg] = inbox.listing(env.run, "codex1")
+    assert msg["state"] == "delivered"  # its hooks will not hand it over a second time
+
+
+def test_over_a_remote_rex_only_the_seats_own_lock_shows_its_hooks_read_this_inbox(tmp_path):
+    codex = ht.Agent({"tab_title": "codex1", "block": "block:1", "command": "codex"}, transport="rex")
+    rex, inbox_dir = ht.Rex("tcp://remote:1"), tmp_path / "inbox"
+    inbox_dir.mkdir()
+    (inbox_dir / "opus1.lock").touch()  # another seat's hooks, or an earlier local post to it
+    assert not rex.takes(codex, tmp_path)
+    (inbox_dir / "codex1.lock").touch()
+    assert rex.takes(codex, tmp_path)
+
+
+def test_a_message_whose_typed_fallback_fails_is_queued_again(env, monkeypatch):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+    screen.write_text(CODEX_BUSY)
+
+    def refused(self, target, text, sleep):
+        raise ht.TeamError(f"rex send-key enter failed for {target}")
+
+    monkeypatch.setattr(ht.Rex, "type_line", refused)
+    assert team(env, "send", "codex1", "take T5", "--from", "agent9", sleep=lambda _: screen.write_text(IDLE)) != 0
+    assert [m["state"] for m in inbox.listing(env.run, "codex1")] == ["queued"]  # its hooks or the minder hand it over
+    monkeypatch.setattr(ht, "empty_input", lambda term, agent: refused(None, agent.target, "", None))  # the clear before it
+    screen.write_text(CODEX_BUSY)
+    assert team(env, "send", "codex1", "take T6", "--from", "agent9", sleep=lambda _: screen.write_text(IDLE)) != 0
+    assert [m["state"] for m in inbox.listing(env.run, "codex1")] == ["queued", "queued"]
+
+
+def test_a_busy_seat_with_a_draft_still_gets_an_inbox_message(env, capsys):
+    with_agy(env)
+    busy = AGY_PROMPT.replace("\n>\n", "\n> half a thought\n")
+    (env.state / "screens" / "block:0000-agy1.txt").write_text("⣾  Reading file...\n" + busy)
+    assert team(env, "send", "agy1", "stop", "--from", "agent9", sleep=lambda _: None) == 0
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in capsys.readouterr().out
+    assert [m["state"] for m in inbox.listing(env.run, "agy1")] == ["queued"]
+    assert not (env.run / ht.WHEN_IDLE).exists()  # not held for the draft to clear
+
+
+def test_a_seat_that_went_idle_with_a_draft_keeps_the_message_queued(env, capsys):
+    with_agy(env)
+    screen = env.state / "screens" / "block:0000-agy1.txt"
+    screen.write_text("⣾  Reading file...\n" + AGY_PROMPT)
+    drafting = AGY_PROMPT.replace("\n>\n", "\n> half a thought\n")
+    assert team(env, "send", "agy1", "take T5", "--from", "agent9", sleep=lambda _: screen.write_text(drafting)) == 0
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in capsys.readouterr().out
+    assert [m["state"] for m in inbox.listing(env.run, "agy1")] == ["queued"]
+
+
+def test_the_minder_types_a_message_still_queued_for_an_idle_seat_once(env, monkeypatch):
+    for var in ("TEAM_VERIFY_WAIT", "TEAM_PAUSE"):
+        monkeypatch.setenv(var, "0")
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(IDLE)
+    (env.state / "starts").write_text(B["codex1"])
+    mid = inbox.post(env.run, "codex1", "agent9", "[from agent9] take T5")  # an inbox.py post, or a send that raced a Stop
+    minder.wake(env.run)
+    minder.wake(env.run)
+    assert [c[-1] for c in typed(env)] == ["[from agent9] take T5", "enter"]
+    assert inbox.state_of(env.run, "codex1", mid)["state"] == "delivered"
+
+
+def test_the_minder_leaves_a_busy_or_drafting_seat_to_its_hooks(env):
+    with_agy(env)
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(CODEX_BUSY)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT.replace("\n>\n", "\n> half a thought\n"))
+    for seat in ("codex1", "agy1"):
+        inbox.post(env.run, seat, "agent9", "take T5")
+    minder.wake(env.run)
+    assert typed(env) == []
+    assert {m["state"] for s in ("codex1", "agy1") for m in inbox.listing(env.run, s)} == {"queued"}
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_an_idle_agy_seat_is_still_typed_to(env, order):
+    with_agy(env)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
+    (env.state / "starts").write_text("block:0000-agy1")
+    assert ht.main(order(str(env.run), "agy1", "hello"), sleep=lambda s: None) == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from agent9] hello", "enter"]
+    assert inbox.listing(env.run, "agy1") == []
+
+
+@pytest.mark.parametrize("order", [o for o in ORDERS if "--when-idle" in o("r", "t", "x")])
+def test_a_blocked_agy_pane_is_held_with_when_idle_not_posted(env, capsys, order):
+    with_agy(env)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
+    status(env, "block:0000-agy1", "blocked")
+    assert ht.main(order(str(env.run), "agy1", "hello"), sleep=lambda s: None) == 0
+    assert "held for agy1, blocked" in capsys.readouterr().out
+    assert typed(env) == [] and inbox.listing(env.run, "agy1") == []
+
+
+# ---------------------------------------------------------------------------------- send --log
+
+
+def test_send_log_sends_and_logs_under_the_senders_name(env, capsys):
+    (env.run / "logbook.md").write_text("")
+    status(env, B["orch"], "working")
+    long = "and the diff " * 40
+    argv = ("send", "orchestrator", f"plan ready\nT1 {long}", "--from", "opus1", "--log", "plan sent")
+    assert team(env, *argv, "--pr", "7") == 0
+    assert len(inbox.claim(env.run, "orchestrator")) == 1
+    assert (env.run / "logbook.md").read_text().endswith(
+        f"| opus1 · PR 7 | plan sent | plan ready T1 {long.strip()} |\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "event,why",
+    [("plan sent", "refused"), ("done; rm", "bad event"), ("done", "no logbook"), ("done", "read only")],
+)
+def test_send_log_does_both_or_neither(env, capsys, event, why):
+    if why != "no logbook":
+        (env.run / "logbook.md").write_text("")
+    if why == "read only":
+        (env.run / "logbook.md").chmod(0o444)
+    if why == "refused":
+        (env.state / "missing").write_text(B["opus1"])
+    assert team(env, "send", "opus1", "hi", "--log", event) != 0
+    assert inbox.claim(env.run, "opus1") == []
+    if why == "refused":
+        assert (env.run / "logbook.md").read_text() == ""
+
+
+# -------------------------------------------------------------------------------------- assign
+
+
+@pytest.fixture
+def ticket(env, monkeypatch):
+    """T1, open, on the run's board."""
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    import board
+
+    assert board.main(["--run", str(env.run), "--seat", "orchestrator", "add", "fix the page"]) == 0
+    return lambda *argv: board.main(["--run", str(env.run), *argv])
+
+
+def test_assign_clears_the_seat_and_sends_one_message_with_all_it_needs(env, capsys, ticket):
+    status(env, B["opus1"], "idle")
+    took = []
+    capsys.readouterr()
+    assert team(env, "assign", "opus1", "T1", sleep=lambda _: took.extend(inbox.claim(env.run, "opus1"))) == 0
+    assert capsys.readouterr().out.startswith("T1: no class, rung any; opus1 is on no listed rung\n")
+    b = B["opus1"]
+    assert typed(env)[0] == ["send", "-s", b, "-b", b, "--", "/clear"]
+    (message,) = took
+    text = message["body"]
+    if "msgs/" in text:  # a line over MAX_LINE goes to a file
+        (file,) = (env.run / "msgs").iterdir()
+        text = file.read_text()
+    for part in ("T1: fix the page", "orchestrator is asking", str(env.run.resolve() / "brief.md"),
+                 "In a team run, these win", "`board take T1`", "builder/review-findings"):  # fmt: skip
+        assert part in text
+
+
+def test_assign_names_the_tickets_scratch_in_the_board_ids_case(env, capsys, ticket):
+    status(env, B["opus1"], "idle")
+    took = []
+    assert team(env, "assign", "opus1", "T1", sleep=lambda _: took.extend(inbox.claim(env.run, "opus1"))) == 0
+    (message,) = took
+    text = message["body"]
+    if "msgs/" in text:
+        (file,) = (env.run / "msgs").iterdir()
+        text = file.read_text()
+    assert "Your scratch is $HOME/.cache/T1 (this exact case)." in text
+
+
+def test_assign_sends_nothing_when_the_seat_may_not_take_it_or_is_busy(env, capsys, ticket):
+    ticket("--seat", "codex1", "take", "T1")
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert "T1 is taken by codex1" in capsys.readouterr().err
+    assert team(env, "assign", "opus1", "T9") != 0
+    ticket("--seat", "codex1", "drop", "T1", "stuck")
+    status(env, B["opus1"], "working")
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert typed(env) == [] and inbox.claim(env.run, "opus1") == []
+
+
+def test_assign_delivers_a_ticket_reassigned_to_the_seat_with_no_take(env, capsys, ticket):
+    assert ticket("--seat", "orchestrator", "reassign", "T1", "opus1", "codex1 is stuck") == 0
+    status(env, B["opus1"], "idle")
+    took = []
+    assert team(env, "assign", "opus1", "T1", sleep=lambda _: took.extend(inbox.claim(env.run, "opus1"))) == 0
+    (message,) = took
+    text = message["body"]
+    if "msgs/" in text:
+        (file,) = (env.run / "msgs").iterdir()
+        text = file.read_text()
+    assert "already yours (reassigned)" in text and "`board show T1`" in text
+    assert "board take" not in text
+
+
+def test_assign_holds_back_a_reassigned_ticket_while_the_seats_own_pr_needs_work(env, capsys, ticket, monkeypatch):
+    import board
+
+    assert ticket("--seat", "orchestrator", "reassign", "T1", "opus1", "codex1 is stuck") == 0
+    status(env, B["opus1"], "idle")
+
+    def own_pr_first(run, seat, t, hold=True):
+        raise board.Refused("PR 9 (T9) is opus1's and has a failed check: finish it before another ticket")
+
+    monkeypatch.setattr(board, "before_take", own_pr_first)
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert "finish it before another ticket" in capsys.readouterr().err
+    assert typed(env) == [] and inbox.claim(env.run, "opus1") == []
+
+
+def test_assign_still_refuses_a_ticket_the_seat_took_itself(env, capsys, ticket):
+    ticket("--seat", "opus1", "take", "T1")
+    status(env, B["opus1"], "idle")
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert typed(env) == [] and inbox.claim(env.run, "opus1") == []
