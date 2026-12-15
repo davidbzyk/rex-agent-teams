@@ -109,14 +109,23 @@ note() (  # <lane> <vm id> [gone]: the lane's row written, or with gone, removed
 # The lane's Postgres record, copied into this Mac's Postgres (database LANE_DB, default lanes) and kept there.
 db=${LANE_DB:-lanes}
 setup() { createdb "$db" 2>/dev/null || true; psql -Xq -v ON_ERROR_STOP=1 -d "$db" -f "$here/sync/setup.sql" 2>&1 >/dev/null | { grep -v NOTICE || true; }; }
+# About 1 in 25 ssh connections to a lane fail before they connect: Docker's sbx makes each one's certificate as it
+# opens, and ssh then reports "identity_sign: private key ... contents do not match public" (2026-12-15). ssh exits
+# 255 for that and for no connection at all, so a save or a copy tries again that many more times, 3 seconds apart.
+tries=4
 copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
-    local have
+    local have try st
     have=$(seen "$2") || return
     [[ ${3-} != all ]] || have=0
-    { printf "\\\\set have '%s'\n" "$have"; cat "$here/sync/lane.sql"; } |
-        ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$2@sbx_cloud" \
-            'psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f -' |
-        psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql"
+    for ((try = 0; ; try++)); do
+        { printf "\\\\set have '%s'\n" "$have"; cat "$here/sync/lane.sql"; } |
+            ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$2@sbx_cloud" \
+                'psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f -' |
+            psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql" && return 0
+        st=("${PIPESTATUS[@]}")
+        ((st[1] == 255 && try < tries)) || return 1  # mac.sql only adds and updates, so a copy cut short is safe to repeat
+        sleep 3
+    done
 }
 # How a lane ends: its orchestrator runs lane-done, follow sees that in the record, and this saves the lane and deletes it.
 saved=${LANE_SAVED:-$HOME/.local/share/rex-lanes}
@@ -143,8 +152,14 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         echo "$lane is saved already, in $dir"
     else
         mkdir -p "$saved" && part=$(mktemp -d "$saved/.unchecked-$vm.XXXXXX") && cd "$part" || keep "could not make a folder in $saved"
-        ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$vm@sbx_cloud" bash -s <"$here/sync/pack.sh" |
-            tar -xz || keep "its session logs could not be copied"
+        for ((try = 0; ; try++)); do
+            ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$vm@sbx_cloud" bash -s <"$here/sync/pack.sh" |
+                tar -xz && break
+            st=("${PIPESTATUS[@]}")
+            # Again only when nothing came, so no try mixes its files with another's; pack.sh may run twice.
+            ((st[0] == 255 && try < tries)) && [[ -z $(ls -A) ]] || keep "its session logs could not be copied"
+            sleep 3
+        done
         [[ -z $(find . ! -type f ! -type d) ]] || keep "its copy holds something other than files"
         # Not shasum -c, which would open any path on this Mac that the lane put in the list.
         diff <(LC_ALL=C sort lane-saved/files.sha256) <(find . -type f ! -path ./lane-saved/files.sha256 -print0 |
