@@ -175,6 +175,25 @@ def test_a_bad_copy_never_deletes_the_lane(tmp_path, tgz, ssh_exit):
     assert not list((tmp_path / "saved").iterdir())  # a copy that did not pass is not kept, as a save tried again makes another
 
 
+def test_a_save_tries_again_when_ssh_does_not_connect(tmp_path):
+    # Every other connection fails before it connects, as Docker's certificate does now and then: the copy of the
+    # session logs and the copy of the record each fail once, then go through.
+    tries = tmp_path / "tries"
+    ssh = (f"t=$(cat {tries} 2>/dev/null); printf x >> {tries}; cat >/dev/null; "
+           f'(( ${{#t}} % 2 )) || {{ echo "identity_sign: private key does not match" >&2; exit 255; }}; '
+           f'[[ $* != *"bash -s" ]] || cat {tmp_path}/tgz')  # fmt: skip
+    deleted, run = end(tmp_path, copy_of(GOOD), ssh=ssh, sleep="")
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    assert len(tries.read_text()) == 4
+
+
+def test_a_save_stops_trying_when_ssh_never_connects(tmp_path):
+    deleted, run = end(tmp_path, b"", ssh=f'printf x >> {tmp_path}/tries; exit 255', sleep="")
+    assert not deleted
+    assert "its session logs could not be copied" in run.stderr
+    assert len((tmp_path / "tries").read_text()) == 5
+
+
 def test_the_board_is_closed_while_docker_does_not_answer(tmp_path):
     lane_in(tmp_path)
     log, calls = tmp_path / "log", tmp_path / "calls"
