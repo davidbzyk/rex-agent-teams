@@ -259,5 +259,10 @@ def test_a_pr_waiting_on_the_user_is_pinged_once_per_head(monkeypatch, tmp_path)
     assert sum("(T1," in s for s in sent) == 1  # waiting: told once at this head
     assert sum("(T2," in s for s in sent) == 4  # taken: told of each row
     assert len([e for e in log if e["op"] == "clear" and e["pr"] == 7]) == 4  # every row still on the board page
+    tickets[7]["state"] = "taken"
+    pr_queue.ping(tmp_path, [])
+    pr_queue.ping(tmp_path, [])
+    assert sum("(T1," in s for s in sent) == 2  # unparked: told once where it stands, not each row skipped while it waited
+    tickets[7]["state"] = "waiting"
     flap("b" * 40, "clean")
-    assert sum("(T1," in s for s in sent) == 2  # a new head is news
+    assert sum("(T1," in s for s in sent) == 3  # a new head is news

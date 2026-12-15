@@ -14,8 +14,8 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
-  2. The ping: each `clear` row the orchestrator has not been told, of a PR on one of the run's
-     tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
+  2. The ping: each PR's newest `clear` row the orchestrator has not been told, of a PR on one of the
+     run's tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
      `pinged` row with the same key is written once the message has gone. One that does not go is
      sent at the next minute. A PR on no ticket of the run is on the board page only, and one whose
      ticket waits on the user is told once per head.
@@ -160,8 +160,8 @@ def ticket(run: Path, tickets: Any, number: int) -> dict[str, Any] | None:
 
 
 def ping(run: Path, prs: list[dict[str, Any]]) -> None:
-    """Step 2: tell the orchestrator each clear row it has not been told about a PR on one of the
-    run's tickets. Any other PR is on the board page only: it is not the run's work. Its row is read
+    """Step 2: tell the orchestrator each PR's newest clear row it has not been told, of a PR on one
+    of the run's tickets. Any other PR is on the board page only: it is not the run's work. Its row is read
     again each minute, so it is told once a ticket names that PR."""
     every, mine = ours(run)
     told = {e.get("key") for e in mine if e["op"] == "pinged"}
@@ -169,7 +169,8 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
     here = os.environ["GH_REPO"].lower()  # a row of another repo waits until that repo is watched again
     rows = [e for e in mine if e["op"] == "clear" and e.get("repo") == here]
     heads = {(e["pr"], e["head"]) for e in rows if e.get("key") in told}  # each PR and head it was told of
-    for e in [e for e in rows if e.get("key") not in told]:
+    latest = {e["pr"]: e for e in rows}  # an older row untold is a state already past: only the newest is news
+    for e in [e for e in latest.values() if e.get("key") not in told]:
         t = ticket(run, tickets, e["pr"])
         if not t:
             continue

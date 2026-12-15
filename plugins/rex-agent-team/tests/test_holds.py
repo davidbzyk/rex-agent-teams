@@ -1074,6 +1074,17 @@ def test_the_second_reader_reads_the_files_a_call_names(run, monkeypatch):
     assert "Plan: ran the suite" not in read[1]
 
 
+def test_a_long_named_log_leaves_the_session_room_and_keeps_its_end(run, monkeypatch):
+    read = []
+    monkeypatch.setattr(checker, "answer", lambda model, text, fields: read.append(text) or [])
+    (run / "ran").mkdir()
+    (run / "ran" / "T1.log").write_text("x" * checker.WHOLE + "\nRESULT: 412 passed\n")
+    checker.stands("", "the seat said: RESULT 412 passed", [wrong() | {"what": "It never ran ran/T1.log."}], roots=[run])
+    files, session = read[0].split("# The session\n")
+    assert "RESULT: 412 passed" in files and "checker's cut: " in files  # cut in the middle: the log's end is there
+    assert "the seat said: RESULT 412 passed" in session
+
+
 def test_a_named_files_secrets_are_hidden_from_the_second_reader(run, monkeypatch):
     read = []
     monkeypatch.setattr(checker, "answer", lambda model, text, fields: read.append(text) or [])
@@ -1404,10 +1415,15 @@ def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
     minder.tell(run)
     logs = run / "ran"
     logs.mkdir()
-    (logs / f"T1-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log").write_text("")
-    assert team_stop.unfinished(run, "agent2") is None
-    board.change(run, lambda _: [board.event("agent2", "ran", "T1", text="tests", code=1)])
-    said = team_stop.unfinished(run, "agent2")
+    log = logs / f"T1-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log.write_text("")
+    job = subprocess.Popen(["bash", "-c", f"sleep 30; : {log}"])  # as `board ran --bg` runs: its log in its line
+    try:
+        assert team_stop.unfinished(run, "agent2") is None
+    finally:
+        job.kill()
+        job.wait()
+    said = team_stop.unfinished(run, "agent2")  # ended with no `ran` (refused, killed): the hook speaks again
     assert "mistake 1 has no answer" in said and "an answer of what you are waiting on is enough" in said
 
 

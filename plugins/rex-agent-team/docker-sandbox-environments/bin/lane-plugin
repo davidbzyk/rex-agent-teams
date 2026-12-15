@@ -6,7 +6,8 @@ set -uo pipefail
 repo=$(jq -r '.plugin_repo // empty' "${1:-/opt/lane/lane.json}") || repo=
 [[ -n $repo ]] || exit 0
 err=$(mktemp)
-if dir=$(lane-repo "$repo" 2>"$err"); then
+# LANE_SETUP=: so the project's own setup (LANE_SETUP, local/bin/lane-setup) is not run in the plugin's clone.
+if dir=$(LANE_SETUP=: lane-repo "$repo" 2>"$err"); then
     printf 'export LANE_PLUGIN_CHECKOUT=%q\n' "$dir"
 else
     echo "lane-start: no clone of the plugin repo $repo: $(grep . "$err" | tail -n 1); the wind-down puts the plugin changes in its handoff" >&2

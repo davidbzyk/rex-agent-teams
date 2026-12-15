@@ -1549,13 +1549,14 @@ def test_build_with_no_origin_records_no_plugin_repo(tmp_path):
 
 @pytest.mark.parametrize("clones", [True, False], ids=["cloned", "clone failed"])
 def test_lane_plugin_hands_seats_the_plugin_clone_or_says_why_not(tmp_path, clones):
-    repo = 'echo "Cloning into x..." >&2; echo "$HOME/workspace/plugin"' if clones else 'echo "lane-repo: no GitHub access in this lane" >&2; exit 1'
+    repo = f'echo "$LANE_SETUP" > {tmp_path}/setup; echo "Cloning into x..." >&2; echo "$HOME/workspace/plugin"' if clones else 'echo "lane-repo: no GitHub access in this lane" >&2; exit 1'
     env = fake(tmp_path, **{"lane-repo": repo})
     (tmp_path / "lane.json").write_text('{"plugin_repo": "https://example.com/o/plugin.git"}')
     run = subprocess.run([HERE / "bin/lane-plugin", tmp_path / "lane.json"], env=env, capture_output=True, text=True)
     assert run.returncode == 0  # lane-start goes on to start the team either way
     if clones:
         assert run.stdout == f"export LANE_PLUGIN_CHECKOUT={tmp_path}/workspace/plugin\n" and run.stderr == ""
+        assert (tmp_path / "setup").read_text() == ":\n"  # the project's own setup is not run in the plugin's clone
     else:
         assert run.stdout == ""
         assert run.stderr == ("lane-start: no clone of the plugin repo https://example.com/o/plugin.git: lane-repo: no GitHub"

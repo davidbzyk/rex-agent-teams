@@ -48,26 +48,16 @@ def when(ts: object) -> datetime | None:
         return None
 
 
-def running(run: Path, mine: set[str], events: list[dict]) -> bool:
-    """Whether a `board ran --bg` on one of `mine` has no `ran` recorded since it started, or a `board bg`
-    on one of them, which records none, still runs: a process still writes its log."""
+def running(run: Path, mine: set[str]) -> bool:
+    """Whether a `board ran --bg` or `board bg` on one of `mine` still runs: a process still writes its log.
+    A job that ended with no `ran` recorded (refused, killed) holds nothing back."""
     jobs = None
     for log in (run / "ran").glob("*.log"):
-        tid, _, stamp = log.stem.rpartition("-")
-        try:
-            began = datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=UTC, microsecond=0)
-        except ValueError:
-            continue
-        if tid.endswith("-bg"):
-            if tid.removesuffix("-bg") in mine:
-                jobs = jobs if jobs is not None else processes()
-                if str(log) in jobs:
-                    return True
-            continue
-        if tid in mine and not any(
-            e["op"] == "ran" and str(e["id"]) == tid and (at := when(e.get("ts"))) and at >= began for e in events
-        ):
-            return True
+        tid = log.stem.rpartition("-")[0].removesuffix("-bg")
+        if tid in mine:
+            jobs = jobs if jobs is not None else processes()
+            if str(log) in jobs:
+                return True
     return False
 
 
@@ -90,7 +80,7 @@ def unfinished(run: Path, seat: str) -> str | None:
         for e in events
         if e["op"] == "told" and e["for_seat"] == seat
     }
-    waiting = running(run, {t["id"] for t in tickets.values() if (t["seat"] or t["owner"]) == seat}, events)
+    waiting = running(run, {t["id"] for t in tickets.values() if (t["seat"] or t["owner"]) == seat})
 
     def fresh(m: dict) -> bool:
         at = told.get((m.get("run_id"), m["n"]))
@@ -109,7 +99,7 @@ def unfinished(run: Path, seat: str) -> str | None:
         lead = [e for e in events if str(e["id"]) == t["id"] and e.get("by") == "orchestrator"]
         if needs and lead and lead[-1]["op"] in ("block", "ruling"):  # the orchestrator said to leave its threads
             needs = ", ".join(n for n in needs.split(", ") if "open review thread" not in n)
-        if needs and not running(run, {t["id"]}, events):  # the seat's own job on it may be what fixes it
+        if needs and not running(run, {t["id"]}):  # the seat's own job on it may be what fixes it
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
         up = holds.left_running(t["worktree"], seat, run) if t["state"] == "review" and board.workdir(t) else []
         if up:
