@@ -1543,3 +1543,9 @@ def test_lane_start_clones_the_plugins_repo_or_says_why_not(tmp_path, git, says)
     (tmp_path / "plugin-repo").mkdir(exist_ok=True)
     subprocess.run(["bash", "-c", step], env=env, check=True)
     assert len((tmp_path / "git").read_text().splitlines()) == 1  # a checkout already there is kept
+
+
+def test_a_lane_saves_the_plugin_checkouts_unpushed_work_too():
+    """Unpushed plugin changes in ~/plugin-repo were not in the save, so `./lane rm` would drop them."""
+    loop = next(line for line in (HERE / "sync" / "pack.sh").read_text().splitlines() if line.startswith("for repo in"))
+    assert "~/workspace/*/" in loop and "~/plugin-repo/" in loop
