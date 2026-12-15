@@ -8,8 +8,9 @@ RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh -o /tmp/rex.sh && sh
 RUN curl -fsSL https://tailscale.com/install.sh -o /tmp/i && sh /tmp/i && rm /tmp/i
 # Postgres is the team's record; lane-start makes its database, so the package must not make one.
 RUN mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf
-# What a repo's own checks and hooks call that Docker's image lacks. Pi downloads fd if it is missing.
-RUN apt-get update && apt-get install -y --no-install-recommends fd-find build-essential perl postgresql tmux \
+# What a repo's own checks and hooks call that Docker's image lacks, and ripgrep for the seats' search for
+# callers (seat-basics). Pi downloads fd if it is missing.
+RUN apt-get update && apt-get install -y --no-install-recommends fd-find ripgrep build-essential perl postgresql tmux \
  && rm -rf /var/lib/apt/lists/*
 
 # The CLIs, each from its own installer, newest version, as the user that runs them.
