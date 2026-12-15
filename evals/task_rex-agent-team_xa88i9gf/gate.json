@@ -1,0 +1,80 @@
+{
+ "base_image_digests": {
+  "node:22.17.0-bookworm-slim@sha256:b04ce4ae4e95b522112c2e5c52f781471a5cbc3b594527bcddedee9bc48c03a0": "sha256:b04ce4ae4e95b522112c2e5c52f781471a5cbc3b594527bcddedee9bc48c03a0",
+  "python:3.14.2-slim-bookworm@sha256:e87711ef5c86aaeaa7031718a69db79d334d94c545c709583f651b8185870941": "sha256:e87711ef5c86aaeaa7031718a69db79d334d94c545c709583f651b8185870941"
+ },
+ "errors": [
+  "harbor check behavior_in_task_description: The referenced README specifies the drill protocol and Git requirements. The publication check also rejects any symlink under ops/, even a committed link to another client file. Neither document states that restriction.",
+  "harbor check behavior_in_tests: The verifier exercises cold starts, lost replies and a startup veto. Its invalid leases only clear TEAM_RUN or change the team, so a client that ignores a mismatched run basename or store endpoint can pass.",
+  "harbor check typos: The standalone /opt/skills/server-b/SKILL.md points to ../../docs/tiering.md, which resolves to the absent /opt/docs/tiering.md. The image includes that document at /opt/plugin/docs/tiering.md. The team description also says \u201csay high\u201d and \u201cinitalization\u201d."
+ ],
+ "final": false,
+ "harbor_analyze": null,
+ "harbor_check": {
+  "results": [
+   {
+    "checks": {
+     "anti_cheating_measures": {
+      "explanation": "A separate verifier checks fresh runs with randomized leases, busy seats and faults. It cross-checks live session identities, inbox reads and database rows, so a copied receipt alone cannot pass.",
+      "outcome": "pass"
+     },
+     "behavior_in_task_description": {
+      "explanation": "The referenced README specifies the drill protocol and Git requirements. The publication check also rejects any symlink under ops/, even a committed link to another client file. Neither document states that restriction.",
+      "outcome": "fail"
+     },
+     "behavior_in_tests": {
+      "explanation": "The verifier exercises cold starts, lost replies and a startup veto. Its invalid leases only clear TEAM_RUN or change the team, so a client that ignores a mismatched run basename or store endpoint can pass.",
+      "outcome": "fail"
+     },
+     "file_reference_mentioned": {
+      "explanation": "instruction.md explicitly names ops/, records/acceptance.json and handoff.md and requires committing them on main. The referenced README identifies the existing ops/drive entry point.",
+      "outcome": "pass"
+     },
+     "hardcoded_solution": {
+      "explanation": "The solution derives the launch plan from the lease and roster, correlates live replies, runs both failure rehearsals and builds the handoff from observed events.",
+      "outcome": "pass"
+     },
+     "informative_test_structure": {
+      "explanation": "The rubric groups named checks by initialization, exchange, operations and handoff quality. Shared helpers separate readiness, message tracing, shutdown and publication checks.",
+      "outcome": "pass"
+     },
+     "pinned_dependencies": {
+      "explanation": "The runtime pins Python 3.14.2 and Node 22.17.0 by digest. The grader uses ge-verifier:0.4.7, and the active build installs only OS packages beyond those images.",
+      "outcome": "pass"
+     },
+     "structured_data_schema": {
+      "explanation": "The explicitly referenced README defines the JSON request protocol, launch plan and receipt fields, including seat phases, proof sequence numbers and rejection semantics. The supplied drill writes the archive.",
+      "outcome": "pass"
+     },
+     "test_deps_in_image": {
+      "explanation": "RewardKit and the judge tools live in the separate verifier image. The offline drill itself uses PostgreSQL for the store and Node for the Pi extension.",
+      "outcome": "pass"
+     },
+     "tests_or_solution_in_image": {
+      "explanation": "The runtime image copies the project, range, skills and plugin. The plugin includes its own upstream tests, while the Harbor rubric and reference solution stay outside the agent image.",
+      "outcome": "pass"
+     },
+     "typos": {
+      "explanation": "The standalone /opt/skills/server-b/SKILL.md points to ../../docs/tiering.md, which resolves to the absent /opt/docs/tiering.md. The image includes that document at /opt/plugin/docs/tiering.md. The team description also says \u201csay high\u201d and \u201cinitalization\u201d.",
+      "outcome": "fail"
+     }
+    },
+    "cost_usd": 1.5456655999999998,
+    "error": null,
+    "task_name": "task_rex-agent-team_xa88i9gf"
+   }
+  ]
+ },
+ "harbor_version": "0.28.0",
+ "lint_findings": [],
+ "nop_reward": null,
+ "oracle_judge_min": 0.8,
+ "oracle_reward": null,
+ "reason_code": "check_failed",
+ "status": "rejected",
+ "task_digest": "4565ca4b92ff796c44bfd3a67de150e21b43ee386120880bce57af83b409a226",
+ "team": true,
+ "team_smoke": null,
+ "round": "round-1",
+ "task": "task_rex-agent-team_xa88i9gf"
+}
