@@ -124,7 +124,7 @@ head -1 ~/.ssh/config                                       # Include ~/.ssh/san
 ssh -G anyid@sbx_cloud | grep -i '^proxycommand'            # the ProxyCommand through sbx --cloud ssh-connect
 ```
 
-After your first lane starts, its row in `psql lanes -c "select name, now() - copied from lane"` shows a copy in the last minute or so. A single `ssh <vm id>@sbx_cloud true` may fail with one of the errors below even then: they come and go, and `./lane` tries again.
+After your first lane starts, it has a row in `psql lanes -c "select name, copied from lane"`, whose `copied` time moves each time the team changes its record. A single `ssh <vm id>@sbx_cloud true` may fail with one of the errors below even then: they come and go, and `./lane` tries again.
 
 **When ssh fails.** Every `./lane` step that touches a lane goes through this ssh. The Mac's copying runs in the background and writes to `sync/<lane>.log`. Real failures there look like this, with `<vm id>` standing for Docker's id of the lane:
 
