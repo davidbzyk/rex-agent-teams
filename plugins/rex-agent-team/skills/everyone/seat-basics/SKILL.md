@@ -95,6 +95,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - A tool's 'truncated output' warning means you have not read it. Read the saved file or the rest in
   slices before writing 'read', 'all', 'none' or a cause.
 - Join a check to the commit with `&&`, never `;`.
+- Before an edit changes a function, flag, file layout or rule, `rg` for every caller and every doc that
+  names it, and update or check each one in the same PR.
 - A grep cut by `head`/`tail`, or truncated output, proves nothing about what was cut: rerun it uncut
   before writing 'only', 'none' or 'all'.
 - A test that depends on timing pins the clock or the tick.
