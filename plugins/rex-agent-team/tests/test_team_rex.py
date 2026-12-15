@@ -355,6 +355,10 @@ def test_a_message_whose_typed_fallback_fails_is_queued_again(env, monkeypatch):
     monkeypatch.setattr(ht.Rex, "type_line", refused)
     assert team(env, "send", "codex1", "take T5", "--from", "agent9", sleep=lambda _: screen.write_text(IDLE)) != 0
     assert [m["state"] for m in inbox.listing(env.run, "codex1")] == ["queued"]  # its hooks or the minder hand it over
+    monkeypatch.setattr(ht, "empty_input", lambda term, agent: refused(None, agent.target, "", None))  # the clear before it
+    screen.write_text(CODEX_BUSY)
+    assert team(env, "send", "codex1", "take T6", "--from", "agent9", sleep=lambda _: screen.write_text(IDLE)) != 0
+    assert [m["state"] for m in inbox.listing(env.run, "codex1")] == ["queued", "queued"]
 
 
 def test_a_seat_that_went_idle_with_a_draft_keeps_the_message_queued(env, capsys):

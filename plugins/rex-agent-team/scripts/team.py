@@ -830,8 +830,8 @@ class Rex:
             if pane_state(self, agent) != "idle" or draft(self, agent) or not inbox.withdraw(run, agent.tab, mid):
                 return f" (message {short}, {got}: it takes it at its next tool call)", False
             state, typed = "idle", mid
-        empty_input(self, agent)
         try:
+            empty_input(self, agent)
             r = self.type_line(agent.target, line, sleep)
         except TeamError:
             if run is not None and typed:

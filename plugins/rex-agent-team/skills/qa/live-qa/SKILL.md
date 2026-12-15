@@ -49,5 +49,6 @@ there is no code and no PR.
 - **On pass,** close the QA ticket and the tracker issue. **On failure,** block the QA ticket on the fix
   ticket, then reopen it and repeat QA after the fix releases.
 - **Nothing runs to check** (docs, rules, tests or skill text alone)? Record why on the tracker issue and
-  close it at merge, with no QA ticket. A release made only of such changes gets none either.
+  close it at merge, with no QA ticket. A release made only of such changes still gets its one QA ticket,
+  for the deploy watch, closed with that reason once Deploy succeeds.
 - A run older than the class needs the template's `[steps.qa]` block copied into its `team.toml`.
