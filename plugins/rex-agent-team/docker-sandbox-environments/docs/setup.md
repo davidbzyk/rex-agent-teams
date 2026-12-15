@@ -29,15 +29,16 @@ You need an Apple silicon Mac and these, all on your `PATH`:
 | Docker (Docker Desktop or another engine) | `./build` makes the image with `docker build`, and `./lane upload` sends it with `docker save` | `docker info >/dev/null && echo ok` |
 | Docker's [`sbx`](https://docs.docker.com/ai/sandboxes/) | makes and reaches lanes | `sbx version` |
 | The [Rex](https://superlogical.com/rex) app and its `rex` command | you watch the seats in it, and `./lane` calls `rex` to add the lane as a host | `rex version` |
+| Git | your clone of this repo, and `./build` packs the plugin with `git archive` | `git --version` |
 | `jq` | `./lane` reads Docker's answers with it | `jq --version` |
 | `gh`, the GitHub CLI | [step 3](#3-github) | `gh --version` |
 | Node | the browser sign-ins of [step 9](#9-browser-sign-ins-optional) run through `npx` | `node --version` |
 | Postgres 18 | [step 2](#2-postgres-on-the-mac) | there |
 
-With Homebrew:
+With [Homebrew](https://brew.sh), which a clean Mac does not have: install it first as its page says, and check it with `brew --version`. Then:
 
 ```
-brew install jq gh node
+brew install git jq gh node
 brew install --cask docker-desktop     # or your own Docker engine
 brew install --cask docker/tap/sbx     # or the installer on Docker's page
 ```
@@ -61,13 +62,13 @@ pg_isready                                   # <socket>:5432 - accepting connect
 psql -XqAt -d postgres -c "show server_version"    # 18.x
 ```
 
-**The `lanes` database.** You do not make it. `./lane up` runs `createdb lanes` and loads `sync/setup.sql` into it, and it is safe to run again. To keep it under another name, set `LANE_DB` in `.env`. After your first lane starts:
+**The `lanes` database.** You do not make it. `./lane up` runs `createdb lanes` and loads `sync/setup.sql` into it, and it is safe to run again. To keep it under another name, set `LANE_DB` in `.env`, and use that name in place of `lanes` in the checks here. After your first lane starts:
 
 ```
 psql lanes -c "select name, vm, copied from lane"
 ```
 
-It has one row per lane. If Postgres is down when a lane starts, `./lane` says `could not copy ...`: start Postgres and run `./lane sync <lane>`.
+It has one row per lane. If Postgres is down when a lane starts, `./lane up` stops after Docker made the lane and before its team starts: start Postgres, delete the half-made lane with `./lane rm <lane>` (say `y` when it asks to delete it anyway), and run `./lane up` again. If Postgres goes down while a lane runs, `./lane` says `could not copy ...` and catches up once it is back.
 
 **The lane's own Postgres.** Inside each lane, `lane-start` makes a Postgres cluster on port 5433, a database `rex_agent_team` and a role for the lane's user, with no password. The team's tickets and messages live there. There is nothing to set up. To check it from the Mac once a lane is up:
 
@@ -166,7 +167,7 @@ Put the keys for the models you use in `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_
 ./secrets
 ```
 
-It sends your GitHub sign-in and each key you set to Docker, on a pipe. Docker's proxy adds them to a lane's requests, so the agents see only stand-ins. A lane gets them when it is created, so do this before `./lane up`, and again when a key changes. The seats that take a login, not a key (`neon`, `hydrogen` and `grok` in `.env.example`: Antigravity and Cursor's Grok) are left out with `LANE_WITHOUT` unless you use the proxy below.
+It sends your GitHub sign-in and each key you set to Docker, on a pipe. Docker's proxy adds them to a lane's requests, so the agents see only stand-ins. A lane gets them when it is created, so do this before `./lane up`, and again when a key changes. The seats that take a login, not a key (`neon`, `hydrogen` and `grok` in `.env.example`: Antigravity and Cursor's Grok) are left out by the `LANE_WITHOUT` line `.env.example` starts with. With the proxy below, take the ones you want off that line.
 
 **Check:**
 
@@ -249,9 +250,10 @@ Make one for each kind of user the site has (`admin`, `owner`, `user`):
 ```
 PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 open --headed https://<site>
 PLAYWRIGHT_CLI_SESSION=admin npx -y @playwright/cli@0.1.25 state-save local/auth-admin.json
+chmod 600 local/auth-admin.json
 ```
 
-Sign in, finish the two-factor step in the window that opens, then run the save line. Repeat with `owner` and `local/auth-owner.json`, and `user` and `local/auth-user.json`. [Browser](../README.md#your-settings) says how long a file lasts, who can use it, and `local/sign-in`.
+Sign in, finish the two-factor step in the window that opens, then run the save line. Repeat with `owner` and `local/auth-owner.json`, and `user` and `local/auth-user.json`. Each file is a live sign-in, and `state-save` makes it readable by every user of this Mac, so keep the `chmod`. [Browser](../README.md#your-settings) says how long a file lasts, who can use it, and `local/sign-in`.
 
 If `open` says it has no browser, run `npx -y @playwright/cli@0.1.25 install-browser chromium` once (unverified on a clean Mac). The `local/` folder is ignored by git, so the files stay out of the repo. Never commit one.
 
