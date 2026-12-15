@@ -1098,11 +1098,11 @@ def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_
 
 def test_seat_proxy_points_each_grok_effort_at_the_teams_proxy_and_replaces_its_old_table(tmp_path):
     """An eval seat's Grok gets one table per roster model and effort on TEAM_MODEL_PROXY; a table of
-    that name already there goes, whitespace and all, as lane-proxy drops it, and other tables stay."""
+    that name already there goes, however its header is written, and other tables stay."""
     plugin = HERE.parent
     grok = tmp_path / ".grok/config.toml"
     grok.parent.mkdir()
-    grok.write_text('[model .\t"grok-4.7-high"]\nmodel = "stale"\n\n[other]\nkeep = 1\n')
+    grok.write_text('[model .\t"grok-4.7-high"]\nmodel = "stale"\n\n[ model.\'grok-4.7-low\' ] # mine\nmodel = "stale"\n\n[other]\nkeep = 1\n')
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path),
            "TEAM_MODEL_PROXY": "http://hub/proxy", "TEAM_MODEL_PROXY_KEY": "seat"}
     for _ in range(2):  # a seat set up again ends up the same

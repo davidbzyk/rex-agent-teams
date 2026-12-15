@@ -15,7 +15,7 @@ roster = "{plugin}/lineups/mac-roster.json"
 [team.bus]
 # Every seat replies with `team send orchestrator "<line>"` (skills/orchestrator/orchestra), and
 # an idle seat is typed to (Rex has no agent messages).
-send = "team send {to} {text} --from {from}"
+send = 'team send {to} "{text}" --from {from}'
 arrives = "typed"
 
 # How each CLI loads the plugin. install runs when the seat's image is built, with the internet;

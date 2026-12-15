@@ -9,7 +9,21 @@ import json
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
+
+
+def table(header):
+    """The key path a TOML table header names, such as ("model", "grok-4.7-high"); None if not one."""
+    try:
+        node, path = tomllib.loads(header), []
+    except tomllib.TOMLDecodeError:
+        return None
+    while isinstance(node, dict) and len(node) == 1:
+        key, node = next(iter(node.items()))
+        path.append(key)
+    return tuple(path) or None
+
 
 cli, roster = sys.argv[1], json.loads(Path(sys.argv[2]).read_text())
 base, home = os.environ["TEAM_MODEL_PROXY"] + "/v1", Path.home()
@@ -37,10 +51,10 @@ elif cli == "cursor-agent":
                 f'reasoning_effort = "{e}"\n{extra}')
     config = home / ".grok/config.toml"
     config.parent.mkdir(parents=True, exist_ok=True)
-    kept, skip, names = [], False, {re.sub(r"\s", "", t) for t in tables}
+    kept, skip, names = [], False, {table(t) for t in tables}
     for line in (config.read_text().splitlines() if config.exists() else []):
-        if line.lstrip().startswith("["):  # a header is matched without its whitespace, as lane-proxy does
-            skip = re.sub(r"\s", "", line) in names
+        if line.lstrip().startswith("["):  # a header is matched by the table it names, however it is written
+            skip = table(line) in names
         if not skip:
             kept.append(line)
     config.write_text("\n".join([*kept, *(f"\n{t}\n{body}" for t, body in tables.items())]) + "\n")
