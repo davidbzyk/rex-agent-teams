@@ -14,7 +14,7 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 8. Add a new gate, check or refusal to a launcher, push or merge only when the maintainer asked for it.
 9. No script or server holds team data in memory across requests: it reads the record that owns the data (the run's Postgres rows or its files) each time.
 10. Shipped files stay personal-detail-free: lineups, docs and tests use `~`, `<repo>` or an example name in place of hostnames, tailnet names, home paths and private repo names.
-11. Before changing a function, flag, file layout or rule, `rg` for every caller and every doc that names it, and update or check each one in the same PR.
+11. Before changing a function, flag, file layout or rule, search the repo (`rg`, or `grep -rn` where it is missing) for every caller and every doc that names it, and update or check each one in the same PR.
 
 ## Tests
 
