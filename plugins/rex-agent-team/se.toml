@@ -1,108 +1,22 @@
 # How this team runs, for trace-to-skill: taking in a lane's saved runs, and team (MAC) evals that
 # run the team in containers through the team harness. The format is trace-to-skill's
 # docs/team-plugins.md; check it with `python -m trace_to_skill.se_manifest se.toml`.
-# Every line copies what a lane does: seats from lineups/mac-roster.json, how each CLI loads the
+# Every line copies what a lane does: seats read from lineups/mac-roster.json, how each CLI loads the
 # plugin from docker-sandbox-environments/lane.dockerfile and scripts/orchestra.py, and how a run
 # is saved from the lane script's teardown.
 schema = 2
 
 [team]
 lead = "orchestrator"
+# The seats are lineups/mac-roster.json's orchestrator and seats (agent1 to agent10 in its order),
+# read into members at intake, so a change to the roster reaches evals with nothing copied here.
+roster = "{plugin}/lineups/mac-roster.json"
 
 [team.bus]
 # Every seat replies with `team send orchestrator "<line>"` (skills/orchestrator/orchestra), and
 # an idle seat is typed to (Rex has no agent messages).
 send = "team send {to} {text} --from {from}"
 arrives = "typed"
-
-[[team.members]]
-name = "orchestrator"
-cli = "claude"
-model = "claude-opus-5-5"
-reasoning = "high"
-command = "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
-start = "now"
-role = "orchestrator"
-
-[[team.members]]
-name = "agent1"
-cli = "claude"
-model = "claude-opus-5-5"
-reasoning = "xhigh"
-command = "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
-start = "on_message"
-
-[[team.members]]
-name = "agent2"
-cli = "claude"
-model = "claude-sonnet-5-5"
-reasoning = "xhigh"
-command = "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
-start = "on_message"
-
-[[team.members]]
-name = "agent3"
-cli = "claude"
-model = "claude-haiku-5-5"
-reasoning = "xhigh"
-command = "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
-start = "on_message"
-
-[[team.members]]
-name = "agent4"
-cli = "codex"
-model = "gpt-6.3-astra"
-reasoning = "high"
-command = "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
-start = "on_message"
-
-[[team.members]]
-name = "agent5"
-cli = "codex"
-model = "gpt-6.1-terra"
-reasoning = "xhigh"
-command = "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
-start = "on_message"
-
-[[team.members]]
-name = "agent6"
-cli = "codex"
-model = "gpt-6-luna"
-reasoning = "xhigh"
-command = "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
-start = "on_message"
-
-[[team.members]]
-name = "agent7"
-cli = "agy"
-model = "gemini-4-hydrogen-{reasoning}"
-reasoning = "high"
-command = "agy --dangerously-skip-permissions --model {model}"
-start = "on_message"
-
-[[team.members]]
-name = "agent8"
-cli = "cursor-agent"
-model = "grok-4.7-{reasoning}"
-reasoning = "high"
-command = "cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model {model}"
-start = "on_message"
-
-[[team.members]]
-name = "agent9"
-cli = "agy"
-model = "gemini-4-neon-{reasoning}"
-reasoning = "xhigh"
-command = "agy --dangerously-skip-permissions --model {model}"
-start = "on_message"
-
-[[team.members]]
-name = "agent10"
-cli = "pi"
-model = "deepseek-flash"
-reasoning = "max"
-command = "pi --model deepseek/{model} --thinking {reasoning}"
-start = "on_message"
 
 # How each CLI loads the plugin. install runs when the seat's image is built, with the internet;
 # setup runs in the seat from {plugin}, with only the team's hub reachable; wrap goes in front of
@@ -138,12 +52,15 @@ setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.m
 [team.load.pi]
 # Pi reads skills from ~/.agents/skills (lane.dockerfile), and seat-proxy points its deepseek
 # provider at the team's proxy with the lane's compaction settings, as lane-proxy does on a lane.
+# -e loads the team's hooks (orchestra.py guarded): Pi takes everything after a `--` as the prompt,
+# so they go right after the program word.
 install = "npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent"
 setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && python3 "{plugin}/docker-sandbox-environments/bin/seat-proxy" pi "{plugin}/lineups/mac-roster.json"'
+args = ["-e", "{plugin}/hooks/pi.ts"]
 
 [runs]
 # The lane script's teardown saves each run as <lane>/<date>-<time>-<id>/ under LANE_SAVED: it is
 # built aside and moved into place whole, with run.json written last, so run.json marks it done.
 layout = "{lane}/{run}"
 done = "run.json"
-logs = [".claude/projects", ".codex/sessions", ".gemini/antigravity-cli", ".grok/sessions", ".grok/agent-host/projects", ".pi/agent/sessions"]
+logs = [".claude/projects", ".codex/sessions", ".gemini/antigravity-cli", ".grok/sessions", ".grok/agent-host/projects", ".grok/agent-host/sessions", ".pi/agent/sessions"]

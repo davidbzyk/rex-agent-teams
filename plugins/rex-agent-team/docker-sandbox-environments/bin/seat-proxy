@@ -37,10 +37,10 @@ elif cli == "cursor-agent":
                 f'reasoning_effort = "{e}"\n{extra}')
     config = home / ".grok/config.toml"
     config.parent.mkdir(parents=True, exist_ok=True)
-    kept, skip = [], False
+    kept, skip, names = [], False, {re.sub(r"\s", "", t) for t in tables}
     for line in (config.read_text().splitlines() if config.exists() else []):
-        if line.lstrip().startswith("["):
-            skip = line.replace(" ", "") in {t.replace(" ", "") for t in tables}
+        if line.lstrip().startswith("["):  # a header is matched without its whitespace, as lane-proxy does
+            skip = re.sub(r"\s", "", line) in names
         if not skip:
             kept.append(line)
     config.write_text("\n".join([*kept, *(f"\n{t}\n{body}" for t, body in tables.items())]) + "\n")
