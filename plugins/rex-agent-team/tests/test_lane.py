@@ -1468,10 +1468,15 @@ GATEWAY = "http://gateway.example:8811/mcp"
 SEAT_CLIS = ("codex", "agy", "grok", "pi")
 
 
-@pytest.mark.parametrize("broken", [None, "agy"], ids=["every CLI takes it", "one CLI refuses"])
-def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken):
+@pytest.mark.parametrize(
+    ("broken", "kept", "named"),
+    [(None, None, None), ("agy", None, "Antigravity"), ("codex", "codex", None)],
+    ids=["every CLI takes it", "one CLI refuses", "Codex's add fails after saving it"],
+)
+def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken, kept, named):
     said = tmp_path / "said"
-    env = fake(tmp_path, **{c: f'echo "{c} $*" >> {said}; [[ {c} != {broken} ]]' for c in SEAT_CLIS})
+    lists = 'if [[ $* == "mcp list" ]]; then echo "NAME  URL"; [[ %s == %s ]] && echo "docker  %s"; exit 0; fi; '
+    env = fake(tmp_path, **{c: lists % (c, kept, GATEWAY) + f'echo "{c} $*" >> {said}; [[ {c} != {broken} ]]' for c in SEAT_CLIS})
     (tmp_path / ".claude.json").write_text('{"projects": {}}')
     run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
@@ -1480,7 +1485,7 @@ def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken):
     assert [c.split()[0] for c in calls] == list(SEAT_CLIS)
     assert all(GATEWAY in c and " mcp add " in f" {c} " for c in calls)
     assert "--transport http" in next(c for c in calls if c.startswith("grok "))  # whatever Grok's default
-    assert ("Antigravity seats have no MCP servers" in run.stderr) == (broken == "agy")
+    assert run.stderr == (f"lane-mcp: {named} seats have no MCP servers\n" if named else "")
 
 
 BARE = ". %s/.lane-env" % "~"  # the line a lane made before the fix wrote
