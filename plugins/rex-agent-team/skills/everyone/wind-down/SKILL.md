@@ -65,7 +65,8 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
    is lost. A lesson a seat should have had goes into the matching skill, with the event that taught it.
    In a cloud lane, open them as a PR from a worktree of `$HOME/plugin-repo`, recorded as a ticket
-   (`board add "plugin: <what>" --class mechanical --worktree <path>`). Run that repo's test suite (its
+   (`board add "plugin: <what>" --class mechanical --worktree <path>`, then `board take` it, `board put <id>
+   --pr <n>` once pushed, and `board handoff` it, so `board left` carries it). Run that repo's test suite (its
    CONTRIBUTING command) first, push with `board bg <ticket> -- git push ...` so the push guard judges it,
    never with `--no-verify`, and name the PR in the Pick-up-here issue. The user merges it, never the lane.
    A lane started without the checkout says so in the handoff (`LANE_PLUGIN_REPO` was not set, or the

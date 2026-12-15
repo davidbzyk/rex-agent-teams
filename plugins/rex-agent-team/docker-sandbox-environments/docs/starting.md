@@ -55,7 +55,7 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 
 **Linear:** connect it once on the MCP page of Docker's site (agentic-platform.docker.com/mcp). Every seat of the lane then has its tools with no sign-in, whatever its CLI (Claude, Codex, Antigravity, Grok, pi). They can change things in Linear as well as read them. Docker adds these servers only when a lane is created, so first put `LANE_MCP=linear` in `.env`, or `LANE_MCP=linear,notion` for more than one.
 
-**The setup check:** the orchestrator runs it once before any seat pushes. It names each CLI whose seats have no tracker tools (`lane-mcp --check`) and what the repo's pre-push hook still lacks (`lane-ready --check`), and fails if either finds a gap.
+**The setup check:** the orchestrator runs it once before any seat pushes. It names each CLI whose seats have no tracker tools (`lane-mcp --check`, on a lane with an MCP gateway) and what the repo's pre-push hook still lacks (`lane-ready --check`), and fails if either finds a gap.
 
 **Plugin changes:** with `LANE_PLUGIN_REPO` set (this plugin's repo, as owner/name or a git URL), the lane clones it to `$HOME/plugin-repo`, and at wind-down the orchestrator opens the run's agreed plugin changes there as a PR for you to merge. The lane's GitHub sign-in needs push access to that repo. A clone that fails is named (`lane-start: no plugin checkout: ...`) and the lane still starts.
 

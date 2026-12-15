@@ -65,7 +65,7 @@ GitHub needs no setting: `./secrets` uses your `gh` sign-in. Nor does Linear's s
 
 ### The repo's pre-push hook
 
-A lane clones the repo and runs `lane-ready` so the hook has what it needs for a seat's first push. Run `lane-ready` in each new worktree to prepare its own dependencies. Run `lane-ready --check` to report what is still missing offline, without installing tools or running checkout setup scripts. The command exits 1 if preparation is incomplete. The run's `setup_check` runs it after `lane-mcp --check`, which names each CLI whose seats have no tracker tools.
+A lane clones the repo and runs `lane-ready` so the hook has what it needs for a seat's first push. Run `lane-ready` in each new worktree to prepare its own dependencies. Run `lane-ready --check` to report what is still missing offline, without installing tools or running checkout setup scripts. The command exits 1 if preparation is incomplete. The run's `setup_check` runs it, after `lane-mcp --check` (which names each CLI whose seats have no tracker tools) on a lane with an MCP gateway.
 
 - `lane-ready` prepares Node from `.nvmrc` (an exact version, a major or an alias such as `lts/*`), mise from `mise.toml` and Python packages in each worktree's `.venv` from `uv.lock`. It configures Git's relative `.githooks` path when the checkout provides a pre-push hook and Git resolves hooks elsewhere.
 - The lane image ships Bun. To require an exact release, use `x.y.z` in the root `.bun-version` or `bun@x.y.z` in a tracked `package.json`'s `packageManager`. All Bun pins in one checkout must agree. `lane-ready` reuses a matching Bun on PATH or installs the pinned release into the lane user's `~/.local` prefix. Run it again when switching to a checkout with a different pin.
