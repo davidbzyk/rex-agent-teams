@@ -34,4 +34,4 @@ args = ["--add-dir", "{plugin}/hooks/antigravity", "--settings", '{"trustedWorks
 # Grok reads skills from ~/.agents/skills, and installs the plugin for its commands, without its
 # Claude hooks (lane.dockerfile); its own hooks come from the hook file the launcher writes in the
 # seat's folder (orchestra.py write_hook_files).
-setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && grok plugin install "{plugin}" --trust && rm -f "$HOME"/.grok/installed-plugins/*/hooks/hooks.json'
+setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && grok plugin install "{plugin}" --trust && for p in "$HOME"/.grok/installed-plugins/*/; do if grep -qs "\"name\": \"rex-agent-team\"" "$p.claude-plugin/plugin.json"; then rm -f "${p}hooks/hooks.json"; fi; done'
