@@ -242,9 +242,9 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def unsaved_lane(tmp, stream):
+def unsaved_lane(tmp, stream, look="true", looks=61):
     """Follow a running lane whose stream (a script for the fake ssh) sends what the Mac's database cannot save, for
-    61 looks at Docker. Return what it told the user."""
+    that many looks at Docker; look runs when follow reads its copy of the record. Return what it told the user."""
     lane_in(tmp)
     calls, log = tmp / "calls", tmp / "log"
     running = '[{"id": "sbx_1", "status": "running"}]'
@@ -252,9 +252,10 @@ def unsaved_lane(tmp, stream):
     stream_file.write_text(stream)
     env = fake(
         tmp,
-        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > 61)) && echo '[]' || echo '{running}'",
+        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > {looks})) && echo '[]' || echo '{running}'",
         ssh=f'cat >/dev/null; [[ $* != *"bash -s stream" ]] || exec bash {stream_file}',
-        psql=f'[[ $* != *mac.sql* ]] || {{ cat >> {tmp}/blocks; exit 1; }}; q=$(cat); [[ $q != *"max(seen)"* ]] || echo 0; true',
+        psql=f'[[ $* != *mac.sql* ]] || {{ cat >> {tmp}/blocks; exit 1; }}; q=$(cat); [[ $q != *"max(seen)"* ]] || echo 0; '
+             f'[[ $q != *"max(copied)"* ]] || {look}; true',
         osascript=f'echo "$2" >> {log}', sleep="", pkill="",
     )  # fmt: skip
     subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, timeout=30)
@@ -263,7 +264,13 @@ def unsaved_lane(tmp, stream):
 
 def test_a_lane_whose_changes_cannot_be_saved_here_is_told_after_ten_minutes(tmp_path):
     told = unsaved_lane(tmp_path, "printf 'messages\\t1\\t{}\\nend\\t1\\t{}\\n'")
-    assert "x has not been copied for 10 minutes" in told
+    assert "x has not been copied for at least 10 minutes" in told
+
+
+def test_a_quiet_lane_whose_copy_here_cannot_be_read_is_told(tmp_path):
+    # one connection, on which the lane says it is still there 61 times
+    told = unsaved_lane(tmp_path, "for i in {1..61}; do echo; done", look="exit 1", looks=1)
+    assert "x has not been copied for at least 10 minutes" in told
 
 
 def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]", beats=0):

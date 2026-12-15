@@ -290,24 +290,20 @@ follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is f
         # No read timeout: Bash 3.2 cannot tell one from the end, and drops what it had read of the line.
         r=1
         ((!up)) || { IFS= read -r -u 3 line && r=0; }
-        if ((r == 0)) && [[ -z $line ]]; then
-            bad=0  # the lane saying it is still there, with nothing left to save: on to the clocks
-        elif ((r == 0)); then
+        # An empty line is the lane saying it is still there, with nothing left to save: on to the clocks.
+        if ((r == 0)) && [[ -n $line ]]; then
             block+=$line$'\n'
             [[ $line == end$'\t'* ]] || continue
-            if printf %s "$block" | psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql"; then
-                bad=0
-            else
-                r=1  # not saved here: connect again, and the lane sends it again from the last copy that was
-            fi
+            # not saved here: connect again, and the lane sends it again from the last copy that was
+            printf %s "$block" | psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql" || r=1
             block=
         fi
         if ((r == 1)); then  # the connection ended, never started, or what came on it could not be saved
             ((!up)) || hang_up
-            ((++bad != 60)) || tell "$1 has not been copied for 10 minutes, and is running and billing. Still trying: see sync/$1.log"
             sleep 10
         elif new=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(copied) from record where vm = :'vm' and coalesce(row->'body'->>'by', row->'body'->>'from', row->>'seat', '') not in ('minder', 'checker', 'pr-queue')") &&
             said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
+            bad=0
             [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
             if [[ -n $said && $said != "$tried" ]]; then
                 tried=$said retry=$(now)
@@ -323,7 +319,10 @@ follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is f
                     ((failed++)) || tell "$1 is finished but could NOT be saved and deleted, so it is still running. Trying again every 5 minutes: see sync/$1.log"
                 fi
             fi
+        else
+            r=1  # this Mac's own copy of the record could not be read
         fi
+        ((r != 1 || ++bad != 60)) || tell "$1 has not been copied for at least 10 minutes, and is running and billing. Still trying: see sync/$1.log"
         # A time that cannot be read now is read again next time.
         if [[ -z $why ]] && ((!wrapped)) && secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
             if wrap "$2"; then
