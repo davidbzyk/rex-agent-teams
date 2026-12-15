@@ -236,6 +236,21 @@ def assignable(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool
     return True
 
 
+def idle(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool:
+    """Whether free `seat` has nothing on the board at its rung, not even a ticket it may stack on one in
+    review, and no PR comes first: its work is still in the tracker, or waits to be split. It only reads."""
+    if board.first_free(run, seat, tickets) is not None:
+        return False
+    for t in tickets.values():
+        if board.stacked_on(t, tickets) and not t["waits_on"] and not t["stop"] and not board.above(run, seat, t):
+            return False
+    try:
+        board.before_take(run, seat, None, hold=False)
+    except board.Refused:
+        return False
+    return True
+
+
 def ready(run: Path) -> set[str]:
     """The seats whose pane `team assign` would type into now: not missing, busy or blocked.
     None of them when the panes cannot be read, as assign could not reach them either."""
@@ -254,19 +269,18 @@ def counts(run: Path) -> str:
     holding = {t["seat"] for t in tickets.values() if t["state"] == "taken"}
     spare = [s for s, r in seats.items() if r.get("role") != "orchestrator" and s not in holding]
     free = [s for s in spare if assignable(run, s, tickets)]
-    # nothing on the board at its rung: its work is still in the tracker, or waits to be split
-    idle = [s for s in spare if board.first_free(run, s, tickets) is None]
-    if free or idle:  # read the panes once, and only when a seat could be named
+    empty = [s for s in spare if idle(run, s, tickets)]
+    if free or empty:  # read the panes once, and only when a seat could be named
         typable = ready(run)
-        free, idle = [s for s in free if s in typable], [s for s in idle if s in typable]
+        free, empty = [s for s in free if s in typable], [s for s in empty if s in typable]
     quiet = [f"{t['id']} ({t['seat']})" for t in tickets.values() if board.quiet(t, at)]
     late = sorted(
         {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
     )
     parts = [
         f"{len(free)} free seat(s) with a ticket they may take: {', '.join(free)}; assign them" if free else "",
-        f"{len(idle)} idle seat(s) with nothing on the board at their rung: {', '.join(idle)}; add their work "
-        "from the tracker or split a ticket, or tell the user what it waits on" if idle else "",
+        f"{len(empty)} idle seat(s) with nothing on the board at their rung: {', '.join(empty)}; add their work "
+        "from the tracker or split a ticket, or tell the user what it waits on" if empty else "",
         f"{len(quiet)} taken ticket(s) quiet for {board.quiet_min():g}+ minutes: {', '.join(quiet)}; ask what they wait on"
         if quiet else "",
         f"messages held over {LATE // 60} minutes for {', '.join(late)}: check those seats" if late else "",

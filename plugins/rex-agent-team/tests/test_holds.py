@@ -1410,6 +1410,18 @@ def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
     assert "1 free seat(s) with a ticket they may take: agent2" in line
 
 
+def test_a_seat_its_own_pr_holds_or_with_a_ticket_to_stack_on_is_not_counted_idle(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
+    started(run, pr=7)  # T1: agent2's, in review, and nothing open
+    monkeypatch.setattr(board, "pr_checked", lambda run_, t: "a failed check")
+    assert "agent2" not in minder.counts(run)  # its own PR comes first: no new work for it
+    monkeypatch.setattr(board, "pr_checked", lambda run_, t: None)
+    assert "3 idle seat(s) with nothing on the board at their rung: agent1, agent2, agent3" in minder.counts(run)
+    assert b(run, "add", "page copy", "--class", "build", "--needs", "T1", *ORCH) == 0  # it may stack on T1
+    line = minder.counts(run)
+    assert "1 idle seat(s) with nothing on the board at their rung: agent3" in line  # build is above agent3
+
+
 def test_the_minders_count_never_holds_or_releases_a_seat(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
     started(run, pr=7)  # T1: agent2's, in review
