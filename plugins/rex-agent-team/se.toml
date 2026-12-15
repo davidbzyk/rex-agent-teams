@@ -56,8 +56,9 @@ setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.m
 # Pi reads skills from ~/.agents/skills (lane.dockerfile), and seat-proxy points its deepseek
 # provider at the team's proxy with the lane's compaction settings, as lane-proxy does on a lane.
 # -e loads the team's hooks (orchestra.py guarded): Pi takes everything after a `--` as the prompt,
-# so they go right after the program word.
-install = "npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent@1.10.0"
+# so they go right after the program word. A seat installs as its own plain user, so npm puts Pi
+# in ~/.npm-global, which is on the seat's PATH.
+install ='npm install -g --prefix "$HOME/.npm-global" --no-fund --no-audit @earendil-works/pi-coding-agent@1.10.0'
 setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && python3 "{plugin}/docker-sandbox-environments/bin/seat-proxy" pi "{plugin}/lineups/mac-roster.json"'
 args = ["-e", "{plugin}/hooks/pi.ts"]
 
