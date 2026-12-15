@@ -56,7 +56,11 @@ def intro(run: str, seat: str) -> str:
         wanted = roles.skills(t["class"]) if t else roles.table()["workers"]["everyone"]
         more = "" if t else " `board take` names the rest for your ticket."
     files = "\n".join(f"- {roles.SKILLS / s / 'SKILL.md'}" for s in wanted)
-    wrong = "\n".join(f"- {line}" for line in board.lessons(events, seat))
+    try:
+        run_id = store.store_for(Path(run)).run_id
+    except (pg.PgError, OSError, ValueError):  # as recorded(): the intro still goes, without this run's own lessons
+        run_id = None
+    wrong = "\n".join(f"- {line}" for line in board.lessons(events, seat, run_id))
     return (
         f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
         "the team works, it wins over the repo's own rules and your CLI's.\n"

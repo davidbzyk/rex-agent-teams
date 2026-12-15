@@ -1207,9 +1207,9 @@ def test_a_cursor_seats_busy_shape(env, text, state):
 
 def test_a_cursor_seats_input_is_emptied_before_anything_is_typed(env):
     """Cursor's agent keeps the last prompt in its input: without Ctrl-U first, the message would
-    be glued to the end of it."""
+    be glued to the end of it. A line the team typed there is no draft."""
     with_cursor_seat(env)
-    pane(env, "%34", "  done\n  → the last prompt\n")
+    pane(env, "%34", "  done\n  → [from orchestrator] the last prompt\n")
     assert team(env, "send", "agent11", "hello") == 0
     assert [k[-1] for k in keys(env)] == ["C-u", "[from orchestrator] hello", "Enter"]
     assert team(env, "clear", "agent11") == 0
@@ -1362,3 +1362,100 @@ def test_an_empty_agy_prompt_is_typed_into(env):
     assert team(env, "send", "agent7", "plan ready T1") == 0
     assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] plan ready T1", "Enter"]
     assert not (env.run / ht.WHEN_IDLE).exists()
+
+
+# Captured live: codex 0.177 (its prompt row between two rules), Grok Build 2.0 and pi 1.9.
+RULE = "─" * 40
+CODEX_BOX = "output\n" + RULE + "\n› {}\n" + RULE + "\n  GPT-6.3-Astra high · <repo> · Ready · Full Access\n  ? for shortcuts\n"
+CODEX_BUSY_BOX = "output\n  gpt-6.2-sol high · Working · <repo>\n" + RULE + "\n› {}\n" + RULE + "\n"
+GROK_BOX = "out\n  ╭" + RULE + "╮\n  │ ❯ {}   │\n  ╰" + RULE + " Grok 4.7 (high) · always-approve ─╯\n"
+PI_BOX = "out\n" + RULE + "\n{}\n" + RULE + "\n<repo> (main)\n0.0%/1.0M (auto)   (anthropic) claude-opus-5-5 • medium\n"
+
+
+def held_texts(env, tab):
+    return [json.loads(p.read_text())["text"] for p in (env.run / ht.WHEN_IDLE).glob(f"{tab}/*.json")]
+
+
+def test_an_idle_codex_prompt_holding_a_draft_is_not_typed_into_and_the_message_is_held(env, capsys):
+    pane(env, "%27", CODEX_BOX.format("so there is no owner profile on"))
+    assert team(env, "send", "agent4", "plan ready T1", "--force") == 0
+    assert "held: agent4 has a draft in its prompt" in capsys.readouterr().out
+    assert keys(env) == [] and held_texts(env, "agent4") == ["plan ready T1"]
+    assert team(env, "send", "agent4", "plan ready T1", "--held") == 1  # the minder's: stays held
+    assert keys(env) == []
+
+
+def test_a_codex_draft_of_several_lines_is_not_typed_into(env, capsys):
+    pane(env, "%27", CODEX_BOX.format("\n".join(f"line {i}" for i in range(6))))  # its › row past the last 8 lines
+    assert team(env, "send", "agent4", "hello") == 0
+    assert "held: agent4 has a draft" in capsys.readouterr().out and keys(env) == []
+
+
+def test_a_codex_prompt_showing_only_its_placeholder_is_typed_into(env):
+    pane(env, "%27", CODEX_BOX.format("Ask Codex to do anything"))
+    assert team(env, "send", "agent4", "plan ready T1") == 0
+    assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] plan ready T1", "Enter"]
+    assert not (env.run / ht.WHEN_IDLE).exists()
+
+
+def test_a_busy_codex_over_tmux_with_a_draft_has_the_message_held(env, capsys):
+    pane(env, "%27", CODEX_BUSY_BOX.format("can we start a wind-down"))
+    assert team(env, "send", "agent4", "approved") == 0
+    assert "held: agent4 has a draft" in capsys.readouterr().out
+    assert keys(env) == [] and held_texts(env, "agent4") == ["approved"]
+
+
+@pytest.mark.parametrize(
+    "seat,screen",
+    [
+        ({"cli": "cursor-agent", "command": "cursor-agent --model grok-4.7-high"}, GROK_BOX),
+        ({"cli": "pi", "command": "pi --model x"}, PI_BOX),
+    ],
+    ids=["cursor-agent", "pi"],
+)
+def test_a_cursor_or_pi_prompt_holding_a_draft_is_not_typed_into(env, capsys, seat, screen):
+    path = env.run / "agents.json"
+    data = json.loads(path.read_text())
+    data["agents"]["agent12"] = {"tab_title": "agent12", "role": "agent", "tmux_target": "%35"} | seat
+    path.write_text(json.dumps(data))
+    pane(env, "%35", screen.format("half a thought"))
+    assert team(env, "send", "agent12", "hello") == 0
+    assert "held: agent12 has a draft" in capsys.readouterr().out and keys(env) == []
+    pane(env, "%35", screen.format("\n".join(f"line {i}" for i in range(9))))  # past the last 8 lines of the screen
+    assert team(env, "send", "agent12", "hello") == 0
+    assert "held: agent12 has a draft" in capsys.readouterr().out and keys(env) == []
+    pane(env, "%35", screen.format(""))
+    assert team(env, "send", "agent12", "hello", "--held") == 0
+    assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] hello", "Enter"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--run", "R", "send", "orchestrator", "x", "--from", "minder", "--when-idle"],
+        ["send", "orchestrator", "x", "--run", "R", "--from", "minder", "--when-idle"],
+        ["send", "--when-idle", "orchestrator", "x", "--from", "minder", "--run", "R"],
+    ],
+)
+def test_a_minder_line_to_a_codex_orchestrator_with_a_draft_is_held_in_every_option_order(env, capsys, argv):
+    agents = json.loads((env.run / "agents.json").read_text())
+    agents["agents"]["orchestrator"] |= {"cli": "codex", "command": "codex -m gpt-6.3-astra"}
+    (env.run / "agents.json").write_text(json.dumps(agents))
+    pane(env, "%23", CODEX_BOX.format("Read the brief and start"))
+    argv = [str(env.run) if a == "R" else a for a in argv]
+    assert ht.main(argv, sleep=lambda s: None) == 0
+    assert "held: orchestrator has a draft" in capsys.readouterr().out
+    assert keys(env) == [] and held_texts(env, "orchestrator") == ["x"]
+
+
+def test_assign_refuses_a_carried_ticket_whose_spec_is_gone_before_it_clears_the_seat(env, capsys, monkeypatch):
+    import board
+
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    gone = env.tmp / "spec.md"  # on the earlier run's machine; its text was not kept then
+    board.change(env.run, lambda _: [board.event("orchestrator", "add", "T1", title="fix the page", spec=str(gone))])
+    monkeypatch.setattr(board, "ours", lambda e, run_id: e["op"] != "add")
+    pane(env, "%25", IDLE)
+    assert team(env, "assign", "agent2", "T1") == 1
+    assert "its spec/worktree is gone" in capsys.readouterr().err
+    assert keys(env) == []  # no /clear reached the pane

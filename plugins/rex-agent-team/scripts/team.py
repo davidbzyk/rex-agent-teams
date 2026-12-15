@@ -116,8 +116,9 @@ same way, without asking, while the run's minder runs. --held, the minder's deli
 message, is refused (exit 1) at a blocked or busy pi pane and stays held; at any other busy pane it
 is sent, so a message an earlier version held for a busy pane still goes. --force on a busy pane
 that is not pi is no longer needed.
-An idle claude or agy pane whose prompt holds a draft (text on its `>` row) is never typed into,
---force or not: the message is held the same way, and --held is refused there (exit 1).
+A claude, agy, codex, grok, cursor-agent or pi pane, idle or busy, whose prompt holds a draft (text
+on its prompt row, not the hint an empty prompt shows) is never typed into, --force or not: the
+message is held the same way, and --held is refused there (exit 1).
 
 tally reads RUN_DIR/ledger.jsonl, one row per assignment: round, dataset, step, tab, model, started,
 ended, outcome (pass|fail|escalated|abandoned; empty means still open), rework_rounds,
@@ -214,8 +215,22 @@ CLEAR_MENU = {
 EMPTY_AGY = re.compile(
     r"─{3,}\n\s*>\n\s*─{3,}(?:\n\s*(?:● |─{3,}|esc to cancel|\? for shortcuts)[^\n]*)*\Z"
 )
-# The prompt row of a claude or agy input box, and what is typed in it: text there is someone's draft.
+# The prompt row of each harness's input box, and what is typed in it: text there is someone's draft
+# (captured live: codex 0.177 `› `, Grok Build 2.0 `│ ❯ … │`, Cursor's agent `→ `). Pi has no row
+# mark: its input is the rows between the last two rules.
 PROMPT_ROW = re.compile(r"^\s*[>❯]\s?(.*)$")
+PROMPT_ROWS = {
+    "codex": re.compile(r"^›\s?(.*)$"),
+    "cursor-agent": re.compile(r"^\s*│?\s*[❯→]\s?(.*?)\s*│?$"),
+}
+RULE = re.compile(r"^─{3,}$")
+# Text an empty prompt shows (captured live), which is no draft.
+NO_DRAFT = {
+    "claude": re.compile(r'^Try "'),
+    "codex": re.compile(r"^Ask Codex to do anything$"),
+    # Cursor's agent keeps the last prompt in its box: a line the team typed there is no draft
+    "cursor-agent": re.compile(r"^(?:Add a follow-up|Plan, search, build anything|\[from )"),
+}
 # A character that must never reach a pane: C0 controls except tab and newline, DEL, C1, LS and PS.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")
 LOCK_WAIT = 60  # seconds to wait for another sender to finish in the same pane
@@ -894,14 +909,22 @@ def nonblank(text: str) -> list[str]:
 
 
 def draft(term: Tmux | Cmux | Rex, agent: Agent) -> bool:
-    """Whether the input box of a claude or agy seat holds text someone is typing: a line typed
-    there would join it. Its last prompt row near the bottom of the screen; Claude's `Try "…"` hint is no draft."""
-    if agent.harness not in ("claude", "agy"):
-        return False
-    for ln in reversed(nonblank(term.capture(agent.target, 60) or "")[-BUSY_TAIL:]):
-        if m := PROMPT_ROW.match(ln):
+    """Whether a seat's input box holds text someone is typing: a line typed there would join it.
+    Its last prompt row near the bottom of the screen (pi: a row between its last two rules); the
+    text an empty prompt shows is no draft."""
+    harness = "cursor-agent" if agent.harness == "grok" else agent.harness
+    # the whole screen, bottom up: a draft of a few lines pushes its first row (pi: the box's upper rule)
+    # past the last few lines, and anything older on the screen is above the input box
+    screen = nonblank(term.capture(agent.target, 60) or "")
+    if harness == "pi":
+        rules = [i for i, ln in enumerate(screen) if RULE.match(ln.strip())]
+        return len(rules) >= 2 and rules[-1] - rules[-2] > 1
+    row = PROMPT_ROWS.get(harness, PROMPT_ROW)
+    for ln in reversed(screen):
+        if m := row.match(ln):
             text = m.group(1).strip()
-            return bool(text) and not (agent.harness == "claude" and text.startswith('Try "'))
+            hint = NO_DRAFT.get(harness)
+            return bool(text) and not (hint and hint.match(text))
     return False
 
 
@@ -1127,7 +1150,13 @@ def cmd_send(
             until = "its open prompt is gone" if state == "blocked" else "its pane is idle"
             print(f"held for {agent.tab}, {state}: sent once {until} ({hold(run, row)})")
             return 0
-        if not untyped and state == "idle" and draft(tmux, agent):  # never typed onto someone's draft, forced or not
+        # never typed onto someone's draft, idle or busy, forced or not (a busy codex over cmux, or a busy
+        # Rex seat whose hooks take its inbox, gets a message; Rex.deliver checks the draft before typing)
+        messaged = state == "busy" and (
+            (isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex")
+            or (isinstance(tmux, Rex) and tmux.takes(agent, run))
+        )
+        if not (untyped or messaged) and state in ("idle", "busy") and draft(tmux, agent):
             if args.held:
                 raise Refused(f"{agent.tab}: its prompt holds a draft")
             row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}

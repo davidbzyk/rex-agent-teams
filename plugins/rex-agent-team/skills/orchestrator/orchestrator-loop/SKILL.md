@@ -18,6 +18,8 @@ Before the first assignment:
   when it has parts; its verdict answers the question on the ticket that asked.
 - Ask the user for every production number, access or signed-in check the backlog needs, all in one
   message.
+- In a cloud lane, read `$HOME/.lane-sign-ins` and ask the user once, in your first reply, for any
+  browser sign-in it lacks, naming `./lane sign-in <lane> <name>` on their Mac.
 - Every rung that has seats has a ticket. Write mechanical tickets for the LOW seats, or do not start them.
 - Split a hard ticket so the MEDIUM seats get build slices.
 - Never open a blocking menu, and never hold work on a question the architecture already established
@@ -57,12 +59,19 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    runs until it recovers, then let them go one at a time.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
-   what's blocking, or start QA. No seat holds most of the work. When one seat or none is working and
+   what's blocking, or start QA. No seat holds most of the work. While the machine has room, never leave a free seat idle while a
+   ticket at or below its rung is on the board or can be added from the tracker: the minder's count is
+   the cue. When one seat or none is working and
    every other ticket waits on the user, tell the user that turn, once per change: which seats are idle,
    what waits on them (each with its one exact action), that the lane keeps billing when the run is in a cloud lane, and an offer to
    wind down the idle seats or the lane.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
+
+**Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,
+not one step at a time. At the third revision of the same offline step, stop it: re-scope it, split it to
+another seat, or end it with its findings in the handoff. A shared resource (a measured database, a timed
+run) is named on its ticket with `board note`, not handed from seat to seat by message.
 
 Then the seats that went quiet: one idle past 30 minutes with an open ticket, or whose last send did not
 arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"` and then

@@ -361,6 +361,16 @@ def test_a_message_whose_typed_fallback_fails_is_queued_again(env, monkeypatch):
     assert [m["state"] for m in inbox.listing(env.run, "codex1")] == ["queued", "queued"]
 
 
+def test_a_busy_seat_with_a_draft_still_gets_an_inbox_message(env, capsys):
+    with_agy(env)
+    busy = AGY_PROMPT.replace("\n>\n", "\n> half a thought\n")
+    (env.state / "screens" / "block:0000-agy1.txt").write_text("⣾  Reading file...\n" + busy)
+    assert team(env, "send", "agy1", "stop", "--from", "agent9", sleep=lambda _: None) == 0
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in capsys.readouterr().out
+    assert [m["state"] for m in inbox.listing(env.run, "agy1")] == ["queued"]
+    assert not (env.run / ht.WHEN_IDLE).exists()  # not held for the draft to clear
+
+
 def test_a_seat_that_went_idle_with_a_draft_keeps_the_message_queued(env, capsys):
     with_agy(env)
     screen = env.state / "screens" / "block:0000-agy1.txt"

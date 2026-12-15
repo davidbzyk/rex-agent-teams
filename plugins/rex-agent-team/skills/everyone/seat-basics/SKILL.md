@@ -25,7 +25,7 @@ Each item here cost a seat a turn or more in an earlier run.
    started listens in the ticket's worktree, so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
 
-## Nine more
+## Eleven more
 
 - Board text past 300 characters, 600 for a handoff or an answer, is cut on its row and kept whole in the run
   folder, which is deleted with the lane: put what was found and what is left first, never a file named in its
@@ -43,6 +43,9 @@ Each item here cost a seat a turn or more in an earlier run.
   `waitFor`), never `sleep`. To wait for an outside job (a paid run, a CI run), use `board bg <id> -- <a command that exits
   when the job ends>`. Never poll a task's status (`manage_task status`). Say a timer is set only after the
   call that set it.
+- A failed bounded run uses up its approval: keep its first failure and its output, and ask the
+  orchestrator before running it again. Report the exact interpreter, revision and path each check ran.
+- When `team send` prints `queued`, say "queued" in your reply, never "sent" or "delivered".
 - Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
   `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
   variable (its `--help` names it), never into `$HOME/.config`. A temporary fixture, config or script a

@@ -2200,14 +2200,137 @@ def test_a_long_put_or_done_note_keeps_its_full_text_in_a_file(run, monkeypatch,
 def test_take_refuses_a_carried_ticket_whose_spec_is_gone(run, tmp_path, monkeypatch, capsys):
     spec = tmp_path / "spec.md"
     spec.write_text("# spec\n")
-    b(run, "add", "one", "--spec", str(spec), "--seat", "user")
+    # added as runs before the spec's text was kept recorded it: its path only
+    board.change(run, lambda _: [board.event("user", "add", "T1", title="one", spec=str(spec))])
     spec.unlink()
     assert b(run, "take", "T1", "--seat", "agent1") == 0  # added in this run: its seat writes it again
     b(run, "drop", "T1", "back", "--seat", "agent1")
     monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # every event from an earlier run
     capsys.readouterr()
     assert b(run, "take", "T1", "--seat", "agent1") == 1
-    assert "T1 was carried from an earlier run and its spec/worktree is gone" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "T1 was carried from an earlier run and its spec/worktree is gone" in err
+    assert "board note T1 --spec PATH" in err
+    again = tmp_path / "again.md"
+    again.write_text("# spec, again\n")
+    assert b(run, "note", "T1", "--spec", str(again), "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["spec"] == str(again.resolve())
+
+
+def carried(monkeypatch):
+    """Every ticket was added in an earlier run, on a machine that is gone."""
+    monkeypatch.setattr(board, "ours", lambda e, run_id: e["op"] != "add")
+
+
+def test_a_re_spec_to_an_unreadable_file_drops_the_old_text(run, tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "spec.md"
+    spec.write_text("# old requirements\n")
+    b(run, "add", "one", "--spec", str(spec), "--seat", "user")
+    gone = tmp_path / "new.md"
+    gone.write_text("")  # empty: no text to keep
+    assert b(run, "note", "T1", "--spec", str(gone), "--seat", "orchestrator") == 0
+    gone.unlink()
+    carried(monkeypatch)
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 1  # refused, not given the old spec's text
+    assert "board note T1 --spec PATH" in capsys.readouterr().err
+
+
+def test_a_carried_ticket_whose_spec_is_gone_gets_it_back_from_its_kept_text(run, tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "spec.md"
+    spec.write_text("# Fix the picker\nRead the roster first.\n")
+    b(run, "add", "one", "--spec", str(spec), "--seat", "user")
+    spec.unlink()
+    carried(monkeypatch)
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    back = run / "plans" / "issues" / "T1.md"
+    assert back.read_text() == "# Fix the picker\nRead the roster first.\n"
+    assert tickets(run)["T1"]["spec"] == str(back.resolve())
+    assert f"spec: {back.resolve()}" in capsys.readouterr().out
+
+
+def test_a_carried_ticket_whose_worktree_is_gone_is_taken_with_the_line_to_make_it_again(run, tmp_path, monkeypatch, capsys):
+    gone = tmp_path / "wt" / "T1"
+    b(run, "add", "one", "--branch", "eq/T1", "--worktree", str(gone), "--seat", "user")
+    carried(monkeypatch)
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0].startswith(f"run first: git worktree add {gone.resolve()} eq/T1,")
+    assert tickets(run)["T1"]["worktree"] is None and tickets(run)["T1"]["branch"] == "eq/T1"
+
+
+def test_a_carried_ticket_with_no_branch_is_refused_when_its_worktree_is_gone(run, tmp_path, monkeypatch, capsys):
+    b(run, "add", "one", "--worktree", str(tmp_path / "gone"), "--seat", "user")
+    carried(monkeypatch)
+    assert b(run, "take", "T1", "--seat", "agent1") == 1
+    assert "its spec/worktree is gone" in capsys.readouterr().err
+
+
+def test_a_specs_secrets_stay_out_of_the_record_and_the_text_written_back(run, tmp_path, monkeypatch):
+    key = f"sk-ant-api03-{'A' * 40}"
+    spec = tmp_path / "spec.md"
+    spec.write_text(f"# spec\nuse {key} for the call\n")
+    b(run, "add", "one", "--spec", str(spec), "--seat", "user")
+    added = next(e for e in board.read_events(run)[0] if e["op"] == "add")
+    assert key not in added["spec_text"] and "[secret hidden]" in added["spec_text"]
+    spec.unlink()
+    carried(monkeypatch)
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert key not in (run / "plans" / "issues" / "T1.md").read_text()
+
+
+def test_only_the_orchestrator_or_the_person_re_specs_a_ticket(run, tmp_path, capsys):
+    spec = tmp_path / "new.md"
+    spec.write_text("# new\n")
+    b(run, "add", "one", "--seat", "user")
+    assert b(run, "note", "T1", "--spec", str(spec), "--seat", "agent1") == 1
+    assert "only the orchestrator or" in capsys.readouterr().err and tickets(run)["T1"]["spec"] is None
+    assert b(run, "note", "T1", "--spec", str(spec), "--seat", "orchestrator") == 0
+    assert b(run, "note", "T1", "and again", "--spec", str(spec), "--seat", "user") == 0
+    t = tickets(run)["T1"]
+    assert t["spec"] == str(spec.resolve()) and t["spec_text"] == "# new\n"
+    assert b(run, "note", "T1", "--seat", "agent1") == 2  # neither a line nor a spec
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--seat", "orchestrator", "--run", "R", "note", "T1", "--spec", "S"],
+        ["note", "T1", "--spec", "S", "--seat", "orchestrator", "--run", "R"],
+        ["--seat", "orchestrator", "note", "--spec", "S", "T1", "--run", "R"],
+        ["--run", "R", "note", "--seat", "orchestrator", "T1", "--spec", "S"],
+        ["note", "T1", "--seat", "orchestrator", "--run", "R", "--spec", "S"],
+    ],
+)
+def test_note_spec_takes_its_options_in_every_order(run, tmp_path, argv):
+    spec = tmp_path / "new.md"
+    spec.write_text("# new\n")
+    b(run, "add", "one", "--seat", "user")
+    argv = [{"R": str(run), "S": str(spec)}.get(a, a) for a in argv]
+    assert board.main(argv) == 0
+    assert tickets(run)["T1"]["spec"] == str(spec.resolve())
+
+
+def test_a_seat_is_shown_the_kinds_it_repeated_this_run(run):
+    def called(seat: str, kind: str, what: str, run_id: str = "r2", fix: str = "run it") -> dict:
+        return board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, kind=kind, what=what, fix=fix, quote="q") | {"run_id": run_id}
+
+    events = [
+        called("agent1", "skipped-check", "no lint", run_id="r1"),  # an earlier run's: not this run's repeat
+        called("agent1", "untested-claim", "said tests pass"),
+        called("agent1", "untested-claim", "said it ran"),
+        called("agent4", "queued-as-sent", "said delivered"),
+        called("agent4", "queued-as-sent", "said sent"),
+        called("agent1", "skipped-check", "no lint"),
+        called("agent1", "unread-skill", "skipped it"),
+        called("agent1", "unread-skill", "skipped it again", fix=""),  # the checker may leave the fix empty
+    ]
+    mine = board.lessons([{k: v for k, v in e.items() if v != ""} for e in events], "agent1", "r2")  # as event() records it
+    assert mine[-1] == ("yours this run: untested-claim (2 times): said it ran Instead: run it; "
+                        "unread-skill (2 times): skipped it again Instead:")
+    assert not any(ln.startswith("yours this run") for ln in board.lessons(events, "agent2", "r2"))
 
 
 def test_a_handoff_keeps_600_characters_on_its_row_and_a_note_300(run, capsys):

@@ -4,6 +4,7 @@
 #   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
 #                                    its board: a lane goes on with the board, grades and notes of the last of its name
 #   ./lane show <lane>               print the address to paste into the Rex app (up does this too)
+#   ./lane sign-in <lane> <name>     hand a running lane one browser sign-in: auth-admin, auth-owner or auth-user
 #   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
 #   ./lane rm <lane>                 end it: save its logs and record on this Mac, check them, delete it (asks first)
@@ -15,10 +16,19 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-usage() { sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,15s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 images() { sbx --cloud template ls --json | jq -r --arg i "$image" '.[].name | select(test("^" + $i + "(-[0-9]{8}-[0-9]{6})?$"))' | sort; }
 id() { sbx --cloud ls --json | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }; }
 port() { echo $((20000 + $(printf %s "$1" | cksum | cut -d" " -f1) % 10000)); }  # lane-start works out the same one
+sign_ins="auth-admin auth-owner auth-user"
+sign_in() {  # <lane> <name>: one browser sign-in for every seat's lane-browser (sandbox.md): a fresh one for this lane from
+    # your own local/sign-in, or else the one saved in local/; on a pipe, readable by the lane's user alone, never in the image
+    local state
+    state=$([[ -x $here/local/sign-in ]] && "$here/local/sign-in" "$2") || state=$(cat "$here/local/$2.json" 2>/dev/null) ||
+        { echo "$2: none from local/sign-in or local/; QA that needs it will block" >&2; return 1; }
+    printf '%s\n' "$state" |
+        sbx --cloud exec -i "$1" bash -lc 'umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser"' "$2"
+}
 board() {  # over Docker's SSH, so only this Mac can open it
     local at p
     at=$(id "$1")@sbx_cloud p=$(port "$1")
@@ -196,12 +206,13 @@ wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park ea
 left() {  # <Docker's list of lanes> <vm id>: seconds until that lane's 24 hours are up
     jq -er --arg v "$2" '.[] | select(.id == $v) | .created_at | sub("\\.[0-9]+Z$"; "Z") | fromdate + 86400 - now | floor' <<<"$1"
 }
-wrap() {  # <vm id>: send the note to the orchestrator as the minder would; held if it is busy, which is what --when-idle asks
+wrap() { say_to_lead "$1" "$wrapnote"; }
+say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the minder would; held if it is busy, which is what --when-idle asks
     local r=0
     # the newest run folder, found by the lineup.json launch/mac writes in every one (a run on Postgres has no agents.json)
     sbx --cloud exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
         run=${run%%$'"'"'\n'"'"'*} && [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
-        exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$wrapnote" || r=$?
+        exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$2" || r=$?
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
 }
 follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, stops or is deleted
@@ -326,7 +337,7 @@ case "${1-}" in
             LANE_ROSTER_JSON=$(jq -sce 'if length == 1 and (.[0] | type) == "object" then .[0] else error("not one object") end' "$here/rosters/$LANE_ROSTER.json") ||
                 { echo "lane: rosters/$LANE_ROSTER.json is not one JSON object" >&2; exit 2; }
         fi
-        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_PLUGIN_REPO ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
         from=$(images | tail -1)
@@ -348,13 +359,12 @@ case "${1-}" in
         setup
         psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
             sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
-        # Your browser sign-ins, for every seat's lane-browser (sandbox.md): a fresh one for this lane from your own
-        # local/sign-in, or else the one saved in local/; each on a pipe, readable by the lane's user alone, never in the image.
-        for f in auth-admin auth-owner auth-user; do
-            state=$([[ -x $here/local/sign-in ]] && "$here/local/sign-in" "$f") || state=$(cat "$here/local/$f.json" 2>/dev/null) || continue
-            printf '%s\n' "$state" |
-                sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/"$0".json && echo "$0.json is in, for lane-browser"' "$f"
+        # Your browser sign-ins; $HOME/.lane-sign-ins lists those that went in, for the orchestrator to ask for the rest.
+        went=
+        for f in $sign_ins; do
+            if sign_in "$2" "$f"; then went+=$f$'\n'; fi
         done
+        printf '%s' "$went" | sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-sign-ins'
         grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | sbx --cloud exec -i "$2" bash -lc \
@@ -364,6 +374,12 @@ case "${1-}" in
         board "$2"
         ready=1 ;;
     show) [[ $# == 2 ]] || usage; show "$2" ;;
+    sign-in)
+        [[ $# == 3 && " $sign_ins " == *" $3 "* ]] || usage
+        id "$2" >/dev/null
+        sign_in "$2" "$3" || exit 1
+        sbx --cloud exec "$2" bash -lc 'umask 077; grep -qsxF "$0" $HOME/.lane-sign-ins || echo "$0" >> $HOME/.lane-sign-ins' "$3"
+        say_to_lead "$2" "$3.json is in, for lane-browser" || echo "lane: could not tell $2's orchestrator that $3 is in" >&2 ;;
     board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/" ;;  # copying is what closes the tunnel
     sync) [[ $# == 2 ]] || usage; sync "$2" ;;
     follow) [[ $# == 3 ]] || usage; follow "$2" "$3" ;;  # what sync leaves running

@@ -72,8 +72,7 @@ done
 export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
 # Every answer from git is assigned before it is tested: inside [[ ]] its failure would read as "nothing to save".
 rm -rf "$keep/unpushed"
-# ~/plugin-repo is the plugin's own checkout (LANE_PLUGIN_REPO), where the wind-down's plugin PRs are made.
-for repo in ~/workspace/*/ ~/plugin-repo/; do
+for repo in ~/workspace/*/; do
     [[ -d $repo/.git ]] || continue
     out=$keep/unpushed/$(basename "$repo")
     mkdir -p "$out"

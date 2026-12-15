@@ -45,6 +45,8 @@ if [[ -z ${GH_REPO-} ]]; then
         printf 'export GH_REPO=%q\n' "${BASH_REMATCH[2]%.git}" >> "$HOME/.lane-env"
     fi
 fi
+# The plugin's own repo, for the wind-down's plugin PR: its folder is LANE_PLUGIN_CHECKOUT.
+lane-plugin >> "$HOME/.lane-env"
 # The browser trusts only the certificates in its own store, added one at a time.
 if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
     mkdir -p ~/.pki/nssdb
@@ -69,12 +71,6 @@ fi
 grep -qxF "$src" "$persist" || printf '%s\n' "$src" >> "$persist"
 # Linear and whatever else the lane was created with, for every seat's CLI.
 [[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
-# LANE_PLUGIN_REPO: this plugin's repo, where the orchestrator opens the run's agreed plugin changes as a PR.
-if [[ -n ${LANE_PLUGIN_REPO-} && ! -e $HOME/plugin-repo ]]; then
-    plugin=$LANE_PLUGIN_REPO
-    [[ $plugin == *:* ]] || plugin=https://github.com/$plugin.git
-    said=$(git clone -q "$plugin" "$HOME/plugin-repo" 2>&1) || echo "lane-start: no plugin checkout: ${said##*$'\n'}" >&2
-fi
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
 # same name: the page takes comments only at its own port, so the tunnel has to use it at both ends.
 /opt/lane/plugin/server/setup-db
