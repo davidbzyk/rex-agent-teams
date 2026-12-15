@@ -16,7 +16,7 @@ while :; do
     rows=
     [[ $out != *$'\n'* ]] || rows=${out%$'\n'*}
     # Only a digest of the last block is kept between copies, never the record's rows.
-    sum=$(sha256sum <<<"$rows")
+    sum=$(sort <<<"$rows" | sha256sum)  # sorted: lane.sql gives its rows in no set order
     if [[ -n $rows && $sum != "$last" ]]; then
         printf '%s\n' "$out" || exit 0
         last=$sum quiet=0

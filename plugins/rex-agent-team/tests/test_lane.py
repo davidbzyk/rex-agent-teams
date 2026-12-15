@@ -266,10 +266,15 @@ def test_a_lane_whose_changes_cannot_be_saved_here_is_told_after_ten_minutes(tmp
     assert "x has not been copied for 10 minutes" in told
 
 
-def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]"):
+def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]", beats=0):
     """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
-    until Docker reports it deleted (or then). Return what it printed, what it told the user, typed to the lane, and closed."""
+    until Docker reports it deleted (or then). With beats, each connection then says it is still there that many times,
+    each 10 seconds after follow last looked at the record. Return what it printed, what it told the user, typed to the
+    lane, and closed."""
     lane_in(tmp)
+    stream, clock = 'printf "end\\t1\\t{}\\n"', tmp / "sbx_calls"
+    if beats:
+        stream, clock = stream + f"; for i in {{1..{beats}}}; do echo; done", tmp / "looked"
     looks, told, typed, closed, sbx_calls = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls"))
     saving = "false"  # saving the lane fails, or with pack, sends that .tgz
     if pack is not None:
@@ -281,15 +286,20 @@ def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]
             tmp,
             sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
             # Each connection sends one change and drops: a round. Saving the lane is the other bash -s.
-            ssh=f'cat >/dev/null; case "$*" in *"bash -s stream") printf "end\\t1\\t{{}}\\n" ;; *"bash -s") echo save >> {tmp}/saves; {saving} ;; esac',
-            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
+            ssh=f'cat >/dev/null; case "$*" in *"bash -s stream") {stream} ;; *"bash -s") echo save >> {tmp}/saves; {saving} ;; esac',
+            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || {{ printf x >> {tmp}/looked; echo 1; }}; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
                  f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
             rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
-            sleep="", createdb="", date=f'[[ $1 != +%s ]] || {{ c=$(<{sbx_calls}); echo $((${{#c}} * 10)); exit; }}; ' + DATE,  # 10 seconds a round
+            sleep="", createdb="", date=f'[[ $1 != +%s ]] || {{ c=$(cat {clock} 2>/dev/null); echo $((${{#c}} * 10)); exit; }}; ' + DATE,  # 10 seconds a round
         ) | {"LANE_IDLE": "-1"},
     )  # fmt: skip
     typed = typed.read_text() if typed.exists() else ""  # nothing typed when no orchestrator is found
     return run.stdout, told.read_text(), typed, closed.read_text().split()
+
+
+def test_a_finished_lane_whose_save_failed_is_tried_again_while_its_connection_only_says_it_is_there(tmp_path):
+    quiet_lane(tmp_path, 1, rounds=1, beats=100)  # one connection: a change, then 1000 seconds of nothing new
+    assert (tmp_path / "saves").read_text().count("save") >= 3  # at once, then every 5 minutes
 
 
 def test_a_quiet_lane_gets_its_orchestrator_poked_and_keeps_its_board(tmp_path):

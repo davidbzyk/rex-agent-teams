@@ -290,11 +290,9 @@ follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is f
         # No read timeout: Bash 3.2 cannot tell one from the end, and drops what it had read of the line.
         r=1
         ((!up)) || { IFS= read -r -u 3 line && r=0; }
-        if ((r == 0)); then
-            if [[ -z $line ]]; then
-                bad=0  # the lane saying it is still there, with nothing left to save
-                continue
-            fi
+        if ((r == 0)) && [[ -z $line ]]; then
+            bad=0  # the lane saying it is still there, with nothing left to save: on to the clocks
+        elif ((r == 0)); then
             block+=$line$'\n'
             [[ $line == end$'\t'* ]] || continue
             if printf %s "$block" | psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql"; then
