@@ -96,8 +96,15 @@ def unfinished(run: Path, seat: str) -> str | None:
         if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
             continue
         needs = board.pr_checked(run, t) if t["pr"] and board.unmerged(t) else None
-        lead = [e for e in events if str(e["id"]) == t["id"] and e.get("by") == "orchestrator"]
-        if needs and lead and lead[-1]["op"] in ("block", "ruling"):  # the orchestrator said to leave its threads
+        mine = [e for e in events if str(e["id"]) == t["id"]]
+        # the orchestrator's last word on it, by place: two of its events can be equal to the second
+        at = next((i for i in range(len(mine) - 1, -1, -1) if mine[i].get("by") == "orchestrator"), None)
+        lead = mine[at]["op"] if at is not None else None
+        # held, until the orchestrator's next word, or the ticket moving on (as board's hold ends)
+        moved = at is not None and any(e["op"] in ("put", "drop", "reopen", "reassign") for e in mine[at + 1:])
+        if needs and lead == "block" and t["state"] == "taken" and not moved:
+            needs = None
+        elif needs and lead == "ruling":  # leave its threads; a redesign is still the seat's
             needs = ", ".join(n for n in needs.split(", ") if "open review thread" not in n)
         if needs and not running(run, {t["id"]}):  # the seat's own job on it may be what fixes it
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")

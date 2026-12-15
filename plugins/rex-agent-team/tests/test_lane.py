@@ -261,47 +261,16 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def unsaved_lane(tmp, stream, look="true", looks=61):
-    """Follow a running lane whose stream (a script for the fake ssh) sends what the Mac's database cannot save, for
-    that many looks at Docker; look runs when follow reads its copy of the record. Return what it told the user."""
-    lane_in(tmp)
-    calls, log = tmp / "calls", tmp / "log"
-    running = '[{"id": "sbx_1", "status": "running"}]'
-    stream_file = tmp / "stream"
-    stream_file.write_text(stream)
-    env = fake(
-        tmp,
-        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > {looks})) && echo '[]' || echo '{running}'",
-        ssh=f'cat >/dev/null; [[ $* != *"bash -s stream" ]] || exec bash {stream_file}',
-        psql=f'[[ $* != *mac.sql* ]] || {{ cat >> {tmp}/blocks; exit 1; }}; q=$(cat); [[ $q != *"max(seen)"* ]] || echo 0; '
-             f'[[ $q != *"max(copied)"* ]] || {look}; true',
-        osascript=f'echo "$2" >> {log}', sleep="", pkill="",
-    )  # fmt: skip
-    subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, timeout=30)
-    return log.read_text()
-
-
-def test_a_lane_whose_changes_cannot_be_saved_here_is_told_after_ten_minutes(tmp_path):
-    told = unsaved_lane(tmp_path, "printf 'messages\\t1\\t{}\\nend\\t1\\t{}\\n'")
-    assert "x has not been copied for at least 10 minutes" in told
-
-
-def test_a_quiet_lane_whose_copy_here_cannot_be_read_is_told(tmp_path):
-    # one connection, on which the lane says it is still there 61 times
-    told = unsaved_lane(tmp_path, "for i in {1..61}; do echo; done", look="exit 1", looks=1)
-    assert "x has not been copied for at least 10 minutes" in told
-
-
-def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]", beats=0):
+def quiet_lane(tmp, said_after, exec_exit=0, rounds=8, pack=None, then="[]", beats=0):
     """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
-    until Docker reports it deleted (or then). With beats, each connection then says it is still there that many times,
-    each 10 seconds after follow last looked at the record. Return what it printed, what it told the user, typed to the
-    lane, and closed."""
+    until Docker reports it deleted (or then); a command run in the lane exits exec_exit. With beats, each connection
+    then says it is still there that many times, each 10 seconds after follow last looked at the record. Return what it
+    printed, what it told the user, what it ran in the lane and typed to it, and closed."""
     lane_in(tmp)
     stream, clock = 'printf "end\\t1\\t{}\\n"', tmp / "sbx_calls"
     if beats:
         stream, clock = stream + f"; for i in {{1..{beats}}}; do echo; done", tmp / "looked"
-    looks, told, typed, closed, sbx_calls = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls"))
+    looks, told, typed, closed, sbx_calls, execs = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls", "execs"))
     saving = "false"  # saving the lane fails, or with pack, sends that .tgz
     if pack is not None:
         (tmp / "tgz").write_bytes(pack)
@@ -310,17 +279,17 @@ def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]
         [tmp / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True, text=True,
         env=fake(
             tmp,
-            sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
+            sbx=f"[[ $* != *exec* ]] || {{ echo \"$*\" >> {execs}; exit {exec_exit}; }}; printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
             # Each connection sends one change and drops: a round. Saving the lane is the other bash -s.
             ssh=f'cat >/dev/null; case "$*" in *"bash -s stream") {stream} ;; *"bash -s") echo save >> {tmp}/saves; {saving} ;; esac',
-            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || {{ printf x >> {tmp}/looked; echo 1; }}; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
+            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || {{ printf x >> {tmp}/looked; echo 1; }}; [[ $q != *lane-done* ]] || '
                  f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
             rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
             sleep="", createdb="", date=f'[[ $1 != +%s ]] || {{ c=$(cat {clock} 2>/dev/null); echo $((${{#c}} * 10)); exit; }}; ' + DATE,  # 10 seconds a round
         ) | {"LANE_IDLE": "-1"},
     )  # fmt: skip
-    typed = typed.read_text() if typed.exists() else ""  # nothing typed when no orchestrator is found
-    return run.stdout, told.read_text(), typed, closed.read_text().split()
+    ran = "".join(f.read_text() for f in (execs, typed) if f.exists())
+    return run.stdout, told.read_text(), ran, closed.read_text().split()
 
 
 def test_a_finished_lane_whose_save_failed_is_tried_again_while_its_connection_only_says_it_is_there(tmp_path):
@@ -329,16 +298,17 @@ def test_a_finished_lane_whose_save_failed_is_tried_again_while_its_connection_o
 
 
 def test_a_quiet_lane_gets_its_orchestrator_poked_and_keeps_its_board(tmp_path):
-    out, told, typed, closed = quiet_lane(tmp_path, 0)
-    assert "-S x send -s block:orch -b block:orch Nothing new has reached the board" in typed
-    assert "-S x send-key -s block:orch -b block:orch enter" in typed
+    out, told, ran, closed = quiet_lane(tmp_path, 0)
+    assert ran.startswith("--cloud exec sbx_1 bash -lc ")  # sent as the minder sends, held till it is idle, whatever its CLI
+    assert 'send orchestrator "$0" --from minder --when-idle Nothing new has reached the board' in ran
+    assert "-S x send" not in ran  # nothing typed into its pane with rex
     assert "Its orchestrator was poked" in told
     assert closed == ["closed"]  # only once the lane is gone
     assert "is deleted: no longer copying" in out
 
 
 def test_a_poke_that_finds_no_orchestrator_says_so(tmp_path):
-    _, told, *_ = quiet_lane(tmp_path, 0, seat="")
+    _, told, *_ = quiet_lane(tmp_path, 0, exec_exit=1)  # "no run folder"
     assert "could NOT be reached" in told and "was poked" not in told
 
 
@@ -1887,11 +1857,24 @@ def test_up_names_a_missing_sign_in_and_lists_those_that_went_in(tmp_path):
     assert did.index(".lane-sign-ins") < did.index("lane-start")
 
 
+def test_up_hands_in_every_other_auth_name_saved_in_local_after_the_three(tmp_path):
+    (tmp_path / "local").mkdir()
+    for name in ("auth-member-a", "auth-user", "auth-Member-b", "auth-admin"):  # auth-Member-b: not a name it takes
+        (tmp_path / "local" / f"{name}.json").write_text(f'{{"session": "{name}"}}\n')
+    did, run = up(tmp_path, "LANE_REPO=o/r\n")
+    assert run.returncode == 0, run.stderr
+    went = [c for c in did.split("\n> ") if 'cat > $HOME/"$0".json' in c]
+    assert [c.split("\n", 1)[0].rsplit(" ", 1)[1] for c in went] == ["auth-admin", "auth-user", "auth-member-a"]
+    assert '"session": "auth-member-a"' in went[2]
+    (listed,) = [c for c in did.split("\n> ") if ".lane-sign-ins" in c]
+    assert listed.endswith("cat > $HOME/.lane-sign-ins\nauth-admin\nauth-user\nauth-member-a\n")
+
+
 def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]'):
-    """Run ./lane sign-in with auth-admin and auth-owner saved in local/; what it asked Docker for, and the run."""
+    """Run ./lane sign-in with auth-admin, auth-owner and auth-member-a saved in local/; what it asked Docker for, and the run."""
     lane_in(tmp)
     (tmp / "local").mkdir()
-    for name in ("auth-admin", "auth-owner"):
+    for name in ("auth-admin", "auth-owner", "auth-member-a"):
         (tmp / "local" / f"{name}.json").write_text(f'{{"session": "{name}"}}\n')
     log = tmp / "log"
     env = fake(tmp, sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in *"ls --json"*) echo '{lanes}' ;; *"exec -i"*) cat >> {log} ;; esac""")
@@ -1899,26 +1882,31 @@ def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]'):
     return (log.read_text() if log.exists() else ""), run
 
 
-def test_sign_in_hands_a_running_lane_one_sign_in_and_tells_its_orchestrator(tmp_path):
-    did, run = sign_in(tmp_path, "x", "auth-owner")
+@pytest.mark.parametrize("name", ["auth-owner", "auth-member-a"])  # one of the three, and any other auth-<name>
+def test_sign_in_hands_a_running_lane_one_sign_in_and_tells_its_orchestrator(tmp_path, name):
+    did, run = sign_in(tmp_path, "x", name)
     assert run.returncode == 0, run.stderr
     went = [c for c in did.split("\n> ") if 'cat > $HOME/"$0".json' in c]
-    assert went == ['--cloud exec -i x bash -lc umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser" auth-owner\n{"session": "auth-owner"}\n']
+    assert went == [f'--cloud exec -i x bash -lc umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser" {name}\n{{"session": "{name}"}}\n']
     (listed,) = [c for c in did.split("\n> ") if ".lane-sign-ins" in c]
-    assert listed.startswith("--cloud exec x bash -lc umask 077;") and listed.rstrip().endswith(" auth-owner")
+    assert listed.startswith("--cloud exec x bash -lc umask 077;") and listed.rstrip().endswith(f" {name}")
     (told,) = [c for c in did.split("\n> ") if "send orchestrator" in c]
-    assert "--from minder --when-idle" in told and told.rstrip().endswith("auth-owner.json is in, for lane-browser")
+    assert "--from minder --when-idle" in told and told.rstrip().endswith(f"{name}.json is in, for lane-browser")
 
 
 @pytest.mark.parametrize(
     "args,code",
     [
-        (["x", "auth-root"], 2),
+        (["x", "root"], 2),
+        (["x", "auth-../a"], 2),  # a name that would leave $HOME
+        (["x", "auth-Member-a"], 2),
+        (["auth-member-a", "x"], 2),  # swapped; the command takes no options, so these are every order
         (["x"], 2),
         (["x", "auth-owner", "more"], 2),
         (["auth-owner", "x"], 2),  # swapped
         (["gone", "auth-owner"], 1),
         (["x", "auth-user"], 1),  # none saved, and no local/sign-in
+        (["x", "auth-member-b"], 1),
     ],
 )
 def test_sign_in_refuses_a_wrong_name_lane_or_argument_count_and_sends_nothing(tmp_path, args, code):

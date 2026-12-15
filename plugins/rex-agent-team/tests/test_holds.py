@@ -1463,6 +1463,35 @@ def test_a_seat_is_not_sent_to_threads_the_orchestrator_said_to_leave(run, monke
     assert team_stop.unfinished(run, "agent1") == "PR 8 (T2) has 2 open review threads, a conflict with its base"
 
 
+def test_a_seat_is_not_told_to_fix_a_pr_the_orchestrator_blocked(run, monkeypatch):
+    started(run, pr=7)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread, a conflict with its base")
+    assert b(run, "reopen", "T1", "a finding", *ORCH) == 0 and b(run, "take", "T1", "--seat", "agent2") == 0  # taken, with its PR
+    # A plain block takes the ticket from its seat, so the hook already passes it by; a kept one leaves it taken.
+    assert b(run, "block", "T1", "hold the rebase: may it force-push?", "--human", "--keep", *ORCH) == 0
+    assert team_stop.unfinished(run, "agent2") is None  # its PR waits on the answer, whatever an earlier line said
+    assert b(run, "note", "T1", "go on", *ORCH) == 0
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 1 open review thread, a conflict with its base"
+
+
+def test_a_kept_hold_ends_when_its_seat_puts_the_ticket_in_review(run, monkeypatch):
+    started(run, pr=7)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "a conflict with its base")
+    assert b(run, "reopen", "T1", "a finding", *ORCH) == 0 and b(run, "take", "T1", "--seat", "agent2") == 0
+    assert b(run, "block", "T1", "may it force-push?", "--human", "--keep", *ORCH) == 0
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0  # the seat went on, and says its PR is ready
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
+    # Taking it back does not bring the ended hold back
+    assert b(run, "reopen", "T1", "one more fix", "--seat", "agent2") == 0 and b(run, "take", "T1", "--seat", "agent2") == 0
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
+    # but the orchestrator holding it again, in the same words and second as before, does
+    assert b(run, "block", "T1", "may it force-push?", "--human", "--keep", *ORCH) == 0
+    assert team_stop.unfinished(run, "agent2") is None
+    # and the person giving it to another seat ends it too: the new seat's PR still needs its checks
+    assert b(run, "reassign", "T1", "agent1", "a fresh pair of eyes", "--seat", board.human.seat()) == 0
+    assert team_stop.unfinished(run, "agent1") == "PR 7 (T1) has a conflict with its base"
+
+
 def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
     started(run)
     second(wrong())
