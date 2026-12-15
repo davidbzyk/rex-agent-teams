@@ -475,7 +475,8 @@ def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
     assert grok.count('[model."grok-4.7-medium"]') == 1 and '"old"' not in grok
     assert '[model."grok-4.7-medium"]\nmodel = "grok-4.7"\nbase_url = "https://box.example.ts.net:8317/v1"\n' in grok
     # its own catalog's larger window and family, which a name the catalog lacks would not get
-    assert 'reasoning_effort = "medium"\ncontext_window = 500000\nmodel_family = "xai"\n' in grok
+    for e in ("low", "medium", "high", "xhigh"):
+        assert f'reasoning_effort = "{e}"\ncontext_window = 500000\nmodel_family = "xai"\n' in grok
     before, after = json.loads(roster.read_text()), json.loads((tmp_path / ".lane-roster.json").read_text())
     for was, now in zip(before["seats"], after["seats"], strict=True):
         moved = "gemini-api://{model}" if was["cli"] == "agy" else "{model}"
