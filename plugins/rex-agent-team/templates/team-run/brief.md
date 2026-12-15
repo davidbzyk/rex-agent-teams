@@ -19,7 +19,7 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 - **A wrong finding:** answer it on its thread. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
 - **Local review:** one, with the command below, whichever CLI you are.
 - **Handoffs:** `board handoff`, and the orchestrator puts it in the project. No documents or logbooks of your own.
-- **Branches:** rebase onto `origin/main`; never merge `main` into a branch. Push a new branch with plain `git push`; `--force-with-lease` only on a branch you created and have pushed before, or one the orchestrator handed you with its worktree; never on any other, such as one the user started.
+- **Branches:** rebase onto `origin/main`; never merge `main` into a branch. Push a new branch the first time with `git push -u origin HEAD` (a worktree made from `origin/main` tracks main, so a bare `git push` exits 128), after that with plain `git push`; `--force-with-lease` only on a branch you created and have pushed before, or one the orchestrator handed you with its worktree; never on any other, such as one the user started.
 - **Asking:** a step that says "ask the user" means ask the orchestrator. A step that starts a subagent, a parallel agent or a workflow is done in your own session, one step after another.
 
 ## The board

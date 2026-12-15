@@ -452,7 +452,7 @@ def test_every_lineups_brief_says_how_to_push_and_the_runs_settings_name_the_che
     assert "pre-push hook's own test selection: the `push_check` command in `" in brief
     # 2026-12-09: a seat told to push with --force-with-lease overwrote the user's own branch of the same name
     forced = [line for line in brief.splitlines() if "--force-with-lease" in line]
-    assert all("plain `git push`" in line and "you created and have pushed before" in line for line in forced)
+    assert all("`git push -u origin HEAD`" in line and "you created and have pushed before" in line for line in forced)
     settings = tomllib.loads(files["team.toml"])
     assert (settings["push_check"], settings["setup_check"]) == ("", "")  # off until the orchestrator sets them
 

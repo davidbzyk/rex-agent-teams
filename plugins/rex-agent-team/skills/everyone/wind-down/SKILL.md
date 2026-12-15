@@ -11,8 +11,8 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
 
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
    Going without is a deduction (`no-handoff`). Your final handoff names every `mistake` row of this run
-   that is yours, not only the current ticket's (`board handoff --seat <seat>` lists them), and your
-   redesign stops, one clause each. `board outcome` is the orchestrator's: ask for it.
+   that is yours, not only the current ticket's (`board handoff --seat <seat>` lists them), by number with
+   its state ("mistakes 8, 13, 17: answered, fixed"), and your redesign stops, one clause each. `board outcome` is the orchestrator's: ask for it.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down. A worktree stays until its PR merges, since its gitignored run output
@@ -20,8 +20,11 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    `cd <root checkout> && git worktree remove --force <path>`. Never from inside it.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
-   first. Leaving it out is a deduction (`no-what-went-wrong`). It lists your own mistakes first, each
-   with its root cause and whether the fix is in place (yes, no, or a plugin change). Include every
+   first. Leaving it out is a deduction (`no-what-went-wrong`). Each mistake of yours gets its cause, fix
+   and whether the fix is in place (yes, no or a plugin change) in its own `board answer <n> "<cause; fix;
+   in place>"`: an answer has 600 characters of its own, and `board handoff` with no ticket prints it
+   beside the mistake. Never cut a cause to fit the handoff row. A slip with no mistake row gets one
+   clause in the handoff. Include every
    refused merge, refused outcome and hold of the session, and every decision the user may want to
    review (a production change on a lane host), not only the board's generated list.
 4. **Reply where it is read.** When the orchestrator asks for a reply, send it with
@@ -87,4 +90,5 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    (no ticket taken, every started ticket handed off; a PR still open, such as a plugin PR the user
    merges, is carried by its ticket's handoff). Don't wait for the user to say
    so: nobody watches the lane, and until it runs the lane keeps billing. It saves every seat's logs and
-   pane, then deletes the lane.
+   pane, then deletes the lane. A lane where no ticket is taken or ready and every open one waits on the
+   user or a release is at its end too: hand off and run `lane-done` in that turn.

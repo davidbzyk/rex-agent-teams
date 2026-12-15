@@ -4,7 +4,8 @@
 #   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
 #                                    its board: a lane goes on with the board, grades and notes of the last of its name
 #   ./lane show <lane>               print the address to paste into the Rex app (up does this too)
-#   ./lane sign-in <lane> <name>     hand a running lane one browser sign-in: auth-admin, auth-owner or auth-user
+#   ./lane sign-in <lane> <name>     hand a running lane one browser sign-in: auth-admin, auth-owner, auth-user or any
+#                                    other auth-<name> saved in local/
 #   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
 #   ./lane rm <lane>                 end it: save its logs and record on this Mac, check them, delete it (asks first)
@@ -16,11 +17,11 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-usage() { sed -n '2,15s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,16s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 images() { sbx --cloud template ls --json | jq -r --arg i "$image" '.[].name | select(test("^" + $i + "(-[0-9]{8}-[0-9]{6})?$"))' | sort; }
 id() { sbx --cloud ls --json | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }; }
 port() { echo $((20000 + $(printf %s "$1" | cksum | cut -d" " -f1) % 10000)); }  # lane-start works out the same one
-sign_ins="auth-admin auth-owner auth-user"
+sign_ins="auth-admin auth-owner auth-user" auth_name='^auth-[a-z0-9-]+$'  # the pattern keeps a name inside $HOME
 sign_in() {  # <lane> <name>: one browser sign-in for every seat's lane-browser (sandbox.md): a fresh one for this lane from
     # your own local/sign-in, or else the one saved in local/; on a pipe, readable by the lane's user alone, never in the image
     local state
@@ -226,14 +227,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
-poke() {  # <lane> <vm id> <text>: type a line to the lane's orchestrator, as ./watch does
-    # Only into Claude Code, which queues a line typed during a turn; another CLI could take it as an interruption.
-    local b
-    b=$(psql -XqAt -v vm="$2" -d "$db" <<<"select row->'body'->>'block' from record
-        where vm = :'vm' and tbl = 'seats' and row->>'tab' = 'orchestrator' and row->'body'->>'cli' = 'claude' limit 1") &&
-        [[ -n $b ]] &&
-        rex -S "$1" send -s "$b" -b "$b" "$3" && sleep 1 && rex -S "$1" send-key -s "$b" -b "$b" enter
-}
+poke() { say_to_lead "$2" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
 # follow holds one connection open to each lane, and the lane sends what changed on it (sync/stream.sh): a new ssh
 # connection every 10 seconds, each making Docker write the lane's key again, failed now and then (2026-12-15).
 # A connection from here costs money: it puts off the time Docker stops a lane, and it wakes a stopped one. So this asks
@@ -351,7 +345,7 @@ follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is f
         fi
         if [[ -z $why ]] && ((SECONDS > ${LANE_IDLE:-1200})); then
             echo "$(date) $1 has had nothing new for $SECONDS seconds: poking its orchestrator"
-            if poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, wind down and run lane-done. If not, say on the board what each seat is doing, and get the stuck ones going."; then
+            if poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, or every open ticket waits on the user or a release, write the handoff and run lane-done (wind-down, step 7). If not, say on the board what each seat is doing, and get the stuck ones going."; then
                 tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator was poked"
             else
                 echo "$(date) could not reach $1's orchestrator"
@@ -458,6 +452,10 @@ case "${1-}" in
             sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
         # Your browser sign-ins; $HOME/.lane-sign-ins lists those that went in, for the orchestrator to ask for the rest.
         went=
+        for f in "$here"/local/auth-*.json; do  # and every other auth-<name> saved there, after the three
+            f=${f##*/} f=${f%.json}
+            [[ ! $f =~ $auth_name || " $sign_ins " == *" $f "* ]] || sign_ins+=" $f"
+        done
         for f in $sign_ins; do
             if sign_in "$2" "$f"; then went+=$f$'\n'; fi
         done
@@ -472,7 +470,7 @@ case "${1-}" in
         ready=1 ;;
     show) [[ $# == 2 ]] || usage; show "$2" ;;
     sign-in)
-        [[ $# == 3 && " $sign_ins " == *" $3 "* ]] || usage
+        [[ $# == 3 && $3 =~ $auth_name ]] || usage
         id "$2" >/dev/null
         sign_in "$2" "$3" || exit 1
         sbx --cloud exec "$2" bash -lc 'umask 077; grep -qsxF "$0" $HOME/.lane-sign-ins || echo "$0" >> $HOME/.lane-sign-ins' "$3"

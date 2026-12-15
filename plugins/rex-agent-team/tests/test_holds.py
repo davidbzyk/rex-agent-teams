@@ -1463,6 +1463,17 @@ def test_a_seat_is_not_sent_to_threads_the_orchestrator_said_to_leave(run, monke
     assert team_stop.unfinished(run, "agent1") == "PR 8 (T2) has 2 open review threads, a conflict with its base"
 
 
+def test_a_seat_is_not_told_to_fix_a_pr_the_orchestrator_blocked(run, monkeypatch):
+    started(run, pr=7)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread, a conflict with its base")
+    assert b(run, "reopen", "T1", "a finding", *ORCH) == 0 and b(run, "take", "T1", "--seat", "agent2") == 0  # taken, with its PR
+    # A plain block takes the ticket from its seat, so the hook already passes it by; a kept one leaves it taken.
+    assert b(run, "block", "T1", "hold the rebase: may it force-push?", "--human", "--keep", *ORCH) == 0
+    assert team_stop.unfinished(run, "agent2") is None  # its PR waits on the answer, whatever an earlier line said
+    assert b(run, "note", "T1", "go on", *ORCH) == 0
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 1 open review thread, a conflict with its base"
+
+
 def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
     started(run)
     second(wrong())
