@@ -1042,20 +1042,27 @@ def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
 def test_an_eval_installs_each_cli_at_the_version_a_lane_does():
     """se.toml's install for a CLI names the version lane.dockerfile installs, so a team eval runs a lane's CLIs."""
     installers = {"claude": "claude.ai/install.sh", "codex": "chatgpt.com/codex/install.sh",
-                  "agy": "antigravity.google/cli/install.sh", "cursor-agent": "x.ai/cli/unified/install.sh",
-                  "pi": "@earendil-works/pi-coding-agent"}
+                  "cursor-agent": "x.ai/cli/unified/install.sh", "pi": "@earendil-works/pi-coding-agent"}
+    newest = {"agy": "antigravity.google/cli/install.sh"}  # its installer takes no version
     loads = tomllib.loads((HERE.parent / "se.toml").read_text())["team"]["load"]
-    assert set(loads) == set(installers)  # a new CLI names its installer here
+    assert set(loads) == set(installers) | set(newest)  # a new CLI names its installer here
     runs = [line for line in (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
             if line.startswith("RUN ")]
-    version = re.compile(r"(?<![\w.])\d+\.\d+\.\d+(?![\w.])")
+    # a whole version, prerelease too, so 1.10.0 never matches inside 1.10.0-rc1
+    version = re.compile(r"(?<![\w.-])\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?(?![\w.-])")
+
+    def lane(installer):
+        [line] = [line for line in runs if installer in line]
+        return line
+
     for cli, installer in installers.items():
-        [lane] = [line for line in runs if installer in line]
         install = loads[cli].get("install", "")
-        assert installer in install or cli == "agy", f"{cli}: se.toml does not install it with {installer}"
-        pinned, evals = version.findall(lane), version.findall(install)
-        assert pinned == evals, f"{cli}: lane.dockerfile installs {pinned or 'the newest'}, se.toml {evals or 'the newest'}"
-        assert pinned or cli == "agy", f"{cli}: lane.dockerfile names no version"  # agy's installer takes none
+        assert installer in install, f"{cli}: se.toml does not install it with {installer}"
+        pinned, evals = version.findall(lane(installer)), version.findall(install)
+        assert pinned and pinned == evals, f"{cli}: lane.dockerfile installs {pinned or 'no version'}, se.toml {evals or 'none'}"
+    for cli, installer in newest.items():  # both take the newest: a lane from its installer, an eval from Harbor's
+        assert "install" not in loads[cli], f"{cli}: se.toml must leave its install to Harbor, which installs the newest"
+        assert not version.findall(lane(installer)), f"{cli}: its installer takes no version"
 
 
 def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_path):
