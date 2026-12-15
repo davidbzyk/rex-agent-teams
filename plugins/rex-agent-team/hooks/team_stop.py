@@ -101,7 +101,7 @@ def unfinished(run: Path, seat: str) -> str | None:
         at = next((i for i in range(len(mine) - 1, -1, -1) if mine[i].get("by") == "orchestrator"), None)
         lead = mine[at]["op"] if at is not None else None
         # held, until the orchestrator's next word, or the ticket moving on (as board's hold ends)
-        moved = at is not None and any(e["op"] in ("put", "drop", "reopen") for e in mine[at + 1:])
+        moved = at is not None and any(e["op"] in ("put", "drop", "reopen", "reassign") for e in mine[at + 1:])
         if needs and lead == "block" and t["state"] == "taken" and not moved:
             needs = None
         elif needs and lead == "ruling":  # leave its threads; a redesign is still the seat's

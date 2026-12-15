@@ -1487,6 +1487,9 @@ def test_a_kept_hold_ends_when_its_seat_puts_the_ticket_in_review(run, monkeypat
     # but the orchestrator holding it again, in the same words and second as before, does
     assert b(run, "block", "T1", "may it force-push?", "--human", "--keep", *ORCH) == 0
     assert team_stop.unfinished(run, "agent2") is None
+    # and the person giving it to another seat ends it too: the new seat's PR still needs its checks
+    assert b(run, "reassign", "T1", "agent1", "a fresh pair of eyes", "--seat", board.human.seat()) == 0
+    assert team_stop.unfinished(run, "agent1") == "PR 7 (T1) has a conflict with its base"
 
 
 def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
