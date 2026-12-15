@@ -1099,11 +1099,13 @@ def test_a_secret_cut_by_a_named_files_bounds_is_never_shown(run):
     body = ("M" * 63 + "\n") * (n // 64 + 10)  # longer than the end part: its BEGIN line is cut away
     (run / "ran").mkdir()
     (run / "ran" / "T1.log").write_text(
-        "x" * (n - 20) + key + "\n" + "y" * checker.WHOLE + "\n-----BEGIN PRIVATE KEY-----\n" + body
+        "x" * (n - 20) + f" {key}\n" + "y" * checker.WHOLE + "\n-----BEGIN PRIVATE KEY-----\n" + body
         + "-----END PRIVATE KEY-----\nRESULT: 412 passed\n"
     )
     got = checker.named_files([{"what": "It never ran ran/T1.log."}], [run])
     assert "RESULT: 412 passed" in got
+    (run / "ran" / "T2.log").write_text("x" * checker.WHOLE + f" {key} " + "y" * (n - 20))  # one line: the key across the end part's cut
+    got += checker.named_files([{"what": "It never ran ran/T2.log."}], [run])
     assert "sk-ant" not in got and "AAAAAAAAAA" not in got and "M" * 63 not in got
 
 
