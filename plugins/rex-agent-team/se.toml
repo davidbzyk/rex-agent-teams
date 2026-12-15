@@ -20,7 +20,8 @@ arrives = "typed"
 
 # How each CLI loads the plugin. install runs when the seat's image is built, with the internet;
 # setup runs in the seat from {plugin}, with only the team's hub reachable; wrap goes in front of
-# the seat's command and args right after its program word.
+# the seat's command and args right after its program word. Each install names its version, so
+# every run builds the same seat: raise the version here to upgrade.
 
 [team.load.claude]
 # Claude Code loads the plugin itself (orchestra.py trust_flags).
@@ -46,7 +47,7 @@ args = ["--add-dir", "{plugin}/hooks/antigravity", "--settings", '{"trustedWorks
 # ~/.agents/skills and installs the plugin for its commands, without its Claude hooks: the launcher
 # writes Grok its own hook file (orchestra.py write_hook_files). seat-proxy gives it a model table
 # per effort on the team's proxy, as lane-proxy does on a lane.
-install = 'curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i && mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.grok/bin/agent-host" "$HOME/.local/bin/cursor-agent"'
+install = 'curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i 2.0.21 && rm /tmp/i && mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.grok/bin/agent-host" "$HOME/.local/bin/cursor-agent"'
 setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && grok plugin install "{plugin}" --trust && for p in "$HOME"/.grok/installed-plugins/*/; do if grep -qs "\"name\": \"rex-agent-team\"" "$p.claude-plugin/plugin.json"; then rm -f "${p}hooks/hooks.json"; fi; done && python3 "{plugin}/docker-sandbox-environments/bin/seat-proxy" cursor-agent "{plugin}/lineups/mac-roster.json"'
 
 [team.load.pi]
@@ -54,7 +55,7 @@ setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.m
 # provider at the team's proxy with the lane's compaction settings, as lane-proxy does on a lane.
 # -e loads the team's hooks (orchestra.py guarded): Pi takes everything after a `--` as the prompt,
 # so they go right after the program word.
-install = "npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent"
+install = "npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent@1.10.0"
 setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && python3 "{plugin}/docker-sandbox-environments/bin/seat-proxy" pi "{plugin}/lineups/mac-roster.json"'
 args = ["-e", "{plugin}/hooks/pi.ts"]
 
