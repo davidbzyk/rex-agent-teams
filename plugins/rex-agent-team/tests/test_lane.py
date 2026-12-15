@@ -238,7 +238,7 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def quiet_lane(tmp, said_after, seat="block:orch"):
+def quiet_lane(tmp, said_after, seat="block:orch", rounds=8):
     """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
     until Docker reports it deleted. Return what it printed, what it told the user, typed to the lane, and closed."""
     lane_in(tmp)
@@ -247,8 +247,8 @@ def quiet_lane(tmp, said_after, seat="block:orch"):
         [tmp / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True, text=True,
         env=fake(
             tmp,
-            sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 8)) && echo '[]' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
-            ssh='cat >/dev/null; [[ $* != *"bash -s" ]]',  # copies work, saving the lane does not
+            sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '[]' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
+            ssh=f'cat >/dev/null; [[ $* != *"bash -s" ]] || {{ echo save >> {tmp}/saves; false; }}',  # copies work, saving the lane does not
             psql=f'q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
                  f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
             rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
@@ -276,6 +276,13 @@ def test_a_poke_that_finds_no_orchestrator_says_so(tmp_path):
 def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
     out, *_ = quiet_lane(tmp_path, 3)
     assert "x says it is finished" in out  # though saving it fails here
+
+
+def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tmp_path):
+    out, told, *_ = quiet_lane(tmp_path, 1, rounds=33)  # rounds of 10 seconds: the save is due at 1, and again 5 minutes on at 31
+    assert (tmp_path / "saves").read_text().split() == ["save"] * 2
+    assert out.count("x says it is finished") == 1
+    assert told.count("could NOT be saved") == 1
 
 
 def hour_left(tmp, marker=False, exec_exit=0):

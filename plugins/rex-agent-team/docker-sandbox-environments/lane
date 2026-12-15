@@ -216,8 +216,9 @@ say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the mi
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
 }
 follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, stops or is deleted
-    local state vms new last= why= lost=0 bad=0 said tried= secs holdoff=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
+    local state vms new last= why= lost=0 bad=0 said tried= again=0 failed=0 secs holdoff=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
     # lost, bad: how many times in a row Docker, or a copy, has failed. holdoff: rounds to wait before telling the orchestrator again
+    # again: rounds until the next try at saving a finished lane (0: none due). failed: saves that have failed
     if [[ -e $mark ]]; then wrapped=1; fi
     SECONDS=0
     while [[ -z $why ]]; do
@@ -233,10 +234,18 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
             bad=0
             [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
             if [[ -n $said && $said != "$tried" ]]; then
-                tried=$said
+                tried=$said again=1
                 echo "$(date) $1 says it is finished"
                 sleep 30  # for the last words of whoever said so
-                if end "$1" "$2"; then why="is saved and deleted"; else tell "$1 is finished but could NOT be saved, so it is still running. See sync/$1.log"; fi
+            fi
+            # A save that failed is tried again every 5 minutes: one dropped ssh connection left a finished lane billing (2026-12-15).
+            if ((again && !--again)); then
+                if end "$1" "$2"; then
+                    why="is saved and deleted"
+                else
+                    again=30
+                    ((failed++)) || tell "$1 is finished but could NOT be saved, so it is still running. Trying again every 5 minutes: see sync/$1.log"
+                fi
             fi
         else
             ((++bad != 60)) || tell "$1 has not been copied for 10 minutes, and is running and billing. Still trying: see sync/$1.log"
