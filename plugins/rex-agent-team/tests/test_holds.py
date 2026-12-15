@@ -1481,6 +1481,9 @@ def test_a_kept_hold_ends_when_its_seat_puts_the_ticket_in_review(run, monkeypat
     assert b(run, "block", "T1", "may it force-push?", "--human", "--keep", *ORCH) == 0
     assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0  # the seat went on, and says its PR is ready
     assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
+    # Taking it back does not bring the ended hold back
+    assert b(run, "reopen", "T1", "one more fix", "--seat", "agent2") == 0 and b(run, "take", "T1", "--seat", "agent2") == 0
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
 
 
 def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
