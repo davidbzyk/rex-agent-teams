@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import shlex
 import signal
@@ -1036,6 +1037,23 @@ def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
         assert pi[f"deepseek/{seat['model']}"] == {"reserveTokens": 600_000}  # a 1M window, 600k kept free
     assert "ENV AGY_CLI_AUTO_COMPACT_OVERRIDE=800000\n" in (HERE / "lane.dockerfile").read_text()
     assert "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
+
+
+def test_an_eval_installs_each_cli_at_the_version_a_lane_does():
+    """se.toml's install for a CLI names the version lane.dockerfile installs, so a team eval runs a lane's CLIs."""
+    installers = {"claude": "claude.ai/install.sh", "codex": "chatgpt.com/codex/install.sh",
+                  "agy": "antigravity.google/cli/install.sh", "cursor-agent": "x.ai/cli/unified/install.sh",
+                  "pi": "@earendil-works/pi-coding-agent"}
+    loads = tomllib.loads((HERE.parent / "se.toml").read_text())["team"]["load"]
+    assert set(loads) == set(installers)  # a new CLI names its installer here
+    runs = [line for line in (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
+            if line.startswith("RUN ")]
+    version = re.compile(r"(?<![\w.])\d+\.\d+\.\d+(?![\w.])")
+    for cli, installer in installers.items():
+        [lane] = [line for line in runs if installer in line]
+        pinned, evals = version.findall(lane), version.findall(loads[cli].get("install", ""))
+        assert pinned == evals, f"{cli}: lane.dockerfile installs {pinned or 'the newest'}, se.toml {evals or 'the newest'}"
+        assert pinned or cli == "agy", f"{cli}: lane.dockerfile names no version"  # agy's installer takes none
 
 
 def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_path):
