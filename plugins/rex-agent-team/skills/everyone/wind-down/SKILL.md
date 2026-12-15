@@ -68,8 +68,9 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    (`board add "plugin: <what>" --class mechanical --worktree <path>`). Run that repo's test suite (its
    CONTRIBUTING command) first, push with `board bg <ticket> -- git push ...` so the push guard judges it,
    never with `--no-verify`, and name the PR in the Pick-up-here issue. The user merges it, never the lane.
-   A lane started without the checkout says so in the handoff: `LANE_PLUGIN_REPO` was not set, or the
-   reason `lane-start` printed when the clone failed.
+   A lane started without the checkout says so in the handoff (`LANE_PLUGIN_REPO` was not set, or the
+   reason `lane-start` printed when the clone failed) and writes each agreed change verbatim under
+   'Plugin change' there, with the files it touches.
 4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in
    the handoff as merged but not released. Nothing is done until every released change passed QA or has
    a recorded reason that nothing runs to check (the `live-qa` skill).
@@ -82,6 +83,7 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    and before `lane-done`. On a CLI that is not Claude, that call's result carries the reply.
 7. **In a cloud lane** (the run's `brief.md` says it is a temporary sandbox), the handoff ends with
    `lane-done`, in the same turn as step 6, once every branch is pushed and `board left` names nothing
-   (no PR unmerged, no ticket taken, every started ticket handed off). Don't wait for the user to say
+   (no ticket taken, every started ticket handed off; a PR still open, such as a plugin PR the user
+   merges, is carried by its ticket's handoff). Don't wait for the user to say
    so: nobody watches the lane, and until it runs the lane keeps billing. It saves every seat's logs and
    pane, then deletes the lane.

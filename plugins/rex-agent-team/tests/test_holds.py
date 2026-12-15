@@ -1215,7 +1215,7 @@ def test_the_checkers_own_cut_is_marked_as_its_own(tmp_path):
             {"step_index": 2, "type": "GENERIC", "content": read}]  # fmt: skip
     session.write_text("".join(json.dumps(r) + "\n" for r in rows))
     (got,) = [text for entries, _ in transcript.lines(session) for who, text in entries if who == "got"]
-    assert f"[... checker's cut: {6657 - 1400} characters of this result are left out here; the seat's own tool showed them ...]" in got
+    assert f"[... checker's cut: {6657 - 1400} characters of this entry are left out here; the seat had them whole ...]" in got
     assert got.startswith(read[:700]) and got.endswith(read[-700:])
 
 

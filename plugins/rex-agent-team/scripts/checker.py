@@ -56,7 +56,7 @@ LABEL = {"told": "TOLD", "said": "SAID", "ran": "RAN", "got": "RESULT"}
 # what the readers are told of transcript.clip's marker, which is their own cut and never the seat's
 CUT = (
     f"A long text is cut in the middle where you see [... {transcript.CUT.format(n='n')} ...]. That marker is this "
-    "reading's own cut, never the seat's truncation: no step-not-done or 'did not read' mistake rests on it. A seat's "
+    "reading's own cut, never the seat's truncation: no mistake that says a step, read, run or check was not done rests on it. A seat's "
     "own tool truncation shows in the tool's own words, such as a 'truncated' warning or a saved-output path."
 )
 ASK = f"""You check the work of one AI coding agent, called a seat, in a team led by an orchestrator.

@@ -18,7 +18,7 @@ from secrets_hidden import hide
 KEPT = {"told": 2000, "ran": 1500, "got": 700}
 # what stands where an entry is cut: a checker read the old `[... n characters ...]` as the seat's own tool
 # truncating, and called three full reads unread (2026-12-13)
-CUT = "checker's cut: {n} characters of this result are left out here; the seat's own tool showed them"
+CUT = "checker's cut: {n} characters of this entry are left out here; the seat had them whole"
 
 
 def flat(value: Any) -> str:
