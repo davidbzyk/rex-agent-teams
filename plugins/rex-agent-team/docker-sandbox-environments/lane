@@ -272,17 +272,21 @@ follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is f
             fi
             lost=0
             [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
-            # Through a named pipe on descriptor 3, which macOS's Bash 3.2 can do, keeping the connection's pid.
-            if have=$(seen "$2") && fifo=$(mktemp -u "${TMPDIR:-/tmp}/lane-stream.XXXXXX") && mkfifo "$fifo"; then
-                stream "$2" "$have" >"$fifo" &
-                pid=$!
-                exec 3<"$fifo"
-                rm -f -- "$fifo"
-                up=1 block=
+            # Through a named pipe on descriptor 3, which macOS's Bash 3.2 can do, keeping the connection's pid. The pipe
+            # is in a folder of its own, and only this user can open it: the record goes through it.
+            if have=$(seen "$2") && fifo=$(mktemp -d "${TMPDIR:-/tmp}/lane-stream.XXXXXX"); then
+                if mkfifo -m 600 "$fifo/p"; then
+                    stream "$2" "$have" >"$fifo/p" &
+                    pid=$!
+                    exec 3<"$fifo/p"
+                    up=1 block=
+                fi
+                rm -rf -- "$fifo"
             fi
         fi
         # The next line: the lane sends a change as it happens, or an empty line after 30 seconds without one, so the
-        # clocks below run at least every 30 seconds. A connection that is gone ends within 45 (ServerAliveInterval).
+        # clocks below run at least every 30 seconds. A connection that is gone ends within 45 (ServerAliveInterval), and
+        # a lane whose database hangs ends it within a minute (stream.sh's time limits).
         # No read timeout: Bash 3.2 cannot tell one from the end, and drops what it had read of the line.
         r=1
         ((!up)) || { IFS= read -r -u 3 line && r=0; }

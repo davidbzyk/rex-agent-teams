@@ -4,7 +4,10 @@
 # The lane's Postgres is read here, every 2 seconds, so the only traffic to the Mac is what changed. An empty line
 # every 30 seconds tells the Mac the stream is alive, and ends this within 30 seconds of the Mac going away.
 set -uo pipefail
-db="postgresql:///rex_agent_team?port=5433"
+# A database that hangs ends this, so the Mac connects again and its clocks keep running: 10 seconds to connect, and 30
+# for each copy (limit, which tests put before this).
+db="postgresql:///rex_agent_team?port=5433&connect_timeout=10"
+export PGOPTIONS="-c statement_timeout=${limit:-30s}"
 last= quiet=0
 while :; do
     # psql reads the query from a string: this script's own stdin is the script.

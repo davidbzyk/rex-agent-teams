@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import shlex
 import signal
 import subprocess
 import tarfile
@@ -652,6 +653,37 @@ def test_the_lane_ends_the_stream_when_its_copy_fails(tmp_path, psql):
     assert not (tmp_path / "waits").exists()
 
 
+def test_the_lane_ends_the_stream_when_its_database_hangs(tmp_path, pg_dsn):
+    lane_in(tmp_path)
+    lane_db = "postgresql:///rex_agent_team[?]port=5433*"  # the lane's own, whatever its options, here the throwaway one
+    env = fake(tmp_path, psql=f'a=(); for x in "$@"; do [[ $x != {lane_db} ]] || x="{pg_dsn}"; a+=("$x"); done; exec {shutil.which("psql")} "${{a[@]}}"', sleep="")  # fmt: skip
+    held = subprocess.Popen(["psql", "-XqAt", "-d", pg_dsn], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    print("begin; lock table messages in access exclusive mode; select 'held';", file=held.stdin, flush=True)
+    assert held.stdout.readline() == "held\n"
+    try:
+        script = f"have=0\nlimit=200\nsql={shlex.quote((tmp_path / 'sync' / 'lane.sql').read_text())}\n" + (tmp_path / "sync" / "stream.sh").read_text()
+        run = subprocess.run(["bash", "-s", "stream"], input=script, env=env, capture_output=True, text=True, timeout=10)
+    finally:
+        held.communicate("rollback;\n")
+    assert (run.stdout, run.returncode) == ("", 1)
+
+
+def test_follow_reads_the_lane_through_a_pipe_only_its_user_can_open(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / "t").mkdir()
+    (tmp_path / "mode.py").write_text(f"import os, stat\nopen({str(tmp_path / 'mode')!r}, 'w').write(stat.filemode(os.fstat(1).st_mode))\n")
+    env = fake(
+        tmp_path,
+        sbx=f"""printf x >> {tmp_path}/calls; c=$(<{tmp_path}/calls); ((${{#c}} > 1)) && echo '[]' || echo '[{{"id": "sbx_1", "status": "running"}}]'""",
+        ssh=f'cat >/dev/null; [[ $* != *"bash -s stream" ]] || python3 {tmp_path}/mode.py',
+        psql='q=$(cat); [[ $q != *"max(seen)"* ]] || echo 0; true', osascript="", sleep="", pkill="",
+    )  # fmt: skip
+    env["TMPDIR"] = str(tmp_path / "t")
+    subprocess.run([tmp_path / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, timeout=30)
+    assert (tmp_path / "mode").read_text() == "prw-------"
+    assert not list((tmp_path / "t").iterdir())
+
+
 @pytest.mark.parametrize("bash", [[], ["/bin/bash"]], ids=["path-bash", "system-bash"])  # macOS's is Bash 3.2
 def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, pg_dsn, pg_cluster, bash):
     lane_in(tmp_path)
@@ -662,7 +694,7 @@ def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, 
     name = "mac" + pg_dsn.split("/")[3].split("?")[0]
     sql(pg_cluster, f"create database {name}")
     mac = pg_cluster.replace("/postgres?", f"/{name}?")
-    lane_db = "postgresql:///rex_agent_team?port=5433"  # the lane's own, here the throwaway one
+    lane_db = "postgresql:///rex_agent_team?port=5433&connect_timeout=10"  # the lane's own, here the throwaway one
     env = fake(
         tmp_path,
         sbx="""echo '[{"name": "x", "id": "sbx_1", "status": "running"}]'""",
