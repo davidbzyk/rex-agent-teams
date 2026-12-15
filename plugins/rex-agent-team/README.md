@@ -396,11 +396,16 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 | `schema/` | the Postgres tables |
 | `templates/team-run/`, `templates/epic/`, `templates/alert-triage/` | what a new run, an epic and the Alert Triage run start from |
 | `commands/`, `skills/` | the slash commands, and the skills by who reads them; `skills/roles.toml` and `scripts/roles.py` say which |
-| `se.toml` | how each CLI loads the plugin in a team eval (see Team evals) |
+| `se.toml` | how the team runs, for trace-to-skill: its seats, messaging, how each CLI loads the plugin, and how a run is saved (see Team evals) |
 
 ## Team evals (se.toml)
 
-`se.toml` says how a seat loads this plugin on each CLI when a team eval runs the team in containers (trace-to-skill MAC evals, run by the team harness). Nothing in the plugin reads it. Each `[team.load.<cli>]` table has up to three keys: `setup`, a shell command run once in the seat before the CLI starts; `wrap`, words put in front of the CLI's command; and `args`, words put right after its program word. `{plugin}` is filled in with this folder as the seat sees it, and `{workdir}` with the folder the seat starts in. Every line copies what a lane does for this plugin (any other plugin a lane carries loads from its own `se.toml`): `setup` from `docker-sandbox-environments/lane.dockerfile`, `wrap` and `args` from `scripts/orchestra.py` (`trust_flags`, `guarded`). The full format is trace-to-skill's `docs/team-plugins.md`. A Grok seat (`cursor-agent`) reads the skills from `~/.agents/skills` and installs the plugin for its commands (`/start-team` and the rest), with the installed copy's Claude hooks removed: the launcher writes Grok its own hook file.
+`se.toml` tells trace-to-skill how this team runs, so it can take in a lane's saved runs and run the team in containers for a team eval (trace-to-skill MAC evals, run by the team harness). Nothing in the plugin reads it. The format is trace-to-skill's `docs/team-plugins.md`; check the file with `python -m trace_to_skill.se_manifest se.toml`. Every line copies what a lane does:
+
+- `[team] roster`: the seats are `lineups/mac-roster.json`'s orchestrator and seats (`agent1` to `agent10` in roster order), read into members at intake, so a roster change reaches evals with nothing copied into `se.toml`.
+- `[team.bus]`: every seat replies with `team send orchestrator "<line>"`, and an idle seat is typed to.
+- `[team.load.<cli>]`: `setup` from `docker-sandbox-environments/lane.dockerfile`, `wrap` and `args` from `scripts/orchestra.py` (`trust_flags`, `guarded`). `install` downloads a CLI when its image is built: the lineup's `cursor-agent` is Grok's unified build started by its Cursor name, so the name alone would install Cursor's own CLI. Pi's `args` load the team's hooks (`-e hooks/pi.ts`), as `guarded` does. A seat's `setup` has no internet. For Grok and Pi it runs `docker-sandbox-environments/bin/seat-proxy`, which points them at the team's model proxy as `lane-proxy` does on a lane. A Grok seat reads the skills from `~/.agents/skills` and installs the plugin for its commands (`/start-team` and the rest), with the installed copy's Claude hooks removed: the launcher writes Grok its own hook file.
+- `[runs]`: the lane script's teardown saves each run as `<lane>/<date>-<time>-<id>/` under `LANE_SAVED`, moved into place whole with `run.json` in it, so `run.json` marks a run done.
 
 ## Troubleshooting
 

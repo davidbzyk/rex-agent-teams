@@ -1080,6 +1080,7 @@ def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_
         # Grok copies the plugin into a folder named by a hash, the way `grok plugin install` does
         put = f'p="$HOME/.grok/installed-plugins/p1"; mkdir -p "$p/hooks"; cp -R {plugin}/.claude-plugin {plugin}/commands "$p/"; touch "$p/hooks/hooks.json"'
         env = fake(home, grok=f'printf "[%s]" "$@" >> {home}/grok; {put}')
+        env |= {"TEAM_MODEL_PROXY": "http://hub/proxy", "TEAM_MODEL_PROXY_KEY": "seat"}  # the harness's, in a seat
         other = home / ".grok/installed-plugins/p0"  # another plugin's hooks stay
         (other / ".claude-plugin").mkdir(parents=True)
         (other / ".claude-plugin/plugin.json").write_text('{"name": "other"}')
@@ -1093,6 +1094,27 @@ def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_
             assert (home / ".grok/installed-plugins/p1/commands" / command).exists(), name
         assert (other / "hooks/hooks.json").exists(), name
     assert (tmp_path / "eval/.agents/skills/seat-basics/SKILL.md").exists()
+
+
+def test_seat_proxy_points_each_grok_effort_at_the_teams_proxy_and_replaces_its_old_table(tmp_path):
+    """An eval seat's Grok gets one table per roster model and effort on TEAM_MODEL_PROXY; a table of
+    that name already there goes, however its header is written, and other tables stay."""
+    plugin = HERE.parent
+    grok = tmp_path / ".grok/config.toml"
+    grok.parent.mkdir()
+    grok.write_text('[model .\t"grok-4.7-high"]\nmodel = "stale"\n\n[ model.\'grok-4.7-low\' ] # mine\nmodel = "stale"\n\n[other]\nkeep = 1\n')
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path),
+           "TEAM_MODEL_PROXY": "http://hub/proxy", "TEAM_MODEL_PROXY_KEY": "seat"}
+    for _ in range(2):  # a seat set up again ends up the same
+        run = subprocess.run(["python3", HERE / "bin/seat-proxy", "cursor-agent", plugin / "lineups/mac-roster.json"],
+                             env=env, capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+    config = tomllib.loads(grok.read_text())
+    assert config["other"] == {"keep": 1}
+    assert sorted(config["model"]) == [f"grok-4.7-{e}" for e in ("high", "low", "medium", "xhigh")]
+    high = config["model"]["grok-4.7-high"]
+    assert (high["model"], high["base_url"], high["env_key"], high["reasoning_effort"]) == (
+        "grok-4.7", "http://hub/proxy/v1", "TEAM_MODEL_PROXY_KEY", "high")
 
 
 @pytest.mark.parametrize("extra", [True, False], ids=["local plugins", "none"])
