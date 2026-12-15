@@ -1051,7 +1051,9 @@ def test_an_eval_installs_each_cli_at_the_version_a_lane_does():
     version = re.compile(r"(?<![\w.])\d+\.\d+\.\d+(?![\w.])")
     for cli, installer in installers.items():
         [lane] = [line for line in runs if installer in line]
-        pinned, evals = version.findall(lane), version.findall(loads[cli].get("install", ""))
+        install = loads[cli].get("install", "")
+        assert installer in install or cli == "agy", f"{cli}: se.toml does not install it with {installer}"
+        pinned, evals = version.findall(lane), version.findall(install)
         assert pinned == evals, f"{cli}: lane.dockerfile installs {pinned or 'the newest'}, se.toml {evals or 'the newest'}"
         assert pinned or cli == "agy", f"{cli}: lane.dockerfile names no version"  # agy's installer takes none
 
