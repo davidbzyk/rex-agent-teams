@@ -21,15 +21,18 @@ You can connect while `./lane up` is still working: it starts Rex first, then cl
 
 This goes over Docker's own SSH. It needs no Tailscale and no open port. Do not publish a lane's Rex port: anyone who reaches it can run anything in the lane.
 
-## Roster B
+## Rosters
 
-Roster A is the image's own, `lineups/mac-roster.json`, and every lane uses it unless told otherwise. Roster B is `rosters/b.json` on your Mac: what it names goes over roster A for one lane, field by field, so it can be only another orchestrator (Neon at high effort, as shipped), or a seat list of its own. Change it whenever you like; it needs no new build.
+Roster A is the image's own, `lineups/mac-roster.json`, and every lane uses it unless told otherwise. Each file in `rosters/` on your Mac goes over roster A for one lane, field by field, so it can be only another orchestrator, or a seat list of its own. Change one whenever you like; it needs no new build. As shipped, each keeps roster A's seats:
 
-```
-LANE_ROSTER=b ./lane up billing
-```
+| Roster | Orchestrator | Start a lane with it |
+| --- | --- | --- |
+| A | Claude Code, Opus 5.5 at high effort | `./lane up <name>` |
+| B (`rosters/b.json`) | Antigravity, Gemini 4 Neon at high effort | `LANE_ROSTER=b ./lane up <name>` |
+| C (`rosters/c.json`) | Codex, GPT-6.3 Astra at high effort | `LANE_ROSTER=c ./lane up <name>` |
+| D (`rosters/d.json`) | Cursor, Grok 4.7 at high effort | `LANE_ROSTER=d ./lane up <name>` |
 
-The board is still the lane's name, so A and B share one board, its report cards and its notes: switch between them from one lane to the next. A board runs in one lane at a time, as each lane starts from the Mac's copy of the last. Another file in `rosters/` is used the same way: `rosters/c.json` ships a Codex orchestrator on GPT-6.3 Astra at high effort, `LANE_ROSTER=c ./lane up <name>`, and `rosters/d.json` a Grok 4.7 orchestrator on Cursor at high effort, `LANE_ROSTER=d ./lane up <name>`. Give it a lane name of its own and it gets its own VM, board database and clone; give it an existing name and it shares that board. With `LANE_PROXY`, an Antigravity or Grok orchestrator goes through your proxy as the seats do.
+The board is still the lane's name, so every roster shares one board, its report cards and its notes: switch between them from one lane to the next. A board runs in one lane at a time, as each lane starts from the Mac's copy of the last. Give a roster a lane name of its own and it gets its own VM, board database and clone; give it an existing name and it shares that board. With `LANE_PROXY`, an Antigravity or Grok orchestrator goes through your proxy as the seats do.
 
 The image installs the plugin into Antigravity (`agy plugin install`), which makes each command a skill, so in an Antigravity orchestrator's pane start it with:
 

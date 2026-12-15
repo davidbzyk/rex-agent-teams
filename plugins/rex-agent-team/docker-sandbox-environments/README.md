@@ -51,9 +51,7 @@ Everything about your build is in `.env`, which git ignores. Only `LANE_REPO` an
 | What to run in the fresh clone, after `lane-ready` | `LANE_SETUP="make install"` |
 | How a ticket is reviewed before its first push | `LANE_REVIEW="make review"` |
 | Which agents to leave out | `LANE_WITHOUT=neon,hydrogen,grok` |
-| Roster B in place of roster A, for one lane | `LANE_ROSTER=b` ([roster B](docs/starting.md#roster-b)) |
-| A GPT-6.3 Astra orchestrator (roster C), for one lane | `LANE_ROSTER=c` ([roster B](docs/starting.md#roster-b)) |
-| A Grok 4.7 orchestrator on Cursor (roster D), for one lane | `LANE_ROSTER=d` ([roster B](docs/starting.md#roster-b)) |
+| Another orchestrator for one lane: Neon (B), GPT-6.3 Astra (C) or Grok 4.7 (D) | `LANE_ROSTER=b`, `c` or `d` ([rosters](docs/starting.md#rosters)) |
 | Your API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` |
 | Your own CLI API proxy | `LANE_PROXY`, `LANE_PROXY_KEY`, `LANE_TAILSCALE_KEY` ([below](#your-own-cli-api-proxy)) |
 | Tools every seat has, whatever its CLI, once connected at agentic-platform.docker.com/mcp | `LANE_MCP=linear,notion` ([Linear](docs/starting.md#while-it-runs)) |
