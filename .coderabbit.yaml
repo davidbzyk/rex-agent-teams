@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+reviews:
+  profile: chill
+  path_instructions:
+    - path: "**/{skills,templates,docs}/**"
+      instructions: "These Markdown files are executable instructions: agent seats read them and run the commands and rules in them during a real team run. Rate a wrong command, flag, path or stale rule here as a code bug, by what breaks in a real run when a seat follows it, not as a docs nit."
