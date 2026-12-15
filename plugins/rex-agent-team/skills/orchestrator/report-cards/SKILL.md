@@ -39,8 +39,12 @@ The rubric and its deduction codes are the run's `report-cards.md`. You record; 
 
 When a `WARNING, mistake N` is wrong and a result proves it, `board answer N` is not enough: run
 `board wrong N "<the line of the result that shows it>"` so it comes off the card. Strike it the same way
-when the seat's answer was in its files or on the board before the checker posted. Then tell any seat
-writing a handoff that the fact stands.
+when a record the seat made before the checker posted (a file or a board note) shows it. Then tell any
+seat writing a handoff that the fact stands.
+
+Before `board wrong N`, read that raw output, log or earlier record yourself, and quote its line. A
+`board answer` written after the warning is never the proof, and a check that the PIDs or files are gone
+now proves nothing about what they were.
 
 ## A regression
 

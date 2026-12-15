@@ -15,7 +15,8 @@ function hook(script: string, ctx: any, more: object = {}): any {
     ...more,
   });
   // no output limit: past Node's 1 MiB the hook is killed, and Pi keeps a result whose secrets it would hide
-  const ran = spawnSync(RUN, [script], { input, encoding: "utf8", timeout: 30000, maxBuffer: Infinity });
+  const env = { ...process.env, TEAM_CLI: "pi" }; // so the hooks know this is no Claude Code
+  const ran = spawnSync(RUN, [script], { input, env, encoding: "utf8", timeout: 30000, maxBuffer: Infinity });
   if (ran.status !== 0) throw new Error(`${script} did not run: ${ran.error ?? ran.stderr}`); // Pi then blocks the tool
   return ran.stdout ? JSON.parse(ran.stdout) : {}; // or it had nothing to say
 }
@@ -44,7 +45,8 @@ export default function (pi: any) {
 
   pi.on("tool_result", (event: any, ctx: any) => {
     const said = hook("team_after.py", ctx, { ...tool(event), tool_response: event.content }).hookSpecificOutput;
-    if (said) return { content: [...said.updatedToolOutput, { type: "text", text: said.additionalContext }] };
+    const shown = said?.updatedToolOutput ?? event.content; // only messages to hand over: the result as it was
+    if (said) return { content: [...shown, { type: "text", text: said.additionalContext }] };
   });
 
   pi.on("agent_before_settle", (event: any, ctx: any) => {

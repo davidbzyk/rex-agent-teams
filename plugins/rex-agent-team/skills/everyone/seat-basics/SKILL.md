@@ -39,9 +39,15 @@ Each item here cost a seat a turn or more in an earlier run.
   `board ran --bg <id> <command>`: each messages you when it ends. `board ran` records the ticket's real run,
   so a push or a unit test suite never goes through it.
 - Never run `board show` again to wait for another seat. End your turn; its message wakes you.
+- To wait for a page on a cloud lane, use one `lane-browser` call that waits on the element (Playwright's
+  `waitFor`), never `sleep`. To wait for an outside job (a paid run, a CI run), use `board bg <id> -- <a command that exits
+  when the job ends>`. Never poll a task's status (`manage_task status`). Say a timer is set only after the
+  call that set it.
 - Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
   `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
-  variable (its `--help` names it), never into `$HOME/.config`.
+  variable (its `--help` names it), never into `$HOME/.config`. A temporary fixture, config or script a
+  real run (`board ran`) needs, one you will not commit, is scratch too, never in the worktree: `board ready`
+  refuses a run made on uncommitted changes. Committed inputs stay in the worktree.
 - Gitignored output of a real run inside your worktree (a download, a data folder) is left in place. It goes
   with `git worktree remove --force` after the merge. Some CLIs refuse `rm -rf` outright, and
   `board scratch-rm` covers only the scratch.
@@ -78,6 +84,9 @@ Each item here cost a seat a turn or more in an earlier run.
   this session. When the check differs from what you describe (another margin, a path it did not
   exercise), say what it did.
 - 'Read in full' only after every line was read; otherwise name the ranges.
+- An attestation, a 'RED' or 'pass' line, or a 'read in full' goes in the same command as the read or test
+  run it reports, joined with `&&` (`sed -n 1,400p <file> && <the repo's attest command> ...`), or with `;`
+  after a test that is meant to fail, never in a later call written from memory. A RED claim names the test run after the last edit to the test file.
 - A rebase, amend, merge or formatter run is an edit: rerun the checks after it and name the head they ran on.
 - Never quote a background task's result before it has ended and you have read its output.
 - A real run's result names the commit it ran on. After a rebase, the old result is not a pass for the

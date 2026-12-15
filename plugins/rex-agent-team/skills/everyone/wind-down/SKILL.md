@@ -56,6 +56,8 @@ handoff written by you from its board notes. At the end, read `board left` and e
 Do not wait on replies: a seat whose final handoff is on the board is done.
 
 1. `board cards` lists no PR with rounds missing, and `board handoff` names no ticket without a line.
+   The Pick-up-here "What went wrong" lists every `mistake` row of the run that `board handoff` (with no
+   ticket) prints, each with its seat, its answer and whether it was struck, not only the ones you remember.
 2. Every ticket is graded, failed and reassigned ones too, with an event for each deduction.
 3. **Agreed changes become plugin PRs.** A rule the team agreed on goes into the plugin (its skills,
    brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
@@ -69,7 +71,9 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
 6. Tell the user what merged, what is released and what is not, what QA passed or remains open and who
    holds it, and what went wrong, with the "Pick up here" link. When a seat wrote the tracker handoff,
    open the comment and description it names and compare them with `board handoff`. Restore any blocker,
-   missing login or owner question it dropped, or say why it was dropped, before `lane-done`.
+   missing login or owner question it dropped, or say why it was dropped, before `lane-done`. A reply a
+   seat sent after your last read is read first: make one tool call (`board left`) after the last reply
+   and before `lane-done`. On a CLI that is not Claude, that call's result carries the reply.
 7. **In a cloud lane** (the run's `brief.md` says it is a temporary sandbox), the handoff ends with
    `lane-done`, in the same turn as step 6, once every branch is pushed and `board left` names nothing
    (no PR unmerged, no ticket taken, every started ticket handed off). Don't wait for the user to say

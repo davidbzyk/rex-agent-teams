@@ -160,15 +160,12 @@ def test_a_block_that_refuses_the_line_gets_no_enter(env, capsys):
     assert [c[0] for c in typed(env)] == ["send"]  # the refused send, and no Enter after it
 
 
-def test_a_busy_non_claude_seat_gets_the_line_typed_and_is_not_read_again(env, capsys):
+def test_a_busy_non_claude_seat_gets_an_inbox_message_and_nothing_typed(env, capsys):
     (env.state / "screens" / (B["codex1"] + ".txt")).write_text(CODEX_BUSY)
     assert team(env, "send", "codex1", "take T2", "--from", "orchestrator") == 0
-    assert "queued, not delivered" in capsys.readouterr().out
-    t = B["codex1"]
-    assert typed(env) == [
-        ["send", "-s", t, "-b", t, "--", "[from orchestrator] take T2"],
-        ["send-key", "-s", t, "-b", t, "enter"],
-    ]
+    assert "queued: it takes it at its next tool call" in capsys.readouterr().out
+    assert typed(env) == []
+    assert [m["body"] for m in inbox.listing(env.run, "codex1")] == ["[from orchestrator] take T2"]
 
 
 def test_a_non_claude_seat_with_an_open_prompt_is_not_typed_into_but_held_on_request(env, capsys, monkeypatch):
@@ -183,9 +180,10 @@ def test_a_non_claude_seat_with_an_open_prompt_is_not_typed_into_but_held_on_req
     (held,) = (env.run / ht.WHEN_IDLE).glob("*/*.json")
     minder.deliver(env.run)  # the prompt is still open: it stays held
     assert typed(env) == [] and held.exists()
-    (env.state / "status" / B["codex1"]).write_text("working")  # answered, and busy again
+    (env.state / "status" / B["codex1"]).write_text("working")  # answered, and busy again: its inbox
     minder.deliver(env.run)
-    assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T2", "enter"] and not held.exists()
+    assert typed(env) == [] and not held.exists()
+    assert [m["body"] for m in inbox.listing(env.run, "codex1")] == ["[from orchestrator] take T2"]
 
 
 def test_a_cursor_seats_input_is_emptied_before_the_line(env, capsys, monkeypatch):
@@ -234,7 +232,8 @@ def test_a_background_run_tells_the_seat_whose_pane_started_it(env, monkeypatch)
     monkeypatch.setenv("REX_BLOCK", B["codex1"])
     (env.state / "screens" / (B["codex1"] + ".txt")).write_text(CODEX_BUSY)
     assert team(env, "send", "codex1", "T1: exit 0", "--from", "board") == 0
-    assert typed(env)[0] == ["send", "-s", B["codex1"], "-b", B["codex1"], "--", "[from board] T1: exit 0"]
+    assert [m["body"] for m in inbox.listing(env.run, "codex1")] == ["[from board] T1: exit 0"]  # busy: its inbox
+    assert typed(env) == []
 
 
 # ---------------------------------------------------------------------------------------- roster

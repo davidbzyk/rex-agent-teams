@@ -5,7 +5,9 @@
 
 Every minute it tells a seat each mistake the second AI (checker.py) called out and could not tell it,
 and sends each message `team send` held for a seat whose open prompt is gone (a busy seat is no longer
-held, except Pi: the others queue what is typed to them, and messages an earlier version held for one are sent too). Every ten
+held, except Pi: the others queue what is typed to them, and messages an earlier version held for one are sent too).
+It types a Rex inbox message still queued for an idle seat on another CLI than Claude, whose hooks
+run only in a turn (an `inbox.py post` to an idle seat, a send that raced its last Stop). Every ten
 minutes it tells the orchestrator about a server a seat left running, until it is down, and sends it
 one line of counts when any is above zero: free seats while the board holds a ticket they may take,
 taken tickets gone quiet, and messages held over ten minutes. The orchestrator otherwise learns a
@@ -31,6 +33,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 import holds
+import inbox
 import pg
 import team
 
@@ -195,6 +198,31 @@ def deliver(run: Path) -> None:
             complain(f"{m['to']}: {(r.stderr or r.stdout).strip()}")
 
 
+def wake(run: Path) -> None:
+    """Type each Rex inbox message still queued for an idle seat whose hooks take the inbox (team.TAKES):
+    those run only in a turn, so nothing else wakes it. A seat with a draft waits; a failed send is queued again."""
+    roster = team.run_roster(run)
+    term = team.terminal(roster)
+    if not isinstance(term, team.Rex):
+        return
+    script = Path(__file__).resolve().parent / "team.py"
+    for agent in (a for a in roster.agents if a.harness in team.TAKES):
+        queued = [m for _, m in inbox.messages(run, agent.tab) if m.get("state") == "queued"]
+        if not queued or team.pane_state(term, agent) != "idle" or team.draft(term, agent):
+            continue
+        for m in queued:
+            if not inbox.withdraw(run, agent.tab, str(m["id"])):
+                continue  # its hooks took it first
+            sender, body = str(m.get("from") or "orchestrator"), str(m.get("body") or "")
+            body = body.removeprefix(f"[from {sender}] ")  # send signs it again
+            argv = [sys.executable, str(script), "--run", str(run), "send", agent.tab, "-", "--from", sender, "--held"]
+            r = subprocess.run(argv, input=body, capture_output=True, text=True, check=False)
+            if r.returncode not in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice
+                inbox.requeue(run, agent.tab, str(m["id"]))
+                if r.returncode != 1:  # 1: a prompt opened meanwhile; asked again at the next read
+                    complain(f"{agent.tab}: {(r.stderr or r.stdout).strip()}")
+
+
 def assignable(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool:
     """Whether `team assign` would give free `seat` a ticket now: one it may take, and no PR first.
     It only reads: a seat is held or released by its own take or assign, never by this count."""
@@ -274,13 +302,14 @@ def main(argv: list[str] | None = None) -> int:
                     break
                 tell(run)
                 deliver(run)
+                wake(run)
                 if time.monotonic() - nagged >= NAG:
                     nag(run)
                     line = counts(run)
                     if line:
                         send(run, "orchestrator", f"Minder counts: {line}.")
                     nagged = time.monotonic()
-            except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
+            except (board.BoardError, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
                 complain(str(e))
             if args.once:
                 break

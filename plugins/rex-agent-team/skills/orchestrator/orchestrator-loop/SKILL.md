@@ -71,6 +71,7 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
 - 'Read the whole diff' means every line range was read; otherwise name the ranges.
 - A figure from a runbook or doc that this run did not observe is written 'per <doc>, not checked'.
 - A command the hook refused is rewritten with a typed path and run again, not dropped.
+- A teammate's state (in review, merged, a time it saw) is copied from its report read in this turn, never from memory.
 - A 'reproduced' or 're-ran' claim lists each test id with the line its own run printed. A test you took from a
   seat's report is named as the seat's.
 
@@ -168,8 +169,14 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    tested at its head first.
 5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). QA
-   waits for the release that carries the PR (the `live-qa` skill). Nothing wakes you for a deploy: end your
-   turn and check it the next time you wake.
+   waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on
+   the release commit, then its Migrate database and Deploy) with
+   `board bg <the release's QA ticket> -- gh run watch <run id> --exit-status`, after
+   `board note <qa ticket> "release from <sha>" --worktree <root checkout>` gives the ticket a folder
+   (the tag goes in a second note once the release is cut). It messages
+   you the exit code when the run ends: end your turn. Never set a timer or `schedule` call on a CI run. Add
+   the QA ticket when you pick the batch's commit, not after the build. A release with nothing for QA to check
+   (docs, rules or tests only) gets one too, for the watch: close it with that reason once Deploy succeeds.
 
 **Releases.** The app ships when a release is published, not when a PR merges. Merged PRs are batched,
 about 5 to 10 at a time, by your judgment.
@@ -179,7 +186,8 @@ about 5 to 10 at a time, by your judgment.
 2. A PR that touches migrations or release infrastructure goes in a release of its own.
 3. Cut it from a `main` commit whose image build succeeded:
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`.
-4. Follow that release to its outcome: its Migrate database and Deploy runs. Cut no other release until
+4. Follow that release to its outcome: its Migrate database and Deploy runs, each with
+   `board bg <qa ticket> -- gh run watch <run id> --exit-status`. Cut no other release until
    it has succeeded or failed. A failed release stops the line.
 5. QA runs per release, not per merge: one `qa` ticket for the release (the `live-qa` skill).
 

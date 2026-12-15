@@ -9,6 +9,9 @@ what a failed command printed is not hidden. Codex takes only a message in its p
 hidden result as one.
 
 Grok passes on nothing a session's start hook says, so a Grok seat is told it here, at its first tool call.
+
+A seat on any CLI but Claude Code (whose own hooks drain it) gets its queued inbox messages after the
+result, their secrets hidden too: a busy seat's `team send` goes there.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import sys
 from pathlib import Path
 
 import calls
+import inbox
 import secrets_hidden
 
 
@@ -48,6 +52,19 @@ def first_call(run: Path, session: str) -> bool:
     return True
 
 
+def other_cli(call: calls.Call) -> bool:
+    """Whether the call is from a CLI that is not Claude Code, as the call itself shows it."""
+    return call.agy or call.grok or os.environ.get("TEAM_CLI") in ("codex", "pi")
+
+
+def messages(run: Path, seat: str) -> str:
+    """The seat's queued messages, now marked delivered, with their secrets hidden; "" when none."""
+    got = inbox.take(run, seat)
+    lines = [str(m.get("body") or "") for m in got]
+    lines = [b if b.startswith("[from ") else f"[from {m.get('from')}] {b}" for m, b in zip(got, lines)]
+    return "Messages for you (team inbox):\n" + secrets_hidden.hide("\n".join(lines)) if got else ""
+
+
 def main() -> int:
     call = calls.read()
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
@@ -68,19 +85,22 @@ def main() -> int:
         except Exception as e:  # the hidden result still goes out; the next call tells it
             (Path(run) / "locks" / f"told-{call.session}").unlink(missing_ok=True)
             print(f"team_after: {seat} was not told who it is: {e}", file=sys.stderr)
-    if clean == call.result and not told:
+    said = messages(Path(run), seat) if other_cli(call) else ""
+    if clean == call.result and not told and not said:
         return 0
     note = "A secret in this result was hidden from you. Don't print it again; read it inside the script that needs it."
+    hid = [note] if clean != call.result else []
+    after = [said] if said else []
     if os.environ.get("TEAM_CLI") == "codex":
         whole = clean if isinstance(clean, str) else json.dumps(clean, ensure_ascii=False)  # its exit code too
-        return calls.answer({"decision": "block", "reason": f"{note}\n{whole}"})
+        return calls.answer({"decision": "block", "reason": "\n\n".join(["\n".join([*hid, whole]), *after])})
     if call.agy:  # it takes text in place of the result, and no other note
-        return calls.answer({"overwriteResult": f"{note}\n{clean}"})
+        return calls.answer({"overwriteResult": "\n\n".join(["\n".join([*hid, str(clean)]), *after])})
     out: dict[str, object] = {"hookEventName": "PostToolUse"}
     if clean != call.result:
         out |= {"updatedToolOutput": clean}
         told.append(note)
-    out["additionalContext"] = "\n\n".join(told)
+    out["additionalContext"] = "\n\n".join(told + after)
     return calls.answer({"hookSpecificOutput": out})
 
 

@@ -15,6 +15,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import inbox  # noqa: E402
+import minder  # noqa: E402
 import team as ht  # noqa: E402
 
 # Records every call to calls.jsonl. capture serves screens/<block>.txt (exit 1 for blocks in
@@ -176,11 +177,11 @@ def test_send_to_an_idle_codex_types_the_line_into_its_block_then_enter(env, cap
     ]
 
 
-def test_send_to_a_busy_codex_types_the_line_for_its_own_queue(env, capsys):
-    (env.state / "screens" / f"{B['codex1']}.txt").write_text(CODEX_BUSY)
+def test_send_to_an_idle_codex_types_the_line(env, capsys):
+    (env.state / "starts").write_text(B["codex1"])
     assert team(env, "send", "codex1", "take T5") == 0
-    assert "queued, not delivered" in capsys.readouterr().out
-    assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T5", "enter"]
+    assert [c[-1] for c in typed(env)][-2:] == ["[from orchestrator] take T5", "enter"]
+    assert inbox.listing(env.run, "codex1") == []
 
 
 def test_nothing_is_sent_into_the_callers_own_block(env, monkeypatch):
@@ -284,16 +285,133 @@ def test_discover_builds_a_rex_roster_from_seat_labelled_windows(env, tmp_path):
     }
 
 
+KEY_LIKE = "sk-ant-" + "a1" * 20
 AGY_PROMPT = "─" * 40 + "\n>\n" + "─" * 40 + "\nesc to cancel                    auto · model\n"
 
 
-def test_an_agy_seat_reading_a_file_is_busy_and_gets_the_line_queued(env, capsys):
+def with_agy(env):
     agents = {**ROSTER["agents"], "agy1": {"tab_title": "agy1", "block": "block:0000-agy1", "command": "agy"}}
     (env.run / "agents.json").write_text(json.dumps({**ROSTER, "agents": agents}))
-    (env.state / "screens" / "block:0000-agy1.txt").write_text("⣾  Reading file...\n" + AGY_PROMPT)
-    assert team(env, "send", "agy1", "hello") == 0
-    assert "queued, not delivered" in capsys.readouterr().out
-    assert [c[-1] for c in typed(env)][-2:] == ["[from orchestrator] hello", "enter"]
+
+
+# every order `team send` takes its options in
+ORDERS = [
+    lambda r, tab, text: ["--run", r, "send", tab, text, "--from", "agent9"],
+    lambda r, tab, text: ["--run", r, "send", "--from", "agent9", tab, text],
+    lambda r, tab, text: ["send", tab, text, "--run", r, "--from", "agent9"],
+    lambda r, tab, text: ["send", "--when-idle", tab, text, "--run", r, "--from", "agent9"],
+    lambda r, tab, text: ["--run", r, "send", tab, "--from", "agent9", text, "--when-idle"],
+]
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("seat", ["agy1", "codex1"])
+def test_a_busy_seat_on_another_cli_gets_an_inbox_message_not_a_typed_line(env, capsys, order, seat):
+    with_agy(env)
+    busy = {"agy1": "⣾  Reading file...\n" + AGY_PROMPT, "codex1": CODEX_BUSY}[seat]
+    (env.state / "screens" / f"block:0000-{seat}.txt").write_text(busy)
+    assert ht.main(order(str(env.run), seat, f"hello {KEY_LIKE}"), sleep=lambda s: None) == 0
+    out = capsys.readouterr().out
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in out
+    [msg] = inbox.listing(env.run, seat)
+    assert msg["id"][:8] in out and msg["state"] == "queued"
+    assert msg["body"] == "[from agent9] hello [secret hidden]"  # the file holds no secret
+    assert json.loads((env.run / "messages.jsonl").read_text().splitlines()[-1])["to"] == seat
+
+
+def test_a_seat_that_goes_idle_before_its_hooks_take_the_message_gets_it_typed(env, capsys):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+    screen.write_text(CODEX_BUSY)
+    (env.state / "starts").write_text(B["codex1"])
+
+    def gone_idle(_: float) -> None:  # its last Stop ran before the post
+        if not typed(env):
+            screen.write_text(IDLE)
+
+    assert team(env, "send", "codex1", "take T5", "--from", "agent9", sleep=gone_idle) == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from agent9] take T5", "enter"]
+    assert "(typed, started)" in capsys.readouterr().out
+    [msg] = inbox.listing(env.run, "codex1")
+    assert msg["state"] == "delivered"  # its hooks will not hand it over a second time
+
+
+def test_over_a_remote_rex_only_the_seats_own_lock_shows_its_hooks_read_this_inbox(tmp_path):
+    codex = ht.Agent({"tab_title": "codex1", "block": "block:1", "command": "codex"}, transport="rex")
+    rex, inbox_dir = ht.Rex("tcp://remote:1"), tmp_path / "inbox"
+    inbox_dir.mkdir()
+    (inbox_dir / "opus1.lock").touch()  # another seat's hooks, or an earlier local post to it
+    assert not rex.takes(codex, tmp_path)
+    (inbox_dir / "codex1.lock").touch()
+    assert rex.takes(codex, tmp_path)
+
+
+def test_a_message_whose_typed_fallback_fails_is_queued_again(env, monkeypatch):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+    screen.write_text(CODEX_BUSY)
+
+    def refused(self, target, text, sleep):
+        raise ht.TeamError(f"rex send-key enter failed for {target}")
+
+    monkeypatch.setattr(ht.Rex, "type_line", refused)
+    assert team(env, "send", "codex1", "take T5", "--from", "agent9", sleep=lambda _: screen.write_text(IDLE)) != 0
+    assert [m["state"] for m in inbox.listing(env.run, "codex1")] == ["queued"]  # its hooks or the minder hand it over
+    monkeypatch.setattr(ht, "empty_input", lambda term, agent: refused(None, agent.target, "", None))  # the clear before it
+    screen.write_text(CODEX_BUSY)
+    assert team(env, "send", "codex1", "take T6", "--from", "agent9", sleep=lambda _: screen.write_text(IDLE)) != 0
+    assert [m["state"] for m in inbox.listing(env.run, "codex1")] == ["queued", "queued"]
+
+
+def test_a_seat_that_went_idle_with_a_draft_keeps_the_message_queued(env, capsys):
+    with_agy(env)
+    screen = env.state / "screens" / "block:0000-agy1.txt"
+    screen.write_text("⣾  Reading file...\n" + AGY_PROMPT)
+    drafting = AGY_PROMPT.replace("\n>\n", "\n> half a thought\n")
+    assert team(env, "send", "agy1", "take T5", "--from", "agent9", sleep=lambda _: screen.write_text(drafting)) == 0
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in capsys.readouterr().out
+    assert [m["state"] for m in inbox.listing(env.run, "agy1")] == ["queued"]
+
+
+def test_the_minder_types_a_message_still_queued_for_an_idle_seat_once(env, monkeypatch):
+    for var in ("TEAM_VERIFY_WAIT", "TEAM_PAUSE"):
+        monkeypatch.setenv(var, "0")
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(IDLE)
+    (env.state / "starts").write_text(B["codex1"])
+    mid = inbox.post(env.run, "codex1", "agent9", "[from agent9] take T5")  # an inbox.py post, or a send that raced a Stop
+    minder.wake(env.run)
+    minder.wake(env.run)
+    assert [c[-1] for c in typed(env)] == ["[from agent9] take T5", "enter"]
+    assert inbox.state_of(env.run, "codex1", mid)["state"] == "delivered"
+
+
+def test_the_minder_leaves_a_busy_or_drafting_seat_to_its_hooks(env):
+    with_agy(env)
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(CODEX_BUSY)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT.replace("\n>\n", "\n> half a thought\n"))
+    for seat in ("codex1", "agy1"):
+        inbox.post(env.run, seat, "agent9", "take T5")
+    minder.wake(env.run)
+    assert typed(env) == []
+    assert {m["state"] for s in ("codex1", "agy1") for m in inbox.listing(env.run, s)} == {"queued"}
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_an_idle_agy_seat_is_still_typed_to(env, order):
+    with_agy(env)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
+    (env.state / "starts").write_text("block:0000-agy1")
+    assert ht.main(order(str(env.run), "agy1", "hello"), sleep=lambda s: None) == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from agent9] hello", "enter"]
+    assert inbox.listing(env.run, "agy1") == []
+
+
+@pytest.mark.parametrize("order", [o for o in ORDERS if "--when-idle" in o("r", "t", "x")])
+def test_a_blocked_agy_pane_is_held_with_when_idle_not_posted(env, capsys, order):
+    with_agy(env)
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
+    status(env, "block:0000-agy1", "blocked")
+    assert ht.main(order(str(env.run), "agy1", "hello"), sleep=lambda s: None) == 0
+    assert "held for agy1, blocked" in capsys.readouterr().out
+    assert typed(env) == [] and inbox.listing(env.run, "agy1") == []
 
 
 # ---------------------------------------------------------------------------------- send --log

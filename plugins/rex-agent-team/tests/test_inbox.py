@@ -186,11 +186,41 @@ def test_intro_says_nothing_outside_a_rex_seat(tmp_path):
 def test_post_refuses_a_seat_whose_cli_never_reads_the_inbox(tmp_path):
     seats = {"agents": {
         "agent1": {"tab_title": "agent1", "command": "claude --model opus"},
-        "agent4": {"tab_title": "agent4", "command": "codex -m gpt-5"},
+        "agent4": {"tab_title": "agent4", "command": "aider --model x"},
+        "orchestrator": {"tab_title": "orchestrator", "command": "agy --model gemini"},
     }}  # fmt: skip
     (tmp_path / "agents.json").write_text(json.dumps(seats))
     r = subprocess.run([*HOOK, "post", str(tmp_path), "agent4", "orchestrator", "approved"], capture_output=True, text=True)
     assert r.returncode == 2 and "team.py send agent4" in r.stderr
     assert inbox.listing(tmp_path, "agent4") == []
-    r = subprocess.run([*HOOK, "post", str(tmp_path), "agent1", "orchestrator", "approved"], capture_output=True, text=True)
-    assert r.returncode == 0 and len(inbox.listing(tmp_path, "agent1")) == 1
+    for tab in ("agent1", "orchestrator"):  # Claude's hooks drain it; agy's team_after/team_stop take it
+        r = subprocess.run([*HOOK, "post", str(tmp_path), tab, "agent1", "approved"], capture_output=True, text=True)
+        assert r.returncode == 0 and len(inbox.listing(tmp_path, tab)) == 1
+
+
+def test_post_hides_a_secret_from_a_seat_that_is_not_claude(tmp_path):
+    key = "sk-ant-" + "a1" * 20
+    seats = {"agents": {"agent4": {"tab_title": "agent4", "command": "codex -m x"}}}
+    (tmp_path / "agents.json").write_text(json.dumps(seats))
+    r = subprocess.run([*HOOK, "post", str(tmp_path), "agent4", "orchestrator", f"use {key}"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    [m] = inbox.listing(tmp_path, "agent4")
+    assert m["body"] == "use [secret hidden]"
+    assert key not in (tmp_path / "messages.jsonl").read_text()
+
+
+def test_take_hands_over_every_queued_message_once(tmp_path):
+    inbox.post(tmp_path, "agent4", "orchestrator", "one")
+    inbox.post(tmp_path, "agent4", "agent2", "two")
+    got = inbox.take(tmp_path, "agent4")
+    assert [m["body"] for m in got] == ["one", "two"]
+    assert {m["state"] for m in inbox.listing(tmp_path, "agent4")} == {"delivered"}
+    assert inbox.take(tmp_path, "agent4") == []
+
+
+def test_take_marks_what_an_earlier_hook_handed_over_read(tmp_path):
+    inbox.post(tmp_path, "agent4", "orchestrator", "one")
+    inbox.take(tmp_path, "agent4")
+    inbox.post(tmp_path, "agent4", "agent2", "two")
+    assert [m["body"] for m in inbox.take(tmp_path, "agent4")] == ["two"]
+    assert [(m["body"], m["state"]) for m in inbox.listing(tmp_path, "agent4")] == [("two", "delivered"), ("one", "read")]
