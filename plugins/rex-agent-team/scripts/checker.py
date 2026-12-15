@@ -57,6 +57,7 @@ SETTLE = 3  # seconds a CLI gets to save a turn's last message, which is where t
 # a file a call names: an absolute path, or one in the run folder's plans, ran or notes
 NAMED_FILE = re.compile(r"(?<![\w./-])(?:/|(?:plans|ran|notes)/)[^\s'\"`()<>,;]+")
 LABEL = {"told": "TOLD", "said": "SAID", "ran": "RAN", "got": "RESULT"}
+KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
 # what the readers are told of transcript.clip's marker, which is their own cut and never the seat's
 CUT = (
     f"A long text is cut in the middle where you see [... {transcript.CUT.format(n='n')} ...]. That marker is this "
@@ -138,7 +139,9 @@ def named_files(calls: list[dict[str, Any]], roots: list[Path]) -> str:
 
 
 def ends(path: Path, n: int) -> str:
-    """A file's text, or only its first and last `n` bytes when it is longer: stands() keeps no more."""
+    """A file's text, or only its first and last `n` bytes when it is longer: stands() keeps no more.
+    Cut at whole lines, so hide() still sees each secret whole; a private key whose BEGIN line was cut
+    away is dropped from the end part (a BEGIN with no END in the first part hide() already hides)."""
     with path.open("rb") as f:
         size = f.seek(0, 2)
         f.seek(0)
@@ -147,7 +150,10 @@ def ends(path: Path, n: int) -> str:
         head = f.read(n)
         f.seek(-n, 2)
         tail = f.read()
-    return f"{head.decode(errors='replace')}\n[... {transcript.CUT.format(n=size - 2 * n)} ...]\n{tail.decode(errors='replace')}"
+    head, tail = head[: head.rfind(b"\n") + 1].decode(errors="replace"), tail[tail.find(b"\n") + 1 :].decode(errors="replace")
+    if (end := KEY_END.search(tail)) and "-----BEGIN" not in tail[: end.start()]:
+        tail = tail[end.end() :]
+    return f"{head}[... {transcript.CUT.format(n=size - len(head) - len(tail))} ...]\n{tail}"
 
 
 def stands(

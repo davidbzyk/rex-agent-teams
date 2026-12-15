@@ -1094,6 +1094,19 @@ def test_a_named_file_is_read_no_further_than_the_reader_takes(run):
     assert "RESULT: 412 passed" in got and len(got) < checker.WHOLE  # its end, and not the whole file
 
 
+def test_a_secret_cut_by_a_named_files_bounds_is_never_shown(run):
+    n, key = checker.WHOLE // 4, f"sk-ant-api03-{'A' * 40}"
+    body = ("M" * 63 + "\n") * (n // 64 + 10)  # longer than the end part: its BEGIN line is cut away
+    (run / "ran").mkdir()
+    (run / "ran" / "T1.log").write_text(
+        "x" * (n - 20) + key + "\n" + "y" * checker.WHOLE + "\n-----BEGIN PRIVATE KEY-----\n" + body
+        + "-----END PRIVATE KEY-----\nRESULT: 412 passed\n"
+    )
+    got = checker.named_files([{"what": "It never ran ran/T1.log."}], [run])
+    assert "RESULT: 412 passed" in got
+    assert "sk-ant" not in got and "AAAAAAAAAA" not in got and "M" * 63 not in got
+
+
 def test_a_long_named_log_leaves_the_session_room_and_keeps_its_end(run, monkeypatch):
     read = []
     monkeypatch.setattr(checker, "answer", lambda model, text, fields: read.append(text) or [])
