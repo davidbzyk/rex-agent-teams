@@ -241,6 +241,36 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
+def unsaved_lane(tmp, stream, looks=61, **env):
+    """Follow a running lane whose stream (a script for the fake ssh) sends what the Mac's database cannot save, for
+    the given looks at Docker. Return what it told the user."""
+    lane_in(tmp)
+    calls, log = tmp / "calls", tmp / "log"
+    running = '[{"id": "sbx_1", "status": "running"}]'
+    stream_file = tmp / "stream"
+    stream_file.write_text(stream)
+    env = fake(
+        tmp,
+        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > {looks})) && echo '[]' || echo '{running}'",
+        ssh=f'cat >/dev/null; [[ $* != *"bash -s stream" ]] || exec bash {stream_file}',
+        psql=f'[[ $* != *mac.sql* ]] || {{ cat >> {tmp}/blocks; exit 1; }}; q=$(cat); [[ $q != *"max(seen)"* ]] || echo 0; true',
+        osascript=f'echo "$2" >> {log}', sleep="", pkill="",
+    ) | env  # fmt: skip
+    subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, timeout=30)
+    return log.read_text() if log.exists() else ""
+
+
+def test_a_lane_whose_changes_cannot_be_saved_here_is_told_after_ten_minutes(tmp_path):
+    told = unsaved_lane(tmp_path, "printf 'messages\\t1\\t{}\\nend\\t1\\t{}\\n'")
+    assert "x has not been copied for 10 minutes" in told
+
+
+def test_an_end_line_cut_by_the_wait_is_put_back_together(tmp_path):
+    # The lane's block arrives in two parts, with more than the Mac's wait between them.
+    unsaved_lane(tmp_path, "printf 'messages\\t1\\t{}\\nen'; /bin/sleep 0.3; printf 'd\\t1\\t{}\\n'", looks=1, LANE_WAIT="0.1")
+    assert (tmp_path / "blocks").read_text().startswith("messages\t1\t{}\nend\t1\t{}\n")
+
+
 def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]"):
     """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
     until Docker reports it deleted (or then). Return what it printed, what it told the user, typed to the lane, and closed."""
@@ -328,10 +358,11 @@ def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_p
     assert (tmp_path / "events").read_text().startswith("saved ")  # announced now, as the first try never got that far
 
 
-def hour_left(tmp, marker=False, exec_exit=0):
+def hour_left(tmp, marker=False, exec_exit=0, stream=True):
     """Follow a lane through four rounds, then Docker reports it deleted. Round 1: made 2 hours ago. Rounds 2 to 4: made
     23h30m ago, so 30 minutes from Docker's 24 hours, though its own time limit, kept off by the Mac's connection, is
-    4 hours away. Return what was run in the lane, and what follow printed."""
+    4 hours away. Without stream, the Mac cannot reach the lane's record. Return what was run in the lane, and what
+    follow printed."""
     lane_in(tmp)
     now, stamp = datetime.now(timezone.utc), "%Y-%m-%dT%H:%M:%S.%fZ"
     for name, made in (("early", timedelta(hours=2)), ("late", timedelta(hours=23, minutes=30))):
@@ -347,10 +378,16 @@ def hour_left(tmp, marker=False, exec_exit=0):
             *exec*) echo "$*" >> {tmp}/execs; exit {exec_exit} ;;
         esac""",
         psql='q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; true',
-        ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n"', rex="", osascript="", pkill="", sleep="", createdb="",
+        ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n"' if stream else "exit 255",
+        rex="", osascript="", pkill="", sleep="", createdb="",
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, text=True)
     return (tmp / "execs").read_text() if (tmp / "execs").exists() else "", run.stdout
+
+
+def test_the_orchestrator_is_told_to_wrap_up_while_its_record_cannot_be_copied(tmp_path):
+    execs, _ = hour_left(tmp_path, stream=False)
+    assert "Wrap up now: Docker ends this lane in about an hour." in execs
 
 
 def test_the_orchestrator_is_told_once_to_wrap_up_an_hour_before_the_limit(tmp_path):

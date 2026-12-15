@@ -12,9 +12,11 @@ while :; do
     [[ ${out##*$'\n'} == end$'\t'* ]] || exit 1  # no end line: a cut-short copy, which the Mac would not count
     rows=
     [[ $out != *$'\n'* ]] || rows=${out%$'\n'*}
-    if [[ -n $rows && $rows != "$last" ]]; then
+    # Only a checksum of the last block is kept between copies, never the record's rows.
+    sum=$(cksum <<<"$rows")
+    if [[ -n $rows && $sum != "$last" ]]; then
         printf '%s\n' "$out" || exit 0
-        last=$rows quiet=0
+        last=$sum quiet=0
     elif ((++quiet >= 15)); then
         echo || exit 0
         quiet=0
