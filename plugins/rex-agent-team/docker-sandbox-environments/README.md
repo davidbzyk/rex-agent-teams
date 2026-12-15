@@ -10,28 +10,36 @@ A lane is one VM in Docker's cloud (8 CPUs and 16 GB, unless you say otherwise) 
 ./lane rm <lane>                  # end one yourself: save its logs, check them, delete it
 ```
 
+- [Setting up a Mac](docs/setup.md): every first-time step, in order, each with a check that it worked
 - [Starting a lane](docs/starting.md): opening a lane in Rex, who can read your keys, changing the image
 - [Ending a lane](docs/ending.md): how a lane ends, what is saved and where
 - [Fixing problems](docs/problems.md): what you see, why, and what to do
 
 ## Set up, once per Mac
 
-You need an Apple silicon Mac, a git clone of this repo, Docker, Docker's [`sbx`](https://docs.docker.com/ai/sandboxes/) command, the Rex app and its `rex` command, `jq`, Postgres 18 running on the Mac, and `gh` signed in. Run everything from this folder, `plugins/rex-agent-team/docker-sandbox-environments`, in the clone: an installed plugin's folder is replaced at each update, and your keys in it would go too.
+You need an Apple silicon Mac, a git clone of this repo, and the tools in [step 1 of the setup guide](docs/setup.md#1-install-the-tools). Run everything from this folder, `plugins/rex-agent-team/docker-sandbox-environments`, in the clone, in a Rex terminal: an installed plugin's folder is replaced at each update, and your keys in it would go too.
 
-1. Sign in to Docker and let SSH reach its cloud. The second command adds one `Include` line to `~/.ssh/config`.
+[Setting up a Mac for lanes](docs/setup.md) has each step in order: what it is for, the commands, and a check that shows it worked. In short:
+
+1. Install Docker, `sbx`, Rex and its `rex` command, `jq`, `gh` and Node.
+2. Run Postgres 18 on the Mac. `./lane` makes the `lanes` database in it (`LANE_DB`); each lane has its own Postgres on port 5433.
+3. Sign in to GitHub with `gh auth login`.
+4. Sign in to Docker and let SSH reach its cloud. The second command adds one `Include` line to `~/.ssh/config`.
    ```
    sbx login
    sbx --cloud setup ssh
    ```
-2. Make your settings file, `.env`, and fill it in. The [next section](#your-settings) says what goes in it.
+5. Make your settings file, `.env`, and fill it in. The [next section](#your-settings) says what goes in it.
    ```
    cp .env.example .env && chmod 600 .env
    ```
-3. Give lanes your keys. A lane gets them only when it is created, so do this first.
+6. Give lanes your keys, or set up [your own CLI API proxy](#your-own-cli-api-proxy). A lane gets them only when it is created, so do this first.
    ```
    ./secrets
    ```
-4. Build the image and upload it.
+7. Connect Linear on Docker's MCP page, and set `LANE_MCP=linear`.
+8. Optional: `LANE_SSH_HOSTS` for a build machine, and a saved browser sign-in for each kind of user a site has.
+9. Build the image and upload it.
    ```
    ./build
    ./lane upload

@@ -1,6 +1,6 @@
 # Starting a lane
 
-First, the [one-time setup](../README.md#set-up-once-per-mac).
+First, the [one-time setup](../README.md#set-up-once-per-mac), step by step in [Setting up a Mac for lanes](setup.md).
 
 ## Start one
 
