@@ -713,6 +713,21 @@ def test_roster_c_puts_a_codex_orchestrator_over_roster_a_and_keeps_its_seats(tm
     assert (used["orchestrator"]["cli"], used["orchestrator"]["model"]) == ("codex", "gpt-6.3-astra")
     assert used["orchestrator"]["command"].startswith("codex --dangerously-bypass-approvals-and-sandbox ")
     assert used["orchestrator"]["model_window"] == "astra"
+
+
+def test_roster_d_puts_a_grok_orchestrator_over_roster_a_and_keeps_its_seats(tmp_path):
+    roster = HERE.parent / "lineups" / "mac-roster.json"
+    a = json.loads(roster.read_text())
+    env = fake(tmp_path, sudo=f"cat > {tmp_path}/etc-codex")
+    env |= {"PATH": f"{env['PATH']}:{HERE / 'bin'}", "LANE_ROSTER_JSON": (HERE / "rosters" / "d.json").read_text()}
+    run = subprocess.run([HERE / "bin" / "lane-roster", roster], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+
+    used = json.loads(Path(run.stdout.strip()).read_text())
+    assert (used["orchestrator"]["cli"], used["orchestrator"]["model"]) == ("cursor-agent", "grok-4.7-{reasoning}")
+    assert used["orchestrator"]["command"].startswith("cursor-agent --yolo ") and "--no-subagents" in used["orchestrator"]["command"]
+    assert used["orchestrator"]["model_window"] == "grok"
+    assert used["seats"] == a["seats"]
     assert [s["model_window"] for s in used["seats"]] == [s["model_window"] for s in a["seats"]]
 
 
