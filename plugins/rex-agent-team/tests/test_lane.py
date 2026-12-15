@@ -853,7 +853,7 @@ def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_
         home.mkdir()
         # Grok copies the plugin into a folder named by a hash, the way `grok plugin install` does
         put = f'p="$HOME/.grok/installed-plugins/p1"; mkdir -p "$p/hooks"; cp -R {plugin}/.claude-plugin {plugin}/commands "$p/"; touch "$p/hooks/hooks.json"'
-        env = fake(home, grok=f'echo "$*" >> {home}/grok; {put}')
+        env = fake(home, grok=f'printf "[%s]" "$@" >> {home}/grok; {put}')
         other = home / ".grok/installed-plugins/p0"  # another plugin's hooks stay
         (other / ".claude-plugin").mkdir(parents=True)
         (other / ".claude-plugin/plugin.json").write_text('{"name": "other"}')
@@ -861,7 +861,7 @@ def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_
         (other / "hooks/hooks.json").write_text("{}")
         run = subprocess.run([shell, "-c", line], cwd=plugin, env=env, capture_output=True, text=True)
         assert run.returncode == 0, (name, run.stderr)
-        assert (home / "grok").read_text() == f"plugin install {plugin} --trust\n", name
+        assert (home / "grok").read_text() == f"[plugin][install][{plugin}][--trust]", name
         assert not (home / ".grok/installed-plugins/p1/hooks/hooks.json").exists(), name
         for command in ("start-team.md", "start-backlog.md"):
             assert (home / ".grok/installed-plugins/p1/commands" / command).exists(), name
