@@ -66,7 +66,7 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
    is lost. A lesson a seat should have had goes into the matching skill, with the event that taught it.
    In a cloud lane the plugin's clone is `$LANE_PLUGIN_CHECKOUT`. Add a board ticket for the agreed
-   changes; a seat makes them in its own worktree of that clone (`board note <id> --worktree <path>`, which `board bg` needs), by the plugin repo's own rules (its
+   changes; a seat makes them in its own worktree of that clone (`board note <id> "plugin worktree" --worktree <path>`, which `board bg` needs), by the plugin repo's own rules (its
    AGENTS.md: a test per fix, README, CHANGELOG), and opens the PR through Stop 2 and
    `board bg <id> -- git push` like any other, with `gh pr create --repo` set to the plugin repo (`GH_REPO`
    names the project). The team never merges it. Name the PR in the Pick-up-here issue. When
