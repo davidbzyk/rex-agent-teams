@@ -1372,14 +1372,21 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
 
 def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})  # every pane idle
-    assert minder.counts(run) == ""  # nothing to take, nothing held: no line at all
+    line = minder.counts(run)  # an empty board: their work is still in the tracker
+    assert "3 idle seat(s) with nothing on the board at their rung: agent1, agent2, agent3" in line
+    assert "free seat" not in line
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
     line = minder.counts(run)
     assert "2 free seat(s)" in line and "agent1, agent2" in line  # agent3 is LOW: build is above it
+    assert "1 idle seat(s) with nothing on the board at their rung: agent3" in line
     assert b(run, "take", "T1", "--seat", "agent2") == 0
     monkeypatch.setenv("BOARD_QUIET_MIN", "0")
     line = minder.counts(run)
     assert "T1 (agent2)" in line and "free seat" not in line  # T1 is taken: nothing left to take
+    assert "2 idle seat(s) with nothing on the board at their rung: agent1, agent3" in line
+    monkeypatch.setattr(minder, "ready", lambda run_: set())  # every pane busy: no seat is idle
+    assert "idle seat" not in minder.counts(run)
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
     held = run / "when-idle" / "agent3" / "1.json"
     held.parent.mkdir(parents=True)
     held.write_text("{}")

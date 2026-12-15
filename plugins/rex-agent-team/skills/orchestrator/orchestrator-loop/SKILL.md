@@ -54,7 +54,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
    An ask for a login or a command on the user's machine names the host, the exact command ready to paste,
    what it unblocks, and, from a cloud lane or a server, that the lane cannot reach the Mac.
-3. **The minder's line.** Free seats, quiet tickets and held messages, when any count is above zero. Act
+3. **The minder's line.** Free seats, idle seats with nothing on the board at their rung, quiet tickets and held messages, when any count is above zero. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
