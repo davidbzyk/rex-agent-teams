@@ -24,7 +24,7 @@ These pictures show a cloud lane. A team on a Mac or a Linux server works the sa
 1. **Start.** `./lane up` makes a VM and opens the team in it.
 2. **Tickets.** The orchestrator reads the issue and splits it into tickets, one pull request each.
 3. **Code.** Agents push branches, open pull requests and fix what the reviewers find.
-4. **Copy.** Every 10 seconds, your Mac copies the team's board and messages.
+4. **Copy.** Your Mac keeps one connection open to the VM and copies the team's board and messages as they change.
 5. **Save, then delete.** When the team is finished, your Mac saves every log, checks them, and deletes the VM.
 6. **Learn.** When `.env` sets `LANE_CONVERT`, the logs are converted to one format, ATIF, ready for Trace to Skill to Eval, a separate tool that turns them into better skills and into Harbor evals you can rerun to prove each skill helps.
 

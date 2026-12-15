@@ -111,7 +111,7 @@ db=${LANE_DB:-lanes}
 setup() { createdb "$db" 2>/dev/null || true; psql -Xq -v ON_ERROR_STOP=1 -d "$db" -f "$here/sync/setup.sql" 2>&1 >/dev/null | { grep -v NOTICE || true; }; }
 copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
     local have
-    have=$(psql -XqAt -v ON_ERROR_STOP=1 -v vm="$2" -d "$db" <<<"select coalesce(max(seen), 0) from lane where vm = :'vm'") || return
+    have=$(seen "$2") || return
     [[ ${3-} != all ]] || have=0
     { printf "\\\\set have '%s'\n" "$have"; cat "$here/sync/lane.sql"; } |
         ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$2@sbx_cloud" \
@@ -219,13 +219,16 @@ poke() {  # <lane> <vm id> <text>: type a line to the lane's orchestrator, as ./
         [[ -n $b ]] &&
         rex -S "$1" send -s "$b" -b "$b" "$3" && sleep 1 && rex -S "$1" send-key -s "$b" -b "$b" enter
 }
+# follow holds one connection open to each lane, and the lane sends what changed on it (sync/stream.sh): a new ssh
+# connection every 10 seconds, each making Docker write the lane's key again, failed now and then (2026-12-15).
 # A connection from here costs money: it puts off the time Docker stops a lane, and it wakes a stopped one. So this asks
-# Docker whether the lane is running before every connection. While Docker does not answer, it closes the board's and
-# keeps asking. A running lane with nothing new in its record for 20 minutes (LANE_IDLE seconds) has nobody working:
-# this pokes its orchestrator and tells you, and does so again every 20 minutes it stays quiet.
+# Docker whether the lane is running before every connection, and connects again only once the last one has ended. While
+# Docker does not answer, it closes the board's and keeps asking. A running lane with nothing new in its record for
+# 20 minutes (LANE_IDLE seconds) has nobody working: this pokes its orchestrator and tells you, and does so again every
+# 20 minutes it stays quiet.
 # Docker ends a lane 24 hours after it was made, whatever LANE_TTL says. With an hour left, this tells its orchestrator
-# once to wrap up. Docker's list of lanes, which this reads every round anyway, says when it was made. Its expires_at is
-# not that end: it is the idle timeout, which this loop's own connections keep putting off. A marker in sync/ keeps a
+# once to wrap up. Docker's list of lanes, which this reads before each connection, says when it was made. Its expires_at
+# is not that end: it is the idle timeout, which this loop's connection keeps putting off. A marker in sync/ keeps a
 # restarted follow from telling it twice.
 wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
 left() {  # <Docker's list of lanes> <vm id>: seconds until that lane's 24 hours are up
@@ -240,51 +243,94 @@ say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the mi
         exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$2" || r=$?
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
 }
-follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, stops or is deleted
-    local state vms new last= why= lost=0 bad=0 said tried= again=0 failed=0 secs holdoff=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
-    # lost, bad: how many times in a row Docker, or a copy, has failed. holdoff: rounds to wait before telling the orchestrator again
-    # again: rounds until the next try at saving a finished lane (0: none due). failed: saves that have failed
+now() { date +%s; }
+seen() { psql -XqAt -v ON_ERROR_STOP=1 -v vm="$1" -d "$db" <<<"select coalesce(max(seen), 0) from lane where vm = :'vm'"; }  # <vm id>: the next :have
+stream() {  # <vm id> <have>: the lane's changes as they happen (sync/stream.sh), on one connection that stays open
+    local script
+    script=$(printf 'have=%q\nsql=%q\n' "$2" "$(<"$here/sync/lane.sql")"; cat "$here/sync/stream.sh")
+    exec ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1@sbx_cloud" bash -s stream <<<"$script"
+}
+hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up are follow's own
+    exec 3<&-
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    up=0
+}
+follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is finished, stops or is deleted
+    local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
+    local up=0 pid= have fifo block= line r
+    # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
+    # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
     if [[ -e $mark ]]; then wrapped=1; fi
     SECONDS=0
     while [[ -z $why ]]; do
-        if ! vms=$(sbx --cloud ls --json) || ! state=$(jq -r --arg v "$2" '.[] | select(.id == $v).status' <<<"$vms"); then
-            ((++lost != 60)) || { unboard "$2"; tell "Docker has not answered for 10 minutes, so $1 is not being copied. It may be running and billing"; }
-            sleep 10
-            continue
+        if ((!up)); then
+            if ! vms=$(sbx --cloud ls --json) || ! state=$(jq -r --arg v "$2" '.[] | select(.id == $v).status' <<<"$vms"); then
+                ((++lost != 60)) || { unboard "$2"; tell "Docker has not answered for 10 minutes, so $1 is not being copied. It may be running and billing"; }
+                sleep 10
+                continue
+            fi
+            lost=0
+            [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
+            # Through a named pipe on descriptor 3, which macOS's Bash 3.2 can do, keeping the connection's pid. The pipe
+            # is in a folder of its own, and only this user can open it: the record goes through it.
+            if have=$(seen "$2") && fifo=$(mktemp -d "${TMPDIR:-/tmp}/lane-stream.XXXXXX"); then
+                if mkfifo -m 600 "$fifo/p"; then
+                    stream "$2" "$have" >"$fifo/p" &
+                    pid=$!
+                    exec 3<"$fifo/p"
+                    up=1 block=
+                fi
+                rm -rf -- "$fifo"
+            fi
         fi
-        lost=0
-        [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
-        if copy "$1" "$2" && new=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(copied) from record where vm = :'vm' and coalesce(row->'body'->>'by', row->'body'->>'from', row->>'seat', '') not in ('minder', 'checker', 'pr-queue')") &&
+        # The next line: the lane sends a change as it happens, or an empty line after 30 seconds without one, so the
+        # clocks below run at least every 30 seconds. A connection that is gone ends within 45 (ServerAliveInterval), and
+        # a lane whose database hangs ends it within a minute (stream.sh's time limits).
+        # No read timeout: Bash 3.2 cannot tell one from the end, and drops what it had read of the line.
+        r=1
+        ((!up)) || { IFS= read -r -u 3 line && r=0; }
+        # An empty line is the lane saying it is still there, with nothing left to save: on to the clocks.
+        if ((r == 0)) && [[ -n $line ]]; then
+            block+=$line$'\n'
+            [[ $line == end$'\t'* ]] || continue
+            # not saved here: connect again, and the lane sends it again from the last copy that was
+            printf %s "$block" | psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql" || r=1
+            block=
+        fi
+        if ((r == 1)); then  # the connection ended, never started, or what came on it could not be saved
+            ((!up)) || hang_up
+            sleep 10
+        elif new=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(copied) from record where vm = :'vm' and coalesce(row->'body'->>'by', row->'body'->>'from', row->>'seat', '') not in ('minder', 'checker', 'pr-queue')") &&
             said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
             bad=0
             [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
             if [[ -n $said && $said != "$tried" ]]; then
-                tried=$said again=1
+                tried=$said retry=$(now)
                 echo "$(date) $1 says it is finished"
                 sleep 30  # for the last words of whoever said so
             fi
             # A save that failed is tried again every 5 minutes: one dropped ssh connection left a finished lane billing (2026-12-15).
-            if ((again && !--again)); then
+            if ((retry && $(now) >= retry)); then
                 if end "$1" "$2"; then
                     why="is saved and deleted"
                 else
-                    again=30
+                    retry=$(($(now) + 300))
                     ((failed++)) || tell "$1 is finished but could NOT be saved and deleted, so it is still running. Trying again every 5 minutes: see sync/$1.log"
                 fi
             fi
         else
-            ((++bad != 60)) || tell "$1 has not been copied for 10 minutes, and is running and billing. Still trying: see sync/$1.log"
+            r=1  # this Mac's own copy of the record could not be read
         fi
-        # A time that cannot be read now is read again next round.
-        if [[ -z $why ]] && ((!wrapped)) && secs=$(left "$vms" "$2") && ((secs <= 3600)); then
-            if ((holdoff > 0)); then
-                ((holdoff--))
-            elif wrap "$2"; then
+        ((r != 1 || ++bad != 60)) || tell "$1 has not been copied for at least 10 minutes, and is running and billing. Still trying: see sync/$1.log"
+        # A time that cannot be read now is read again next time.
+        if [[ -z $why ]] && ((!wrapped)) && secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
+            if wrap "$2"; then
                 wrapped=1
                 echo "$(date) $1 has $((secs / 60)) minutes left: told its orchestrator to wrap up"
                 : >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
             else
-                holdoff=6  # a minute
+                wrapat=$(($(now) + 60))
                 echo "$(date) could not tell $1's orchestrator to wrap up: trying again in a minute"
             fi
         fi
@@ -298,12 +344,12 @@ follow() {  # <lane> <vm id>: copy every 10 seconds until the lane is finished, 
             fi
             SECONDS=0
         fi
-        [[ -n $why ]] || sleep 10
     done
+    ((!up)) || hang_up
     unboard "$2"
     [[ $why != *deleted ]] || rm -f -- "$mark"  # a stopped lane may start again, and has been told
     # A lane that stops before a failed save is tried again is still there to save, by hand (2026-12-15).
-    [[ $why == *deleted || $again == 0 ]] || why+=", and its save failed: ./lane rm $1 saves and deletes it"
+    [[ $why == *deleted || $retry == 0 ]] || why+=", and its save failed: ./lane rm $1 saves and deletes it"
     [[ $why != "is deleted" ]] || revoke "$2"  # by Docker, at its 24 hours
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
@@ -316,7 +362,7 @@ sync() {  # <lane>: start following it, unless something already does
     if ! pgrep -qf -- "lane follow $1 $vm"; then
         nohup "$here/lane" follow "$1" "$vm" >>"$here/sync/$1.log" 2>&1 </dev/null &
     fi
-    echo "Record of $1: copied to this Mac every 10 seconds (psql $db)"
+    echo "Record of $1: copied to this Mac as it changes (psql $db)"
 }
 # The rex command reads this host list; the Rex app keeps its own, so the address is printed for it.
 show() {  # Rex reaches a lane over Docker's SSH, by the VM's id, which a new lane of the same name changes.

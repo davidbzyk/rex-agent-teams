@@ -5,8 +5,11 @@ import io
 import json
 import os
 import shutil
+import shlex
+import signal
 import subprocess
 import tarfile
+import time
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -239,10 +242,46 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]"):
-    """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
-    until Docker reports it deleted (or then). Return what it printed, what it told the user, typed to the lane, and closed."""
+def unsaved_lane(tmp, stream, look="true", looks=61):
+    """Follow a running lane whose stream (a script for the fake ssh) sends what the Mac's database cannot save, for
+    that many looks at Docker; look runs when follow reads its copy of the record. Return what it told the user."""
     lane_in(tmp)
+    calls, log = tmp / "calls", tmp / "log"
+    running = '[{"id": "sbx_1", "status": "running"}]'
+    stream_file = tmp / "stream"
+    stream_file.write_text(stream)
+    env = fake(
+        tmp,
+        sbx=f"printf x >> {calls}; c=$(<{calls}); ((${{#c}} > {looks})) && echo '[]' || echo '{running}'",
+        ssh=f'cat >/dev/null; [[ $* != *"bash -s stream" ]] || exec bash {stream_file}',
+        psql=f'[[ $* != *mac.sql* ]] || {{ cat >> {tmp}/blocks; exit 1; }}; q=$(cat); [[ $q != *"max(seen)"* ]] || echo 0; '
+             f'[[ $q != *"max(copied)"* ]] || {look}; true',
+        osascript=f'echo "$2" >> {log}', sleep="", pkill="",
+    )  # fmt: skip
+    subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, timeout=30)
+    return log.read_text()
+
+
+def test_a_lane_whose_changes_cannot_be_saved_here_is_told_after_ten_minutes(tmp_path):
+    told = unsaved_lane(tmp_path, "printf 'messages\\t1\\t{}\\nend\\t1\\t{}\\n'")
+    assert "x has not been copied for at least 10 minutes" in told
+
+
+def test_a_quiet_lane_whose_copy_here_cannot_be_read_is_told(tmp_path):
+    # one connection, on which the lane says it is still there 61 times
+    told = unsaved_lane(tmp_path, "for i in {1..61}; do echo; done", look="exit 1", looks=1)
+    assert "x has not been copied for at least 10 minutes" in told
+
+
+def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]", beats=0):
+    """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
+    until Docker reports it deleted (or then). With beats, each connection then says it is still there that many times,
+    each 10 seconds after follow last looked at the record. Return what it printed, what it told the user, typed to the
+    lane, and closed."""
+    lane_in(tmp)
+    stream, clock = 'printf "end\\t1\\t{}\\n"', tmp / "sbx_calls"
+    if beats:
+        stream, clock = stream + f"; for i in {{1..{beats}}}; do echo; done", tmp / "looked"
     looks, told, typed, closed, sbx_calls = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls"))
     saving = "false"  # saving the lane fails, or with pack, sends that .tgz
     if pack is not None:
@@ -253,15 +292,21 @@ def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]
         env=fake(
             tmp,
             sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
-            ssh=f'cat >/dev/null; [[ $* != *"bash -s" ]] || {{ echo save >> {tmp}/saves; {saving}; }}',  # copies work
-            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
+            # Each connection sends one change and drops: a round. Saving the lane is the other bash -s.
+            ssh=f'cat >/dev/null; case "$*" in *"bash -s stream") {stream} ;; *"bash -s") echo save >> {tmp}/saves; {saving} ;; esac',
+            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || {{ printf x >> {tmp}/looked; echo 1; }}; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
                  f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
             rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
-            sleep="", createdb="", date=DATE,
+            sleep="", createdb="", date=f'[[ $1 != +%s ]] || {{ c=$(cat {clock} 2>/dev/null); echo $((${{#c}} * 10)); exit; }}; ' + DATE,  # 10 seconds a round
         ) | {"LANE_IDLE": "-1"},
     )  # fmt: skip
     typed = typed.read_text() if typed.exists() else ""  # nothing typed when no orchestrator is found
     return run.stdout, told.read_text(), typed, closed.read_text().split()
+
+
+def test_a_finished_lane_whose_save_failed_is_tried_again_while_its_connection_only_says_it_is_there(tmp_path):
+    quiet_lane(tmp_path, 1, rounds=1, beats=100)  # one connection: a change, then 1000 seconds of nothing new
+    assert (tmp_path / "saves").read_text().count("save") >= 3  # at once, then every 5 minutes
 
 
 def test_a_quiet_lane_gets_its_orchestrator_poked_and_keeps_its_board(tmp_path):
@@ -325,10 +370,11 @@ def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_p
     assert (tmp_path / "events").read_text().startswith("saved ")  # announced now, as the first try never got that far
 
 
-def hour_left(tmp, marker=False, exec_exit=0):
+def hour_left(tmp, marker=False, exec_exit=0, stream=True):
     """Follow a lane through four rounds, then Docker reports it deleted. Round 1: made 2 hours ago. Rounds 2 to 4: made
     23h30m ago, so 30 minutes from Docker's 24 hours, though its own time limit, kept off by the Mac's connection, is
-    4 hours away. Return what was run in the lane, and what follow printed."""
+    4 hours away. Without stream, the Mac cannot reach the lane's record. Return what was run in the lane, and what
+    follow printed."""
     lane_in(tmp)
     now, stamp = datetime.now(timezone.utc), "%Y-%m-%dT%H:%M:%S.%fZ"
     for name, made in (("early", timedelta(hours=2)), ("late", timedelta(hours=23, minutes=30))):
@@ -344,10 +390,16 @@ def hour_left(tmp, marker=False, exec_exit=0):
             *exec*) echo "$*" >> {tmp}/execs; exit {exec_exit} ;;
         esac""",
         psql='q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; true',
-        ssh="cat >/dev/null", rex="", osascript="", pkill="", sleep="", createdb="",
+        ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n"' if stream else "exit 255",
+        rex="", osascript="", pkill="", sleep="", createdb="",
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, text=True)
     return (tmp / "execs").read_text() if (tmp / "execs").exists() else "", run.stdout
+
+
+def test_the_orchestrator_is_told_to_wrap_up_while_its_record_cannot_be_copied(tmp_path):
+    execs, _ = hour_left(tmp_path, stream=False)
+    assert "Wrap up now: Docker ends this lane in about an hour." in execs
 
 
 def test_the_orchestrator_is_told_once_to_wrap_up_an_hour_before_the_limit(tmp_path):
@@ -586,6 +638,114 @@ def test_the_lane_row_lists_each_seats_sessions_oldest_first(tmp_path, pg_dsn, p
     sql(pg_dsn, "drop table sessions; insert into messages (team, body) values ('t', '{}')")  # a lane from an older image
     subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
     assert sql(env["LANE_DB"], "select count(*) from messages") == "1"
+
+
+def stream_sh(tmp, psql):
+    """Run sync/stream.sh as follow sends it (have 7), with this psql, until its 20th wait; return what it printed and how it ended."""
+    lane_in(tmp)
+    env = fake(tmp, psql=f"cat >> {tmp}/asked; {psql}", sleep=f"echo >> {tmp}/waits; (($(wc -l < {tmp}/waits) < 20)) || kill $PPID")
+    script = "have=7\nsql='select 1'\n" + (tmp / "sync" / "stream.sh").read_text()
+    run = subprocess.run(["bash", "-s", "stream"], input=script, env=env, capture_output=True, text=True, timeout=10)
+    return run.stdout, run.returncode
+
+
+def test_the_lane_sends_a_change_once_then_only_says_it_is_there(tmp_path):
+    out, code = stream_sh(tmp_path, "printf 'messages\\t1\\t{}\\nend\\t9\\t{}\\n'")
+    assert out == "messages\t1\t{}\nend\t9\t{}\n\n"  # the block, then after 15 quiet waits an empty line
+    assert code == -15  # it runs until the Mac goes away
+    asked = (tmp_path / "asked").read_text()
+    assert asked.startswith("\\set have '7'\nselect 1")
+    assert asked.count("\\set have '9'") == 19  # each copy goes on from the last one's end
+
+
+def test_the_lane_sends_nothing_while_nothing_is_new(tmp_path):
+    out, _ = stream_sh(tmp_path, "printf 'end\\t9\\t{}\\n'")
+    assert out == "\n"
+
+
+@pytest.mark.parametrize("psql", ["exit 1", "printf 'messages\\t1\\t{}\\n'"], ids=["no copy", "a copy with no end"])
+def test_the_lane_ends_the_stream_when_its_copy_fails(tmp_path, psql):
+    out, code = stream_sh(tmp_path, psql)
+    assert (out, code) == ("", 1)
+    assert not (tmp_path / "waits").exists()
+
+
+def test_the_lane_ends_the_stream_when_its_database_hangs(tmp_path, pg_dsn):
+    lane_in(tmp_path)
+    lane_db = "postgresql:///rex_agent_team[?]port=5433*"  # the lane's own, whatever its options, here the throwaway one
+    env = fake(tmp_path, psql=f'a=(); for x in "$@"; do [[ $x != {lane_db} ]] || x="{pg_dsn}"; a+=("$x"); done; exec {shutil.which("psql")} "${{a[@]}}"', sleep="")  # fmt: skip
+    held = subprocess.Popen(["psql", "-XqAt", "-d", pg_dsn], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    print("begin; lock table messages in access exclusive mode; select 'held';", file=held.stdin, flush=True)
+    assert held.stdout.readline() == "held\n"
+    try:
+        script = f"have=0\nlimit=200\nsql={shlex.quote((tmp_path / 'sync' / 'lane.sql').read_text())}\n" + (tmp_path / "sync" / "stream.sh").read_text()
+        run = subprocess.run(["bash", "-s", "stream"], input=script, env=env, capture_output=True, text=True, timeout=10)
+    finally:
+        held.communicate("rollback;\n")
+    assert (run.stdout, run.returncode) == ("", 1)
+
+
+def test_follow_reads_the_lane_through_a_pipe_only_its_user_can_open(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / "t").mkdir()
+    (tmp_path / "mode.py").write_text(f"import os, stat\nopen({str(tmp_path / 'mode')!r}, 'w').write(stat.filemode(os.fstat(1).st_mode))\n")
+    env = fake(
+        tmp_path,
+        sbx=f"""printf x >> {tmp_path}/calls; c=$(<{tmp_path}/calls); ((${{#c}} > 1)) && echo '[]' || echo '[{{"id": "sbx_1", "status": "running"}}]'""",
+        ssh=f'cat >/dev/null; [[ $* != *"bash -s stream" ]] || python3 {tmp_path}/mode.py',
+        psql='q=$(cat); [[ $q != *"max(seen)"* ]] || echo 0; true', osascript="", sleep="", pkill="",
+    )  # fmt: skip
+    env["TMPDIR"] = str(tmp_path / "t")
+    subprocess.run([tmp_path / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, timeout=30)
+    assert (tmp_path / "mode").read_text() == "prw-------"
+    assert not list((tmp_path / "t").iterdir())
+
+
+@pytest.mark.parametrize("bash", [[], ["/bin/bash"]], ids=["path-bash", "system-bash"])  # macOS's is Bash 3.2
+def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, pg_dsn, pg_cluster, bash):
+    lane_in(tmp_path)
+
+    def sql(dsn, text):
+        return subprocess.run(["psql", "-XqAt", "-d", dsn, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
+
+    name = "mac" + pg_dsn.split("/")[3].split("?")[0]
+    sql(pg_cluster, f"create database {name}")
+    mac = pg_cluster.replace("/postgres?", f"/{name}?")
+    lane_db = "postgresql:///rex_agent_team?port=5433&connect_timeout=10"  # the lane's own, here the throwaway one
+    env = fake(
+        tmp_path,
+        sbx="""echo '[{"name": "x", "id": "sbx_1", "status": "running"}]'""",
+        ssh=f'[[ $* != *"bash -s stream" ]] || {{ echo >> {tmp_path}/connections; exec bash -s; }}; '
+            f"exec psql -XqAt -v ON_ERROR_STOP=1 -d '{pg_dsn}' -f -",
+        psql=f'a=(); for x in "$@"; do [[ $x != "{lane_db}" ]] || x="{pg_dsn}"; a+=("$x"); done; exec {shutil.which("psql")} "${{a[@]}}"',
+        sleep="exec /bin/sleep 0.05", createdb="", pgrep="", osascript="", pkill="",
+    )  # fmt: skip
+    env["LANE_DB"] = mac
+    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)  # its first copy
+    follow = subprocess.Popen([*bash, tmp_path / "lane", "follow", "x", "sbx_1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+
+    def arrives(n):
+        for _ in range(200):
+            if sql(mac, "select count(*) from record where tbl = 'messages'") == str(n):
+                return True
+            time.sleep(0.05)
+        return False
+
+    try:
+        row = "insert into messages (team, body) select 't', '{}'"
+        sql(pg_dsn, row)
+        assert arrives(1)
+        late = subprocess.Popen(["psql", "-XqAt", "-d", pg_dsn], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        print(f"begin; {row}; select 'saving';", file=late.stdin, flush=True)
+        assert late.stdout.readline() == "saving\n"
+        sql(pg_dsn, f"{row} from generate_series(1, 3)")
+        assert arrives(4)
+        late.communicate("commit;\n")  # saved before the 3, so its number is older than the copy that took them
+        assert arrives(5)
+    finally:
+        os.killpg(follow.pid, signal.SIGTERM)
+        follow.wait()
+    assert (tmp_path / "connections").read_text() == "\n"
 
 
 ROW = "{0},ssh://{1}@sbx_cloud,ssh {1}@sbx_cloud,http://127.0.0.1:1/,t\n"
