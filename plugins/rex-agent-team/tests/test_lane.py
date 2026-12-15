@@ -169,6 +169,7 @@ def test_a_bad_copy_never_deletes_the_lane(tmp_path, tgz, ssh_exit):
     deleted, run = end(tmp_path, tgz, ssh_exit)
     assert not deleted
     assert "x was NOT deleted" in run.stderr
+    assert not list((tmp_path / "saved").iterdir())  # a copy that did not pass is not kept, as a save tried again makes another
 
 
 def test_the_board_is_closed_while_docker_does_not_answer(tmp_path):
@@ -238,21 +239,25 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def quiet_lane(tmp, said_after, seat="block:orch"):
+def quiet_lane(tmp, said_after, seat="block:orch", rounds=8, pack=None, then="[]"):
     """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
-    until Docker reports it deleted. Return what it printed, what it told the user, typed to the lane, and closed."""
+    until Docker reports it deleted (or then). Return what it printed, what it told the user, typed to the lane, and closed."""
     lane_in(tmp)
     looks, told, typed, closed, sbx_calls = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls"))
+    saving = "false"  # saving the lane fails, or with pack, sends that .tgz
+    if pack is not None:
+        (tmp / "tgz").write_bytes(pack)
+        saving = f"cat {tmp}/tgz"
     run = subprocess.run(
         [tmp / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True, text=True,
         env=fake(
             tmp,
-            sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 8)) && echo '[]' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
-            ssh='cat >/dev/null; [[ $* != *"bash -s" ]]',  # copies work, saving the lane does not
-            psql=f'q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
+            sbx=f"printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
+            ssh=f'cat >/dev/null; [[ $* != *"bash -s" ]] || {{ echo save >> {tmp}/saves; {saving}; }}',  # copies work
+            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || echo 1; [[ $q != *seats* ]] || echo {seat}; [[ $q != *lane-done* ]] || '
                  f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
             rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
-            sleep="", createdb="",
+            sleep="", createdb="", date=DATE,
         ) | {"LANE_IDLE": "-1"},
     )  # fmt: skip
     typed = typed.read_text() if typed.exists() else ""  # nothing typed when no orchestrator is found
@@ -276,6 +281,48 @@ def test_a_poke_that_finds_no_orchestrator_says_so(tmp_path):
 def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
     out, *_ = quiet_lane(tmp_path, 3)
     assert "x says it is finished" in out  # though saving it fails here
+
+
+def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tmp_path):
+    out, told, *_ = quiet_lane(tmp_path, 1, rounds=33)  # rounds of 10 seconds: the save is due at 1, and again 5 minutes on at 31
+    assert (tmp_path / "saves").read_text().split() == ["save"] * 2
+    assert out.count("x says it is finished") == 1
+    assert told.count("could NOT be saved") == 1
+
+
+def test_a_finished_lane_that_is_saved_but_not_deleted_is_not_saved_again(tmp_path):
+    out, told, *_ = quiet_lane(tmp_path, 1, rounds=33, pack=copy_of(GOOD))  # Docker never says which lane is x here
+    assert (tmp_path / "saves").read_text().split() == ["save"]
+    assert len(list((tmp_path / "saved" / "x").iterdir())) == 1
+    assert "x is saved already" in out  # the second try goes straight to deleting it
+    assert told.count("could NOT be saved and deleted") == 1
+
+
+def test_a_finished_lane_that_stops_before_its_save_is_tried_again_says_how_to_save_it(tmp_path):
+    _, told, *_ = quiet_lane(tmp_path, 1, rounds=10, then='[{"id": "sbx_1", "status": "stopped"}]')
+    assert "x is stopped, and its save failed: ./lane rm x saves and deletes it" in told
+
+
+def test_a_lane_saved_by_the_other_save_while_this_one_copied_is_not_saved_twice(tmp_path):
+    other = tmp_path / "saved" / "x" / "2026-01-04-090653-sbx_1"
+    run_json = '{"lane": "x", "session": null, "vm": "sbx_1", "saved_at": "2026-01-04T09:06:53+0000"}'
+    deleted, run = end(tmp_path, copy_of(GOOD),
+                       ssh=f"""[[ $* != *"bash -s" ]] || {{ mkdir -p {other}; echo '{run_json}' > {other}/run.json; cat {tmp_path}/tgz; }}; cat >/dev/null""")  # fmt: skip
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    assert [d.name for d in (tmp_path / "saved" / "x").iterdir()] == [other.name]
+    assert "x is saved already" in run.stdout
+    assert not [d for d in (tmp_path / "saved").iterdir() if d.name.startswith(".unchecked")]
+
+
+def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_path):
+    kept = tmp_path / "saved" / "x" / "2026-01-04-090653-sbx_1"
+    kept.mkdir(parents=True)
+    (kept / "run.json").write_text('{"lane": "x", "session": null, "vm": "sbx_1", "saved_at": "2026-01-04T09:06:53+0000"}')
+    deleted, run = end(tmp_path, b"", ssh=f"echo copied >> {tmp_path}/copied; exit 1")
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    assert not (tmp_path / "copied").exists()
+    assert [d.name for d in (tmp_path / "saved" / "x").iterdir()] == [kept.name]
+    assert (tmp_path / "events").read_text().startswith("saved ")  # announced now, as the first try never got that far
 
 
 def hour_left(tmp, marker=False, exec_exit=0):
