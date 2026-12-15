@@ -842,6 +842,33 @@ def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
     assert "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
 
 
+def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_path):
+    """A lane's image and an eval's se.toml both install it for Grok, then drop the hooks the launcher writes Grok itself."""
+    plugin = HERE.parent
+    setup = tomllib.loads((plugin / "se.toml").read_text())["team"]["load"]["cursor-agent"]["setup"]
+    image = (HERE / "lane.dockerfile").read_text().replace("\\\n", "").split("\nRUN grok plugin install ")[1].split("\n")[0]
+    image = "grok plugin install " + image.replace("/opt/lane/plugin", str(plugin))
+    for name, shell, line in (("eval", "bash", setup.replace("{plugin}", str(plugin))), ("image", "sh", image)):
+        home = tmp_path / name
+        home.mkdir()
+        # Grok copies the plugin into a folder named by a hash, the way `grok plugin install` does
+        put = f'p="$HOME/.grok/installed-plugins/p1"; mkdir -p "$p/hooks"; cp -R {plugin}/.claude-plugin {plugin}/commands "$p/"; touch "$p/hooks/hooks.json"'
+        env = fake(home, grok=f'printf "[%s]" "$@" >> {home}/grok; {put}')
+        other = home / ".grok/installed-plugins/p0"  # another plugin's hooks stay
+        (other / ".claude-plugin").mkdir(parents=True)
+        (other / ".claude-plugin/plugin.json").write_text('{"name": "other"}')
+        (other / "hooks").mkdir()
+        (other / "hooks/hooks.json").write_text("{}")
+        run = subprocess.run([shell, "-c", line], cwd=plugin, env=env, capture_output=True, text=True)
+        assert run.returncode == 0, (name, run.stderr)
+        assert (home / "grok").read_text() == f"[plugin][install][{plugin}][--trust]", name
+        assert not (home / ".grok/installed-plugins/p1/hooks/hooks.json").exists(), name
+        for command in ("start-team.md", "start-backlog.md"):
+            assert (home / ".grok/installed-plugins/p1/commands" / command).exists(), name
+        assert (other / "hooks/hooks.json").exists(), name
+    assert (tmp_path / "eval/.agents/skills/seat-basics/SKILL.md").exists()
+
+
 @pytest.mark.parametrize("extra", [True, False], ids=["local plugins", "none"])
 def test_build_puts_the_plugins_in_local_into_the_image_and_hands_their_root_on(tmp_path, extra):
     """The build context holds local/plugins/ as plugins/, and Claude seats find it through TEAM_PLUGINS_ROOT."""

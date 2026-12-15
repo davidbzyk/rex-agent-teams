@@ -70,6 +70,10 @@ ENV TEAM_PLUGINS_ROOT=/opt/lane/plugins
 # it converts from Claude's: the launcher gives agy its own (hooks/antigravity), and inbox.py wait, run in the
 # background by Claude, would hold agy at every stop.
 RUN agy plugin install /opt/lane/plugin && rm ~/.gemini/config/plugins/rex-agent-team/hooks.json
+# Grok installs it too, for its commands: /start-team and the rest. Not its Claude hooks: the launcher writes Grok
+# its own hook file (orchestra.py), and these would run every hook twice.
+RUN grok plugin install /opt/lane/plugin --trust && rm "$(dirname "$(dirname "$(grep -l '"name": "rex-agent-team"' \
+    ~/.grok/installed-plugins/*/.claude-plugin/plugin.json)")")/hooks/hooks.json"
 # Every seat's brief says it is in a sandbox, and the headless review is lane-review, if local/bin has one.
 RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt/lane/sandbox.md' brief.md && grep -q lane-done brief.md \
  && if command -v lane-review; then sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml \
