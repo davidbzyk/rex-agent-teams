@@ -41,7 +41,7 @@ Each seat's `command` in the roster is yours to edit. The agents run with your o
 | Python | `python3` 3.14 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.14 or newer |
 | Record | Homebrew `postgresql@18` and `psql` for every Mac lineup (issue lanes and alert triage too), or [files](docs/mac.md#running-on-files-instead) | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
 | Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
-| Other tools | `git`, `gh` (logged in) | `git`, `gh`, `jq`, `lsof` (to see the servers a seat left up), `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
+| Other tools | `git`, `gh` (logged in), `rg` (ripgrep) | `git`, `gh`, `rg`, `jq`, `lsof` (to see the servers a seat left up), `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
 | Agent CLIs | whichever the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi` | the same |
 
 The scripts use only the Python standard library. Postgres is reached through `psql`. The Mac and lanes launchers refuse to start when a roster names a CLI that is not on your PATH; [drop it from the lineup](#drop-a-cli-you-dont-have) first.
