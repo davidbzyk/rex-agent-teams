@@ -1,0 +1,25 @@
+# Runs in a lane, on the bash that ./lane follow keeps open there: prints the record's changes as they happen, for as
+# long as the Mac reads them. Each change is one block of lane.sql's lines, ending in its "end" line; a block the Mac
+# already has is not printed again. ./lane puts `have` (the Mac's last :have) and `sql` (lane.sql) before this.
+# The lane's Postgres is read here, every 2 seconds, so the only traffic to the Mac is what changed. An empty line
+# every 30 seconds tells the Mac the stream is alive, and ends this within 30 seconds of the Mac going away.
+set -uo pipefail
+db="postgresql:///rex_agent_team?port=5433"
+last= quiet=0
+while :; do
+    # psql reads the query from a string: this script's own stdin is the script.
+    out=$(psql -XqAt -v ON_ERROR_STOP=1 -d "$db" <<<"\\set have '$have'"$'\n'"$sql") || exit 1
+    [[ ${out##*$'\n'} == end$'\t'* ]] || exit 1  # no end line: a cut-short copy, which the Mac would not count
+    rows=
+    [[ $out != *$'\n'* ]] || rows=${out%$'\n'*}
+    if [[ -n $rows && $rows != "$last" ]]; then
+        printf '%s\n' "$out" || exit 0
+        last=$rows quiet=0
+    elif ((++quiet >= 15)); then
+        echo || exit 0
+        quiet=0
+    fi
+    end=${out##*$'\n'} end=${end#end$'\t'}
+    have=${end%%$'\t'*}
+    sleep 2
+done
