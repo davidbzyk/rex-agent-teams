@@ -470,6 +470,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         for key in ("spec", "spec_text", "branch", "worktree", "pr", "class"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
+        if op == "note" and e.get("spec") and not e.get("spec_text"):  # a new spec with no text: the old text is not its
+            t["spec_text"] = None
         if e.get("worktree_gone"):  # a carried ticket's worktree, gone with the earlier run's machine
             t["worktree"] = None
         if op in ("put", "drop", "reopen", "block", "done"):  # the ticket moves on, its question with it
@@ -1882,13 +1884,13 @@ def lessons(events: list[dict[str, Any]], seat: str, run_id: str | None = None) 
     last = {m["kind"]: m for m in called}
     out = [
         f"{kind} ({plural(times[kind], 'time')}, last by {'you' if m['for_seat'] == seat else m['for_seat']}): "
-        + " ".join(f"{m['what']} Instead: {m['fix']}".split())
+        + " ".join(f"{m['what']} Instead: {m.get('fix', '')}".split())
         for kind, m in last.items()
     ]
     own = [m for m in called if m["for_seat"] == seat and ours(m, run_id)]
     mine, latest = Counter(m["kind"] for m in own), {m["kind"]: m for m in own}
     again = [
-        f"{kind} ({plural(n, 'time')}): " + " ".join(f"{latest[kind]['what']} Instead: {latest[kind]['fix']}".split())
+        f"{kind} ({plural(n, 'time')}): " + " ".join(f"{latest[kind]['what']} Instead: {latest[kind].get('fix', '')}".split())
         for kind, n in mine.items() if n > 1
     ]
     return out + (["yours this run: " + "; ".join(again)] if again else [])

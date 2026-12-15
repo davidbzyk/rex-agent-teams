@@ -125,7 +125,7 @@ def named_files(calls: list[dict[str, Any]], roots: list[Path]) -> str:
     seen, out = set(), []
     for c in calls:
         for name in NAMED_FILE.findall(f"{c.get('what')} {c.get('quote')}"):
-            name = name.rstrip(".:")
+            name = re.sub(r"(?::\d+)+(?:-\d+)?$", "", name.rstrip(".:"))  # path:42, path:42:7, path:10-20
             for root in roots:
                 path = (root / name).resolve()  # an absolute name stays itself
                 if path in seen or not path.is_relative_to(root) or not path.is_file():
@@ -133,8 +133,21 @@ def named_files(calls: list[dict[str, Any]], roots: list[Path]) -> str:
                 seen.add(path)
                 with contextlib.suppress(OSError):
                     when = datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    out.append(f"## {path} (modified {when})\n{hide(path.read_text(errors='replace'))}")
+                    out.append(f"## {path} (modified {when})\n{hide(ends(path, WHOLE // 4))}")
     return "\n\n".join(out)
+
+
+def ends(path: Path, n: int) -> str:
+    """A file's text, or only its first and last `n` bytes when it is longer: stands() keeps no more."""
+    with path.open("rb") as f:
+        size = f.seek(0, 2)
+        f.seek(0)
+        if size <= 2 * n:
+            return f.read().decode(errors="replace")
+        head = f.read(n)
+        f.seek(-n, 2)
+        tail = f.read()
+    return f"{head.decode(errors='replace')}\n[... {transcript.CUT.format(n=size - 2 * n)} ...]\n{tail.decode(errors='replace')}"
 
 
 def stands(

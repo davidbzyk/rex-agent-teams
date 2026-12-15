@@ -53,8 +53,8 @@ def running(run: Path, mine: set[str]) -> bool:
     A job that ended with no `ran` recorded (refused, killed) holds nothing back."""
     jobs = None
     for log in (run / "ran").glob("*.log"):
-        tid = log.stem.rpartition("-")[0].removesuffix("-bg")
-        if tid in mine:
+        tid = log.stem.rpartition("-")[0]  # <id>-<stamp> (board ran --bg) or <id>-bg-<stamp> (board bg)
+        if tid in mine or tid.removesuffix("-bg") in mine:
             jobs = jobs if jobs is not None else processes()
             if str(log) in jobs:
                 return True

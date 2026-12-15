@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1086,6 +1087,13 @@ def test_the_second_reader_reads_the_files_a_call_names(run, monkeypatch):
     assert "Plan: ran the suite" not in read[1]
 
 
+def test_a_named_file_is_read_no_further_than_the_reader_takes(run):
+    (run / "ran").mkdir()
+    (run / "ran" / "T1.log").write_text("x" * (4 * checker.WHOLE) + "\nRESULT: 412 passed\n")
+    got = checker.named_files([{"what": "It never ran ran/T1.log:3."}], [run])  # a file:line name too
+    assert "RESULT: 412 passed" in got and len(got) < checker.WHOLE  # its end, and not the whole file
+
+
 def test_a_long_named_log_leaves_the_session_room_and_keeps_its_end(run, monkeypatch):
     read = []
     monkeypatch.setattr(checker, "answer", lambda model, text, fields: read.append(text) or [])
@@ -1429,11 +1437,11 @@ def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
     logs.mkdir()
     log = logs / f"T1-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
     log.write_text("")
-    job = subprocess.Popen(["bash", "-c", f"sleep 30; : {log}"])  # as `board ran --bg` runs: its log in its line
+    job = subprocess.Popen(["bash", "-c", f"sleep 30; : {log}"], start_new_session=True)  # as `board ran --bg` runs
     try:
         assert team_stop.unfinished(run, "agent2") is None
     finally:
-        job.kill()
+        os.killpg(job.pid, signal.SIGKILL)  # its sleep too
         job.wait()
     said = team_stop.unfinished(run, "agent2")  # ended with no `ran` (refused, killed): the hook speaks again
     assert "mistake 1 has no answer" in said and "an answer of what you are waiting on is enough" in said
@@ -1446,10 +1454,18 @@ def test_a_prs_needs_wait_while_the_seats_own_bg_job_on_it_runs(run, monkeypatch
     logs.mkdir()
     log = logs / f"T1-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
     log.write_text("")
-    push = subprocess.Popen(["bash", "-c", f"sleep 30; : {log}"])  # as `board bg` runs: its log in its line
+    push = subprocess.Popen(["bash", "-c", f"sleep 30; : {log}"], start_new_session=True)  # as `board bg` runs
     try:
         assert team_stop.unfinished(run, "agent2") is None
     finally:
-        push.kill()
+        os.killpg(push.pid, signal.SIGKILL)  # its sleep too
         push.wait()
+    tid = run / "ran" / f"T1-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"  # `board ran --bg` on a ticket named T1-bg
+    tid.write_text("")
+    job = subprocess.Popen(["bash", "-c", f"sleep 30; : {tid}"], start_new_session=True)
+    try:
+        assert team_stop.running(run, {"T1-bg"})
+    finally:
+        os.killpg(job.pid, signal.SIGKILL)
+        job.wait()
     assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"

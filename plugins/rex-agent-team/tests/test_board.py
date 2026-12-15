@@ -2223,6 +2223,20 @@ def carried(monkeypatch):
     monkeypatch.setattr(board, "ours", lambda e, run_id: e["op"] != "add")
 
 
+def test_a_re_spec_to_an_unreadable_file_drops_the_old_text(run, tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "spec.md"
+    spec.write_text("# old requirements\n")
+    b(run, "add", "one", "--spec", str(spec), "--seat", "user")
+    gone = tmp_path / "new.md"
+    gone.write_text("")  # empty: no text to keep
+    assert b(run, "note", "T1", "--spec", str(gone), "--seat", "orchestrator") == 0
+    gone.unlink()
+    carried(monkeypatch)
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 1  # refused, not given the old spec's text
+    assert "board note T1 --spec PATH" in capsys.readouterr().err
+
+
 def test_a_carried_ticket_whose_spec_is_gone_gets_it_back_from_its_kept_text(run, tmp_path, monkeypatch, capsys):
     spec = tmp_path / "spec.md"
     spec.write_text("# Fix the picker\nRead the roster first.\n")
@@ -2300,20 +2314,23 @@ def test_note_spec_takes_its_options_in_every_order(run, tmp_path, argv):
 
 
 def test_a_seat_is_shown_the_kinds_it_repeated_this_run(run):
-    def called(seat: str, kind: str, what: str) -> dict:
-        return board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, kind=kind, what=what, fix="run it", quote="q")
+    def called(seat: str, kind: str, what: str, run_id: str = "r2", fix: str = "run it") -> dict:
+        return board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, kind=kind, what=what, fix=fix, quote="q") | {"run_id": run_id}
 
-    board.change(run, lambda _: [
+    events = [
+        called("agent1", "skipped-check", "no lint", run_id="r1"),  # an earlier run's: not this run's repeat
         called("agent1", "untested-claim", "said tests pass"),
         called("agent1", "untested-claim", "said it ran"),
         called("agent4", "queued-as-sent", "said delivered"),
         called("agent4", "queued-as-sent", "said sent"),
         called("agent1", "skipped-check", "no lint"),
-    ])
-    events = board.read_events(run)[0]
-    mine = board.lessons(events, "agent1")
-    assert mine[-1] == "yours this run: untested-claim (2 times): said it ran Instead: run it"
-    assert not any(ln.startswith("yours this run") for ln in board.lessons(events, "agent2"))
+        called("agent1", "unread-skill", "skipped it"),
+        called("agent1", "unread-skill", "skipped it again", fix=""),  # the checker may leave the fix empty
+    ]
+    mine = board.lessons([{k: v for k, v in e.items() if v != ""} for e in events], "agent1", "r2")  # as event() records it
+    assert mine[-1] == ("yours this run: untested-claim (2 times): said it ran Instead: run it; "
+                        "unread-skill (2 times): skipped it again Instead:")
+    assert not any(ln.startswith("yours this run") for ln in board.lessons(events, "agent2", "r2"))
 
 
 def test_a_handoff_keeps_600_characters_on_its_row_and_a_note_300(run, capsys):

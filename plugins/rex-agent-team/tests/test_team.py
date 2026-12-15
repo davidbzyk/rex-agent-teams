@@ -1385,6 +1385,12 @@ def test_an_idle_codex_prompt_holding_a_draft_is_not_typed_into_and_the_message_
     assert keys(env) == []
 
 
+def test_a_codex_draft_of_several_lines_is_not_typed_into(env, capsys):
+    pane(env, "%27", CODEX_BOX.format("\n".join(f"line {i}" for i in range(6))))  # its › row past the last 8 lines
+    assert team(env, "send", "agent4", "hello") == 0
+    assert "held: agent4 has a draft" in capsys.readouterr().out and keys(env) == []
+
+
 def test_a_codex_prompt_showing_only_its_placeholder_is_typed_into(env):
     pane(env, "%27", CODEX_BOX.format("Ask Codex to do anything"))
     assert team(env, "send", "agent4", "plan ready T1") == 0
@@ -1415,7 +1421,7 @@ def test_a_cursor_or_pi_prompt_holding_a_draft_is_not_typed_into(env, capsys, se
     pane(env, "%35", screen.format("half a thought"))
     assert team(env, "send", "agent12", "hello") == 0
     assert "held: agent12 has a draft" in capsys.readouterr().out and keys(env) == []
-    pane(env, "%35", screen.format("\n".join(f"line {i}" for i in range(7))))  # past the last 8 lines of the screen
+    pane(env, "%35", screen.format("\n".join(f"line {i}" for i in range(9))))  # past the last 8 lines of the screen
     assert team(env, "send", "agent12", "hello") == 0
     assert "held: agent12 has a draft" in capsys.readouterr().out and keys(env) == []
     pane(env, "%35", screen.format(""))

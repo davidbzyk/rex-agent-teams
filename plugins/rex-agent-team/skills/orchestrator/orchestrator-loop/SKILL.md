@@ -59,7 +59,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    runs until it recovers, then let them go one at a time.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
-   what's blocking, or start QA. No seat holds most of the work. Never leave a free seat idle while a
+   what's blocking, or start QA. No seat holds most of the work. While the machine has room, never leave a free seat idle while a
    ticket at or below its rung is on the board or can be added from the tracker: the minder's count is
    the cue. When one seat or none is working and
    every other ticket waits on the user, tell the user that turn, once per change: which seats are idle,

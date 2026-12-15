@@ -913,13 +913,14 @@ def draft(term: Tmux | Cmux | Rex, agent: Agent) -> bool:
     Its last prompt row near the bottom of the screen (pi: a row between its last two rules); the
     text an empty prompt shows is no draft."""
     harness = "cursor-agent" if agent.harness == "grok" else agent.harness
+    # the whole screen, bottom up: a draft of a few lines pushes its first row (pi: the box's upper rule)
+    # past the last few lines, and anything older on the screen is above the input box
     screen = nonblank(term.capture(agent.target, 60) or "")
-    tail = screen[-BUSY_TAIL:]
-    if harness == "pi":  # the whole screen: a draft of a few lines pushes the box's upper rule past the tail
+    if harness == "pi":
         rules = [i for i, ln in enumerate(screen) if RULE.match(ln.strip())]
         return len(rules) >= 2 and rules[-1] - rules[-2] > 1
     row = PROMPT_ROWS.get(harness, PROMPT_ROW)
-    for ln in reversed(tail):
+    for ln in reversed(screen):
         if m := row.match(ln):
             text = m.group(1).strip()
             hint = NO_DRAFT.get(harness)
