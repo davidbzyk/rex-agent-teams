@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import shlex
 import signal
@@ -1036,6 +1037,28 @@ def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
         assert pi[f"deepseek/{seat['model']}"] == {"reserveTokens": 600_000}  # a 1M window, 600k kept free
     assert "ENV AGY_CLI_AUTO_COMPACT_OVERRIDE=800000\n" in (HERE / "lane.dockerfile").read_text()
     assert "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (HERE / "bin/lane-start").read_text().split("for v in")[1].split("; do")[0]
+
+
+def test_an_eval_installs_each_cli_at_the_version_a_lane_does():
+    """se.toml gives each CLI's installer the exact version lane.dockerfile gives it, so a team eval runs a lane's CLIs."""
+    # the argument each installer takes its version from; Antigravity's takes none, so both install its newest
+    pins = {"claude": r"claude\.ai/install\.sh\b.*?\bbash /tmp/i (\S+)",
+            "codex": r"chatgpt\.com/codex/install\.sh\b.*?\s--release (\S+)",
+            "cursor-agent": r"x\.ai/cli/unified/install\.sh\b.*?\bbash /tmp/i (\S+)",
+            "pi": r"@earendil-works/pi-coding-agent@(\S+)"}
+    loads = tomllib.loads((HERE.parent / "se.toml").read_text())["team"]["load"]
+    assert set(loads) == set(pins) | {"agy"}  # a new CLI names its installer's version argument here
+    runs = [line for line in (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
+            if line.startswith("RUN ")]
+    exact = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")  # one release, never a range or a tag such as latest
+    for cli, pin in pins.items():
+        [lane] = [m[1] for line in runs if (m := re.search(pin, line))]
+        evals = re.findall(pin, loads[cli].get("install", ""))
+        assert exact.fullmatch(lane), f"{cli}: lane.dockerfile installs {lane!r}, not one release"
+        assert evals == [lane], f"{cli}: lane.dockerfile installs {lane}, se.toml {evals or 'no pinned install'}"
+    [agy] = [line for line in runs if "antigravity.google/cli/install.sh" in line]
+    assert "install" not in loads["agy"], "agy: se.toml must leave its install to Harbor, which installs the newest"
+    assert not re.search(r"\d+\.\d+\.\d+", agy), "agy: its installer takes no version"
 
 
 def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_path):

@@ -13,16 +13,18 @@ RUN mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" > /etc
 RUN apt-get update && apt-get install -y --no-install-recommends fd-find ripgrep build-essential perl postgresql tmux \
  && rm -rf /var/lib/apt/lists/*
 
-# The CLIs, each from its own installer, newest version, as the user that runs them.
+# The CLIs, each from its own installer, as the user that runs them. Each names its version, the same
+# one se.toml's install names (tests/test_lane.py), so a team eval runs the CLIs a lane does; raise
+# both to upgrade. Antigravity's installer takes no version, so both install its newest.
 USER agent
 ENV PATH=/home/agent/.local/bin:/home/agent/.grok/bin:$PATH
-RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i
-RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i && rm /tmp/i
+RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.348 && rm /tmp/i
+RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.178.0 && rm /tmp/i
 RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i
 # Grok's unified build, the one that takes a Cursor login. The lineup starts it by its Cursor name.
-RUN curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i \
+RUN curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i 2.0.21 && rm /tmp/i \
  && ln -sf ~/.grok/bin/agent-host ~/.local/bin/cursor-agent
-RUN npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent
+RUN npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent@1.10.0
 # The seats' browser, with no screen (lane-browser). certutil is how lane-start has it trust Docker's proxy.
 RUN npm install -g --no-fund --no-audit @playwright/cli && sudo apt-get update \
  && playwright-cli install-browser chromium --with-deps --only-shell \
