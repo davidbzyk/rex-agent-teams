@@ -516,7 +516,7 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "is deleted: no longer copying" in out
 
 
-def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000"):
+def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'"):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in.
     A lane command holding `sent` has its input kept in tmp/sent instead."""
     lane_in(tmp)
@@ -529,7 +529,7 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n
     env = fake(
         tmp,
         sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
-            *"template ls"*) echo '{templates}' ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
+            *"template ls"*) echo '{templates}' ;; *"secret ls"*) {keys} ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
         psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
         date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
     )  # fmt: skip
@@ -2080,6 +2080,32 @@ def test_up_hands_in_every_other_auth_name_saved_in_local_after_the_three(tmp_pa
     assert '"session": "auth-member-a"' in went[2]
     (listed,) = [c for c in did.split("\n> ") if ".lane-sign-ins" in c]
     assert listed.endswith("cat > $HOME/.lane-sign-ins\nauth-admin\nauth-user\nauth-member-a\n")
+
+
+DOCKER_KEYS = json.dumps([[  # as `sbx secret ls --json` prints them, nested
+    {"scope": "global", "name": "github", "secret_type": "token"},
+    {"scope": "global", "name": "api-stripe-com", "secret_type": "custom", "hosts": ["api.stripe.com"],
+     "env": "STRIPE_SECRET_KEY", "placeholder": "sk_test_lane-placeholder"},
+    {"scope": "global", "name": "api-example-com", "secret_type": "custom", "hosts": ["api.example.com", "up.example.com"],
+     "env": "EXAMPLE_KEY", "placeholder": "sbx-cs-abc"},
+    {"scope": "other-lane", "name": "api-other-com", "secret_type": "custom", "hosts": ["api.other.com"], "env": "OTHER_KEY"},
+]])  # fmt: skip
+
+
+def test_up_lists_each_key_dockers_proxy_holds_by_its_variable_and_hosts_and_never_its_value(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=o/r\n", keys=f"echo '{DOCKER_KEYS}'", sent=".lane-keys")
+    assert run.returncode == 0, run.stderr
+    listed = (tmp_path / "sent").read_text()  # kept apart: the list and the exec that writes it run at once
+    assert listed == "STRIPE_SECRET_KEY api.stripe.com\nEXAMPLE_KEY api.example.com up.example.com\n"
+    assert "placeholder" not in listed and "sbx-cs" not in listed
+    assert did.index(".lane-keys") < did.index("lane-start")
+
+
+def test_up_starts_the_lane_when_dockers_keys_cannot_be_listed(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=o/r\n", keys="exit 1")
+    assert run.returncode == 0, run.stderr
+    assert "lane: could not list Docker's keys for x" in run.stderr
+    assert "lane-start" in did
 
 
 def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]'):

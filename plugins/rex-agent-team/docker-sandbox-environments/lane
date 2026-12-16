@@ -476,6 +476,9 @@ case "${1-}" in
             if sign_in "$2" "$f"; then went+=$f$'\n'; fi
         done
         printf '%s' "$went" | sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-sign-ins'
+        # The keys Docker's proxy holds for every lane: $HOME/.lane-keys names each one's variable and hosts, never its value.
+        { sbx --cloud secret ls --json | jq -r 'flatten | .[] | select(.scope == "global" and .env) | "\(.env) \(.hosts | join(" "))"' |
+            sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
         grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | sbx --cloud exec -i "$2" bash -lc \
