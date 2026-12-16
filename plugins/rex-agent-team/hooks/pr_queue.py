@@ -10,7 +10,7 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
      conflicts with its base, or a check failed, or every check has finished and every review bot has
      reviewed the head. A bot still reviewing after ROUND makes it a `reviewing` row, which says to wait
-     (`board ready` waits for it too), and a repo with no checks holds it up for NO_CHECKS. Each clear PR is written to the board's "Clear on
+     (`board ready` waits for it too), and after STALL a `stalled` row, which says to restart it; a repo with no checks holds it up for NO_CHECKS. Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
@@ -44,6 +44,7 @@ import team
 
 EVERY = 60  # seconds between reads
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
+STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
 QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
@@ -112,6 +113,9 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
     if going:
         bots = sorted({w.split(" ")[0] for w in going if w != board.NO_REVIEWER})
         who = f"{', '.join(bots)} still reviewing" if bots else "no review bot has reported"
+        if pushed >= STALL:  # a new state: a new row, and the orchestrator is told once
+            fix = f"re-run that bot's check or re-request its review, or run `board ready {pr['number']} --without <bot>` if it cannot review"
+            return "stalled", f"{who} {int(pushed // 60)}m after the push: its review looks stuck: {fix}"
         return "reviewing", f"{who} {int(pushed // 60)}m after the push: board ready waits for them; nothing to do yet"
     if pushed < minder.ROUND:
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done

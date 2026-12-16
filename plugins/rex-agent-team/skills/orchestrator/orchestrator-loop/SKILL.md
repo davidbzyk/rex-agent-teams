@@ -28,6 +28,10 @@ Before the first assignment:
   permission nobody here has, goes on the board with `board block <ticket> "<why>" --human`, and you
   work on something else.
 - When the run's `team.toml` sets `setup_check`, run that command once.
+- When `gh api repos/OWNER/NAME/branches/main/protection` (or the repo's rulesets) requires an approving review,
+  ask the user once, with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own), with your recommendation, whether you may merge with `--admin` once `board ready` printed ready: every
+  seat is the same GitHub account, so none can approve. Write the answer word for word under "This run's
+  rulings" in `brief.md`. A yes covers every PR of the run, not only the ones named that turn.
 - Standing rules go into the run's `brief.md` and are sent only to seats holding a ticket, never as a
   broadcast: a broadcast wakes idle seats into a full onboarding.
 
@@ -78,7 +82,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 **Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,
 not one step at a time. At the third revision of the same offline step, stop it: re-scope it, split it to
 another seat, or end it with its findings in the handoff. A shared resource (a measured database, a timed
-run) is named on its ticket with `board note`, not handed from seat to seat by message.
+run) is named on its ticket with `board note`, not handed from seat to seat by message. The next step on the
+same issue for the same seat is a note on its current ticket (`board note`, then `team send`), not a new
+ticket: a new ticket clears the seat into a full onboarding.
 
 Then the seats that went quiet: one idle past 30 minutes with an open ticket, or whose last send did not
 arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"` and then
@@ -128,6 +134,8 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - Viewer privacy, permission pools, shared-reader visibility and races are `hard` class (XHIGH), whatever their size.
 - Tickets that share code get `board add --needs` and merge in that order.
 - If `team assign` refuses, do not send the assignment text.
+- Read `team status` before `team assign`, and run `board add` and `team assign` as separate calls. Give the
+  minder's free seats work first, never a busy one.
 
 ## The two stops
 
@@ -172,8 +180,9 @@ reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
 ticket stays on the page, marked "on no ticket: not told". A bot with no review summary whose checks at the head all ended, with one
 failed or none passed (out of quota, most often), holds nothing up, and a repo with no checks
-holds it up for five. A bot still reviewing after twenty minutes gives a `reviewing` line: wait, and
-do not run `board ready` on it. Only a
+holds it up for five. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. One still
+reviewing after an hour gives a `stalled` line: re-run that bot's check or re-request its review once, and if it
+cannot review, use `board ready <pr> --without <bot>`. Only a
 PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
@@ -205,7 +214,10 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
    the approval; a transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
-   tested at its head first. A merge GitHub refuses for a branch rule is not retried with `--admin`. Before you
+   tested at its head first. If `board ready` says GitHub still blocks the merge, or `gh pr merge` says the base
+   branch policy prohibits it: with the run's ruling, merge with `gh pr merge <pr> --squash --admin --match-head-commit <sha>`;
+   the guard still checks `board ready` at that head. Without one, never retry with `--admin`: ask now with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own),
+   never inside a status message, and `board block <ticket> "approval: <the question>" --human`. Before you
    recommend a branch rule (required approving reviews, required reviewers), name the seat or bot that can satisfy
    it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
 5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:

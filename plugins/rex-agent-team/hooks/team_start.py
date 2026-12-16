@@ -42,6 +42,12 @@ def main() -> int:
             store.store_for(Path(run)).add_session(seat, call.session)
         except (pg.PgError, OSError) as e:  # the seat is still told who it is
             print(f"team_start: {seat}'s session {call.session} was not recorded: {e}", file=sys.stderr)
+    if call.source == "compact":  # its skill reads are forgotten: holds.unread counts only later ones
+        try:
+            text = "compacted: reads its skills again"
+            board.change(Path(run), lambda _: [board.event(seat, "compacted", board.NO_TICKET, session=call.session, text=text)])
+        except (board.BoardError, pg.PgError, OSError) as e:  # as recorded(): the intro is still told
+            print(f"team_start: {seat}'s compaction was not recorded: {e}", file=sys.stderr)
     return calls.tell(call, intro(run, seat))
 
 

@@ -115,8 +115,10 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           team.toml's max_pr_lines.
   ready   reads PR's head, its unresolved review threads (every page), the checks at its head and
           the default branch's checks from GitHub; exit 1 when any is not ready or the PR's ticket
-          is stopped. A seat pastes its output into its ready message.
-  bg      runs any command (a push, a review, tests) detached in the ticket's worktree, its output
+          is stopped; it prints GitHub's approval state, and a line when GitHub still blocks the
+          merge. A seat pastes its output into its ready message.
+  bg      runs any command (a push, a review, tests) detached in the ticket's worktree (else its
+          $HOME/.cache/ID scratch; ran too, for a ticket with no PR), its output
           in RUN/ran/ID-bg-<UTC>.log, and messages the seat its exit code when it ends; no `ran` is
           recorded. scratch-rm deletes $HOME/.cache/ID, ID a ticket on the board in its exact case.
 A note, handoff, block or answer over 300 characters is kept whole in RUN/notes/ID-<UTC>.md, and its
@@ -261,6 +263,7 @@ OP_TEXT = {
     "handoff": "handed off",
     "ran": "run recorded",
     "read": "read a skill",
+    "compacted": "session compacted",
     "hold": "held",
     "release": "released",
     "check": "checked",
@@ -1707,20 +1710,22 @@ def must_be_down(run: Path, seat: str, t: dict[str, Any]) -> None:
 
 
 def cmd_ran(run: Path, args: argparse.Namespace) -> int:
-    """`ran ID COMMAND...`: run it in the ticket's worktree and record that it ran, and how it ended."""
+    """`ran ID COMMAND...`: run it in the ticket's worktree (a ticket with no PR: else its scratch) and
+    record that it ran, and how it ended."""
     seat = seat_of(args, run)
     t = ticket(tickets_now(run), args.id)
     argv = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not argv:
         raise BoardError("say what to run: board ran ID COMMAND...")
-    where_ = workdir(t)
-    if where_ is None:  # a run in some other folder says nothing about this ticket
-        raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
+    where_ = must_run_dir(t)  # a run in some other folder says nothing about this ticket
+    git_ = where_ == workdir(t)  # a scratch is no commit: its run has an empty head
+    if t["pr"] and not git_:  # board ready checks a PR's real run was on its head
+        raise Refused(f"{t['id']} has PR {t['pr']}: run it in the PR's worktree, `board note {t['id']} \"<line>\" --worktree <path>`")
     line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
     if args.bg:
         return ran_in_background(run, seat, t["id"], argv)
-    head = ask(["git", "-C", where_, "rev-parse", "HEAD"])  # the commit it ran on: a commit made meanwhile is not run
-    dirty = bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
+    head = ask(["git", "-C", where_, "rev-parse", "HEAD"]) if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
+    dirty = git_ and bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
     try:  # pipefail: `tests | tail` failed when the tests did
         code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
     except OSError as e:
@@ -1740,17 +1745,31 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
 
 
 def cmd_bg(run: Path, args: argparse.Namespace) -> int:
-    """`bg ID COMMAND...`: run anything (a push, a review, tests) detached in the ticket's worktree,
+    """`bg ID COMMAND...`: run anything (a push, a review, tests) detached in the ticket's worktree or scratch,
     with no `ran` record; the seat gets a message with its exit code and log when it ends."""
     seat = seat_of(args, run)
     t = ticket(tickets_now(run), args.id)
     argv = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not argv:
         raise BoardError("say what to run: board bg ID -- COMMAND...")
-    where_ = workdir(t)
-    if where_ is None:
-        raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
-    return ran_in_background(run, seat, t["id"], argv, where_)
+    return ran_in_background(run, seat, t["id"], argv, must_run_dir(t))
+
+
+def run_dir(t: dict[str, Any]) -> str | None:
+    """Where `board ran` and `board bg` run: the ticket's worktree, else its scratch $HOME/.cache/ID,
+    where a research ticket keeps its files (125 of 137 sessions had no worktree, 2026-12-15)."""
+    scratch = Path.home() / ".cache" / t["id"]
+    return workdir(t) or (str(scratch) if scratch.is_dir() else None)
+
+
+def must_run_dir(t: dict[str, Any]) -> str:
+    """run_dir, or Refused naming both ways to give the ticket one."""
+    if where_ := run_dir(t):
+        return where_
+    raise Refused(
+        f"{t['id']} has no worktree or scratch on this machine:"
+        f" `board note {t['id']} \"<line>\" --worktree <path>`, or `mkdir -p $HOME/.cache/{t['id']}`"
+    )
 
 
 def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str | None = None) -> int:
@@ -2786,7 +2805,7 @@ READY_QUERY = (  # one line: gh passes it as a field
     " contexts(first: 100) { pageInfo { hasNextPage } nodes {"
     " ... on CheckRun { status conclusion isRequired(pullRequestNumber: $number) }"
     " ... on StatusContext { state isRequired(pullRequestNumber: $number) } } } } } } }"
-    " pullRequest(number: $number) { number state headRefOid baseRefName mergeable mergeStateStatus"
+    " pullRequest(number: $number) { number state headRefOid baseRefName mergeable mergeStateStatus reviewDecision"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
     + suites_part(RUNS)
     + " } } }"
@@ -3168,6 +3187,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     for bot in args.without:  # its open threads still count above
         print(f"  not waited on: {bot}, {newest_line(p, bot)}")
     print(f"  merges into {base_ref}: {merges.lower()}")
+    approval = str(p.get("reviewDecision") or "none required").lower()
+    print(f"  approval: {approval}")
     print(f"  checks at the head: {checks.lower()}{not_required(rollup(tip), checks)}")
     print(f"  {base.get('name') or 'default branch'}: {main_state.lower()}{not_required(rollup(base.get('target')), main_state)}")
     if t:
@@ -3201,6 +3222,9 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
             e = event(by, "unready", NO_TICKET, pr=args.pr, head=p["headRefOid"], repo=here, text=why)
             change(run, lambda _: [e])
         raise Refused(why)
+    if p.get("mergeStateStatus") == "BLOCKED":  # a report, not a gate: a seat cannot approve its own PR
+        why = "the team's own account cannot approve it; the orchestrator-loop skill, \"Merging\", says what to do"
+        print(f"GitHub still blocks this merge (approval: {approval}): {why if approval == 'review_required' else 'a branch rule the checks above do not show'}")
     print(f"PR {args.pr} is ready at {p['headRefOid']}")
     if not passed:
         e = event(by, "ready", NO_TICKET, pr=args.pr, head=p["headRefOid"], repo=here, text=f"PR {args.pr} passed ready")
@@ -4742,7 +4766,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
-    c = command("bg", "run any command detached in the ticket's worktree; a message says when it ends")
+    c = command("bg", "run any command detached in the ticket's worktree or scratch; a message says when it ends")
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
     c = command("scratch-rm", "delete $HOME/.cache/ID, the ticket's scratch")

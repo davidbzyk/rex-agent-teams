@@ -88,6 +88,27 @@ def test_a_seat_edits_only_once_it_has_opened_its_tickets_skills(run, hook, tool
     assert hook("agent2", tool, "a new session", file_path="x.py")  # it remembers nothing
 
 
+@pytest.mark.parametrize(("source", "holds_again"), [("compact", True), ("resume", False)])
+def test_a_compaction_holds_the_seat_until_it_reads_its_skills_again(run, hook, monkeypatch, capsys, source, holds_again):
+    started(run)
+    skills = [str(roles.SKILLS / s / "SKILL.md") for s in roles.skills("build")]
+    for f in skills:
+        hook("agent2", "Read", file_path=f)
+    assert hook("agent2", "Write", file_path="x.py") is None
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "source": source})))
+    assert team_start.main() == 0
+    assert "until you have" in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"].lower()
+    why = hook("agent2", "Write", file_path="x.py")
+    assert bool(why) == holds_again
+    if holds_again:
+        assert "you are held" in why and "everyone/seat-basics/SKILL.md" in why
+        for f in skills:
+            hook("agent2", "Read", file_path=f)
+        assert hook("agent2", "Write", file_path="x.py") is None
+
+
 def test_a_trace_ticket_needs_only_everyones_skills(run, hook):
     assert roles.skills("trace") == roles.table()["workers"]["everyone"]
     with (run / "team.toml").open("a") as f:

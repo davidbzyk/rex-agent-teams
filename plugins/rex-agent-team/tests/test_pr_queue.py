@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -204,8 +205,8 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
     assert "blocked: waits on T1's migration" in sent[2] and "waiting on the user" not in sent[2]
 
 
-def reviewer(monkeypatch, status: str) -> tuple[str, str] | None:
-    """clear() of a PR pushed long ago whose github-actions review run is at `status`, read as `board ready` reads it."""
+def reviewer(monkeypatch, status: str, pushed_ago: int = 1800) -> tuple[str, str] | None:
+    """clear() of a PR pushed `pushed_ago` seconds ago whose github-actions review run is at `status`, read as `board ready` reads it."""
     head = "h1"
     run = {"name": "review", "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None}
     full = {
@@ -217,7 +218,8 @@ def reviewer(monkeypatch, status: str) -> tuple[str, str] | None:
     }  # fmt: skip
     monkeypatch.setattr(pr_queue.board, "whole_pr", lambda number, cwd, repo: ({}, full, None))
     monkeypatch.setattr(pr_queue.board, "commit_suites", lambda oid, cwd, repo: [])
-    tip = {"committedDate": "2020-01-01T00:00:00+00:00", "statusCheckRollup": {"state": "SUCCESS"}}
+    pushed = (datetime.now(UTC) - timedelta(seconds=pushed_ago)).isoformat()
+    tip = {"committedDate": pushed, "statusCheckRollup": {"state": "SUCCESS"}}
     pr = {"number": 7, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "open": [], "commits": {"nodes": [{"commit": tip}]}}
     return pr_queue.clear(pr)
 
@@ -226,6 +228,17 @@ def test_a_review_still_running_long_after_the_push_is_reviewing_not_clean(monke
     state, text = reviewer(monkeypatch, "IN_PROGRESS")
     assert state == "reviewing" and "github-actions still reviewing" in text
     assert "board ready" not in text.replace("board ready waits", "")
+
+
+def test_a_review_still_running_an_hour_after_the_push_is_stalled(monkeypatch):
+    state, text = reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=pr_queue.STALL + 60)
+    assert state == "stalled" and "github-actions still reviewing 61m after the push" in text
+    assert "`board ready 7 --without <bot>`" in text and "re-request its review" in text
+
+
+def test_a_review_that_stalls_at_one_head_is_a_new_row(monkeypatch, tmp_path):
+    reads = [("a", "reviewing", []), ("a", "reviewing", []), ("a", "stalled", [])]
+    assert rows(monkeypatch, tmp_path, reads) == [("a", "reviewing", []), ("a", "stalled", [])]
 
 
 def test_a_review_finished_long_after_the_push_is_clean(monkeypatch):
