@@ -73,7 +73,8 @@ A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex
 | | How a lane gets it | Can an agent in the lane read it? |
 |---|---|---|
 | GitHub, and the keys in `.env` | Docker's proxy adds it to each request | No, it sees a stand-in |
-| Whatever your own `local/secrets` hands over | `./lane up` pipes it in, into `~/.lane-env` | Yes, until the lane is deleted |
+| A key your own `local/secrets` sends with `sbx --cloud secret set-custom` (see [App keys](#app-keys)) | Docker's proxy adds it to each request to its hosts; `$HOME/.lane-keys` names its variable and hosts | No, it sees a stand-in |
+| Whatever your own `local/secrets` prints with `--lane` | `./lane up` pipes it in, into `~/.lane-env` | Yes, until the lane is deleted |
 | `LANE_PROXY_KEY` | The same | Yes, until the lane is deleted |
 | `LANE_TAILSCALE_KEY` | `./lane up` pipes it in, to join the network | It is not kept, but a seat can use the network |
 | An ssh key for each host in `LANE_SSH_HOSTS` | `./lane up` makes a new one, adds it to the host's `authorized_keys` (marked `rex-lane-<vm id>`) through your own ssh, and pipes it in. The lane's brief tells the team that steps run on those hosts, such as image builds and infrastructure applies, are theirs | Yes, and a seat can do on the host whatever its user can. Saving and deleting the lane, `./lane rm`, or Docker deleting it at 24 hours takes the key off the host |
@@ -81,6 +82,16 @@ A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex
 Seats run with permission prompts off, so assume they use whatever they can read. Keep your app's own `.env` out of a lane: writing code and opening PRs needs only GitHub. Never save a lane as an image.
 
 Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their seats out. To use them, take them off that list and use your own CLI API proxy. With `LANE_PROXY` set, `./lane up` asks `local/secrets` for nothing: no agent needs a login of its own, and GitHub comes from Docker, which `./secrets` gives your `gh` sign-in.
+
+### App keys
+
+A ticket that calls a service of your app, such as Stripe's test mode, needs that service's key. Give it to Docker, not to the lane: add a line to your own `local/secrets`, before its `--cloud` exit, that reads the key from where you keep it:
+
+```
+put STRIPE_SECRET_KEY sk_test_lane-placeholder "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" api.stripe.com
+```
+
+Then run `./secrets --cloud`, and check with `sbx --cloud secret ls`. The next `./lane up` writes each such key's variable and hosts in `$HOME/.lane-keys`. The brief tells the team the value is a stand-in, and the orchestrator names any key the backlog needs that is missing. A running lane gets a new key only when it is made again.
 
 ## Making it yours
 
