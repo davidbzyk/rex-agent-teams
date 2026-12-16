@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Added a [Harbor team roll call](evals/task_rex-agent-team_zjzk2evx/README.md) with startup checks, message receipts, orchestrator sign-off and shutdown results for all eleven seats.
+
 - Fixes from a cloud-lane run. The minder records a seat whose model keeps failing (its screen ends on a model API error) and names a worker to the orchestrator; `./lane follow` shows a notification on the Mac for each one, so an orchestrator that is down is heard of too. At a second redesign stop the orchestrator narrows the PR itself, moving the rest to its own ticket, and tells the user instead of waiting. Stop 2 diffs are read in named slices of at most 200 lines, a conditional recommendation is a question, and a merge refused for a branch rule is not retried with `--admin`. Findings of the same kind on one file are one defect class. New seat-basics and wind-down lines for repeated slips (linting comments, `board scratch-rm`, backticks in board text, a model error on screen, `pgrep` matching itself). Needs `./build && ./lane upload` for the lane parts.
 - Added an [interactive architecture diagram, runtime map and dependency explorer](docs/architecture.md#explore-the-application) for Rex Agent Teams.
 - A lane image and a team eval install the same CLI versions: Claude Code `2.1.348`, Codex `0.178.0`, Grok `2.0.21` and Pi `1.10.0`, named in both `lane.dockerfile` and `se.toml` (which now installs Claude and Codex too), and `tests/test_lane.py` fails when they differ. Antigravity's installer takes no version, so both install its newest. To upgrade a CLI, raise its version in both files.

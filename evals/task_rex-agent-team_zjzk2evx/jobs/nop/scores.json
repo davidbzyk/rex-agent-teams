@@ -1,0 +1,16 @@
+{
+  "final": {
+    "communication": 0.0,
+    "initialization": 0.0,
+    "quality": 0.0,
+    "shutdown": 0.0
+  },
+  "steps": [
+    {
+      "communication": 0.0,
+      "initialization": 0.0,
+      "quality": 0.0,
+      "shutdown": 0.0
+    }
+  ]
+}
