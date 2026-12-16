@@ -2,7 +2,37 @@
 
 [Task](task/task.toml) · [Instructions](task/instruction.md) · [Judge criteria](task/tests/rubric/quality/judge.toml) · [Scores](gate.json) · [Messages and inbox receipts](jobs/team/task_rex-agent-team_zjzk2evx__kQaQZJn/exchange.json) · [Startup and shutdown](jobs/team/task_rex-agent-team_zjzk2evx__kQaQZJn/startup.json)
 
-This development example checks whether the Mac roster can start in Harbor, register the plugin, exchange messages and shut down. The plugin snapshots inside `task/` are frozen inputs from revision `11b73b1`. Make plugin changes in the main plugin directory and generate a new eval to test a newer version.
+This Harbor eval checks plugin registration across eleven CLIs, ten individual greetings and replies, the orchestrator's sign-off and supervised shutdown. It runs the Mac roster in Linux containers. The trial used the plugin snapshot from revision `11b73b1`.
+
+## Run it locally
+
+In this directory, run the following once.
+
+```sh
+cp -n .env.example .env
+chmod 600 .env
+```
+
+Edit [the example settings](.env.example) in your private `.env` copy. Set
+`TEAM_HARNESS_GIT_URL` to the HTTPS clone URL from the maintainer. You need Git access
+to Team Harness and its Harbor dependency. Set `LANE_PROXY` and `LANE_PROXY_KEY` or
+point `LANE_PROXY_ENV_FILE` at your existing CLI API settings. The recorded trial used
+`REWARDKIT_JUDGE=claude-code` and `REWARDKIT_MODEL=claude-haiku-5-5`.
+
+```sh
+./start.sh --setup
+./start.sh --check
+./start.sh --dry-run
+```
+
+[Setup instructions](SETUP.md) cover uv, the workspace option and how proxy settings
+reach the team and judge. The proxy check lists available models from the host.
+Harbor checks the job separately and may show unresolved agent auth because the hub
+handles it.
+
+With Docker running, the `ge-verifier:0.4.7` image available and access to the
+[roster's models](task/task.toml), run `./start.sh` for a new live trial. It uses
+model credits and writes to `jobs/`. Git ignores your `.env` and new jobs.
 
 ## Per-seat traces
 
@@ -40,17 +70,3 @@ The lead sent ten individual greetings. Each worker retrieved its greeting, sent
 The orchestrator sent its closing message to all ten at 12:44:21.502, exited with code 0 at 12:44:26.344, and the supervisor confirmed all tracked processes stopped at 12:44:28.461.
 
 > Sign-off from orchestrator: roll call complete — all ten workers (agent1–agent10) replied individually. Thanks everyone; the team is winding down now. No reply needed.
-
-All 11 clients generated output. Ten exposed startup catalog markers and one exposed a native registry event. I checked registration times against launches, first completions and first channel actions. The trial exercises registration and messaging. It does not demonstrate every hook or shared repository editing.
-
-## Reproducing the trial
-
-Run `./start.sh --dry-run` from this directory to validate the launch without starting agents. To run the team, activate a Harbor installation with the team harness installed, configure `TEAM_MODEL_UPSTREAM`, the corresponding `TEAM_MODEL_UPSTREAM_KEY` and the RewardKit judge credentials, then run `./start.sh`. The script forwards Harbor flags and saves new jobs under `jobs/`. New raw job directories are ignored by Git. Keep the original trial IDs reserved for the published evidence.
-
-Use `task/` as the input directory with a team-aware Harbor runner. The tested setup used Harbor 0.28.0, Docker, a team environment and agent that consume `[metadata.team]`, the `ge-verifier:0.4.7` image, access to the roster's models and a configured RewardKit judge. Keep credentials outside the task. Run the empty control and solo reference separately from the live team. The solo reference cannot produce ten independent replies. The three jobs here include numeric results. Only the team job includes reviewed trace excerpts. Full CLI sessions and raw job directories stay local.
-
-## Scope and limitations
-
-The original automated build stopped at runtime review. A separate local copy hit a Debian package conflict. The working Dockerfile uses the pinned base image's default package repositories. The retry ran lint, both controls and the live team. Harbor Check and Analyze were not repeated on this copy. The gate status remains held for human review.
-
-The tested snapshot omits one example environment file. One CLI installer is unpinned. Use non-sensitive input while collector redaction and concurrent first-response ordering are under review. The trial covers the Mac roster in Linux containers. Native lane delivery, shared code edits and individual hook behavior need separate trials.
