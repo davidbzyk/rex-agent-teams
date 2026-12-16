@@ -25,7 +25,7 @@ patch opened the edge the next round found. This is the way a round goes instead
    number (`board finding <id> <n>`); if none is, add one with
    `board finding <id> "<class>" --new "<why it's different>"`. A finding of the same kind on the same file or
    part is the same class, whatever its wording: another thing a doc leaves out, another spelling the same scan
-   misses. Use `--new` only when its fix is different code.
+   misses. Use `--new` only when its cause is different, not only the line its patch would change.
 4. **At the second finding of one class, stop.** The class is a symptom of a wrong design. The board
    refuses more patches; send the orchestrator a redesign plan instead, and the redesign lands in
    this PR after its ruling.

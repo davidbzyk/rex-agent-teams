@@ -30,7 +30,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - Board text past 300 characters, 600 for a handoff or an answer, is cut on its row and kept whole in the run
   folder, which is deleted with the lane: put what was found and what is left first, never a file named in its
   place. Single-quote a value that contains `$`.
-- Single-quote board text that holds backticks: inside double quotes, bash runs them.
+- Single-quote board text that holds backticks: inside double quotes, bash runs them. Write an apostrophe inside
+  single quotes as `'\''` (``'it'\''s `x`'``).
 - No push before the orchestrator's Stop 2 "approved".
 - Before you push, run the pre-push hook's own test selection locally (the run's `team.toml` names the
   command `push_check`; `board take` prints it).
@@ -54,8 +55,8 @@ Each item here cost a seat a turn or more in an earlier run.
   variable (its `--help` names it), never into `$HOME/.config`. A temporary fixture, config or script a
   real run (`board ran`) needs, one you will not commit, is scratch too, never in the worktree: `board ready`
   refuses a run made on uncommitted changes. Committed inputs stay in the worktree.
-- Delete your scratch with `board scratch-rm <ID>`. The guard refuses `rm` on a `$` path and drops the whole
-  command it is in.
+- Delete your scratch with `board scratch-rm <ID>`. The guard reads `$HOME` in a path, but refuses `rm` on a
+  path another variable names, and drops the whole command it is in.
 - Gitignored output of a real run inside your worktree (a download, a data folder) is left in place. It goes
   with `git worktree remove --force` after the merge. Some CLIs refuse `rm -rf` outright, and
   `board scratch-rm` covers only the scratch.

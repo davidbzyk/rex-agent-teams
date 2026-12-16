@@ -152,10 +152,12 @@ When the code disagrees with a spec, the seat stops and reports, and you correct
 designs around it.
 
 At a second `board ruling <id> redesign` on one PR, narrow it yourself. Keep in the PR the files with no open
-finding. `board add` the rest as its own ticket (`--needs` the PR's ticket) and
+finding that work without the rest; a file that needs a part that moves (a migration its code reads) moves with it.
+`board add` the rest as its own ticket (`--needs` the PR's ticket) and
 `board note <id> "decided: narrowed after the second redesign; <part> moved to <new id>"`. Tell the user in your
 next summary, with the rounds and hours so far, that they can say 'go on' to put it back. Block it `--human` only
-when the moved part is something the user asked for by name in this PR.
+when the moved part is something the user asked for by name in this PR. The moved part leaves with its findings, so
+nothing merges with one open: it is no follow-up PR for leftover findings.
 
 ## Review rounds
 

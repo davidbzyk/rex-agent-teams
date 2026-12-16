@@ -318,16 +318,16 @@ def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
     assert "x says it is finished" in out  # though saving it fails here
 
 
-def test_a_seat_whose_model_is_down_is_told_once_and_only_from_after_follow_started(tmp_path):
+def follow_downs(tmp_path, *since):
+    """./lane follow over a fake record holding two down rows, one copied in 2000 and one in 2999; what it told."""
     lane_in(tmp_path)
     told, sbx_calls = tmp_path / "told", tmp_path / "sbx_calls"
-    # the Mac's record: the minder's down rows, one copied before follow started and one after
     (tmp_path / "downs").write_text(
         "2000-01-01 00:00:00+00\tagent7's model keeps failing: old\n"
         '2999-01-01 00:00:00+00\torchestrator\'s model keeps failing: "API error" Error 503 \\ auth_unavailable\n'
     )
     subprocess.run(
-        [tmp_path / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True,
+        [tmp_path / "lane", "follow", "x", "sbx_1", *since], check=True, capture_output=True,
         env=fake(
             tmp_path,
             sbx=f"""printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 4)) && echo '[]' || echo '[{{"id": "sbx_1", "status": "running"}}]'""",
@@ -339,8 +339,36 @@ def test_a_seat_whose_model_is_down_is_told_once_and_only_from_after_follow_star
             osascript=f'echo "$2" >> {told}', rex="", pkill="", sleep="", createdb="",
         ),
     )  # fmt: skip
-    [down] = [ln for ln in told.read_text().splitlines() if "model keeps failing" in ln]
+    return [ln for ln in told.read_text().splitlines() if "model keeps failing" in ln]
+
+
+def test_a_seat_whose_model_is_down_is_told_once_and_only_from_after_follow_started(tmp_path):
+    [down] = follow_downs(tmp_path)
     assert "x: orchestrator's model keeps failing: API error Error 503  auth_unavailable. Sign that CLI in again" in down
+
+
+def test_follow_tells_the_down_rows_copied_after_the_time_it_is_given(tmp_path):
+    old, new = follow_downs(tmp_path, "1999-01-01 00:00:00+00")
+    assert "agent7's model keeps failing: old" in old and "orchestrator's model keeps failing" in new
+
+
+def test_sync_has_follow_tell_the_down_rows_its_first_copy_brings(tmp_path):
+    lane_in(tmp_path)
+    started, copied = tmp_path / "started", tmp_path / "copied"
+    env = fake(
+        tmp_path,
+        sbx="""echo '[{"name": "x", "id": "sbx_1"}]'""",
+        ssh="cat >/dev/null",
+        psql=f"""cat >/dev/null; for a in "$@"; do [[ $a != *mac.sql ]] || {{ sleep 1.1; date -u '+%F %T+00' > {copied}; }}; done; true""",
+        pgrep="exit 1", nohup=f'printf "%s\\n" "$@" > {started}', createdb="",
+    )  # fmt: skip
+    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
+    for _ in range(100):  # sync starts follow in the background
+        if started.exists() and started.read_text().endswith("\n"):
+            break
+        time.sleep(0.05)
+    *_, follow, lane, vm, since = started.read_text().splitlines()
+    assert (follow, lane, vm) == ("follow", "x", "sbx_1") and since < copied.read_text().strip()
 
 
 def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tmp_path):

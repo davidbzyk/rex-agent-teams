@@ -265,13 +265,14 @@ hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up 
     wait "$pid" 2>/dev/null || true
     up=0
 }
-follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is finished, stops or is deleted
+follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the lane is finished, stops or is deleted
     local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
     local up=0 pid= have fifo block= line r downs at text downat
     # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
     # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
     if [[ -e $mark ]]; then wrapped=1; fi
-    downat=$(date -u '+%F %T+00')  # the minder's down rows told from now on: a restart does not tell old ones again
+    # the minder's down rows copied from then on are told (sync: from before its first copy); a restart does not tell old ones again
+    downat=${3:-$(date -u '+%F %T+00')}
     SECONDS=0
     while [[ -z $why ]]; do
         if ((!up)); then
@@ -374,12 +375,13 @@ follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is f
     tell "$1 $why"
 }
 sync() {  # <lane>: start following it, unless something already does
-    local vm
+    local vm since
     vm=$(id "$1")
     setup
+    since=$(date -u '+%F %T+00')  # follow tells the down rows this first copy brings
     copy "$1" "$vm" || { echo "lane: could not copy $1's record to this Mac" >&2; return 1; }
     if ! pgrep -qf -- "lane follow $1 $vm"; then
-        nohup "$here/lane" follow "$1" "$vm" >>"$here/sync/$1.log" 2>&1 </dev/null &
+        nohup "$here/lane" follow "$1" "$vm" "$since" >>"$here/sync/$1.log" 2>&1 </dev/null &
     fi
     echo "Record of $1: copied to this Mac as it changes (psql $db)"
 }
@@ -487,7 +489,7 @@ case "${1-}" in
         say_to_lead "$2" "$3.json is in, for lane-browser" || echo "lane: could not tell $2's orchestrator that $3 is in" >&2 ;;
     board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/" ;;  # copying is what closes the tunnel
     sync) [[ $# == 2 ]] || usage; sync "$2" ;;
-    follow) [[ $# == 3 ]] || usage; follow "$2" "$3" ;;  # what sync leaves running
+    follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
     ls) sbx --cloud ls; [[ ! -s $list ]] || { echo; column -ts, "$list"; } ;;
     rm)
         [[ $# == 2 ]] || usage

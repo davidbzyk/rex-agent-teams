@@ -40,6 +40,7 @@ import holds
 import inbox
 import pg
 import secrets_hidden
+import store
 import team
 
 EVERY = 60  # seconds between reads
@@ -47,8 +48,10 @@ NAG = 600  # seconds between messages about a server left running, and between c
 LATE = 600  # seconds a held message waits before it is counted: one waited 4h12m (2026-12-09)
 ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 RED = ("FAILURE", "ERROR")
-# A line a seat's CLI prints when its model does not answer (captured live: Antigravity through a CLI API proxy)
-MODEL_DOWN = re.compile(r"API error|\bError (?:429|5\d\d)\b|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE")
+# The line a seat's CLI ends its turn on when its model does not answer (captured live: Antigravity through a CLI
+# API proxy, "API error (attempt 8): Error 503 Service Unavailable: auth_unavailable"). It starts the line: a reply
+# that mentions an API error is no such line.
+MODEL_DOWN = re.compile(r"^\W*(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE)\b")
 
 WROTE = "... on Comment { body authorAssociation author { __typename login } }"
 WORDS = (
@@ -270,23 +273,28 @@ def ready(run: Path) -> set[str]:
 
 
 def down(run: Path) -> None:
-    """Record each seat whose screen ends on a model error, once per change, and name a worker to the
-    orchestrator; record it again when it answers. A busy or missing pane is left as it is."""
+    """Record each seat whose last turn ended on a model error, once per change, and name a worker to
+    the orchestrator; record it again when it answers. A busy pane, or one whose screen cannot be read,
+    is left as it is."""
     roster = team.run_roster(run)
     term = team.terminal(roster)
-    events = board.read_events(run)[0]
+    mine = store.store_for(run).run_id  # a team's Postgres holds every run's events
+    events = [e for e in board.read_events(run)[0] if e["op"] in ("down", "up") and board.ours(e, mine)]
     for agent in roster.agents:
         if team.pane_state(term, agent) in ("busy", "missing"):
             continue
-        seat, tail = agent.tab, team.nonblank(term.capture(agent.target, 60) or "")[-team.BUSY_TAIL :]
-        line = next((ln.strip() for ln in reversed(tail) if MODEL_DOWN.search(ln)), "")
-        was = [e["op"] for e in events if e["op"] in ("down", "up") and e.get("for_seat") == seat]
+        said = team.last_said(term, agent)
+        if said is None:
+            continue
+        seat, line = agent.tab, said if MODEL_DOWN.search(said) else ""
+        was = [e["op"] for e in events if e.get("for_seat") == seat]
         if line and was[-1:] != ["down"]:
-            record(run, "down", f"{seat}'s model keeps failing: {line}", for_seat=seat)
             if agent.role != "orchestrator":
                 why = f"{seat}'s CLI ends on a model error and does no work: {line}."
                 do = "Reassign its ticket (board reassign) or restart the seat."
-                send(run, "orchestrator", secrets_hidden.hide(f"{why} {do}"))
+                if not send(run, "orchestrator", secrets_hidden.hide(f"{why} {do}")):
+                    continue  # not recorded, so the next pass tells it again
+            record(run, "down", f"{seat}'s model keeps failing: {line}", for_seat=seat)
         elif not line and was[-1:] == ["down"]:
             record(run, "up", f"{seat}'s model answers again", for_seat=seat)
 
@@ -345,16 +353,18 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 if board.live_reading(run)[1]:
                     break
+                due = time.monotonic() - nagged >= NAG
+                if due:  # before a message wakes a seat: one whose model fails is busy again while it retries
+                    down(run)
                 tell(run)
                 deliver(run)
                 wake(run)
-                if time.monotonic() - nagged >= NAG:
+                if due:
                     nag(run)
                     line = counts(run)
                     if line:
                         send(run, "orchestrator", f"Minder counts: {line}.")
                     nagged = time.monotonic()
-                    down(run)
             except (board.BoardError, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
                 complain(str(e))
             if args.once:
