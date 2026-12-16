@@ -267,10 +267,11 @@ hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up 
 }
 follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is finished, stops or is deleted
     local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
-    local up=0 pid= have fifo block= line r
+    local up=0 pid= have fifo block= line r downs at text downat
     # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
     # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
     if [[ -e $mark ]]; then wrapped=1; fi
+    downat=$(date -u '+%F %T+00')  # the minder's down rows told from now on: a restart does not tell old ones again
     SECONDS=0
     while [[ -z $why ]]; do
         if ((!up)); then
@@ -314,6 +315,15 @@ follow() {  # <lane> <vm id>: copy its record as it changes, until the lane is f
             said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
             bad=0
             [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
+            # A seat whose model keeps failing, as the lane's minder records it: a lane whose orchestrator is down may
+            # still look busy, and nobody on it can say so (2026-12-15). tell puts the text in an AppleScript string.
+            if downs=$(psql -XqAt -F $'\t' -v vm="$2" -v since="$downat" -d "$db" <<<"select copied, row->'body'->>'text' from record where vm = :'vm' and tbl = 'events' and row->'body'->>'by' = 'minder' and row->'body'->>'op' = 'down' and copied > :'since' order by copied"); then
+                while IFS=$'\t' read -r at text; do
+                    [[ -n $at ]] || continue
+                    tell "$1: ${text//[\"\\]/}. Sign that CLI in again on your proxy, or restart the seat"
+                    downat=$at
+                done <<<"$downs"
+            fi
             if [[ -n $said && $said != "$tried" ]]; then
                 tried=$said retry=$(now)
                 echo "$(date) $1 says it is finished"

@@ -14,6 +14,7 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import board  # noqa: E402
 import inbox  # noqa: E402
 import minder  # noqa: E402
 import team as ht  # noqa: E402
@@ -402,6 +403,61 @@ def test_the_minder_leaves_a_busy_or_drafting_seat_to_its_hooks(env):
     minder.wake(env.run)
     assert typed(env) == []
     assert {m["state"] for s in ("codex1", "agy1") for m in inbox.listing(env.run, s)} == {"queued"}
+
+
+# what an Antigravity seat showed on a run whose proxy had lost its sign-in (2026-12-15)
+DOWN = "API error (attempt 8): Error 503 Service Unavailable: auth_unavailable: no auth available\n> \n"
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    out = []
+    monkeypatch.setattr(minder, "send", lambda run, seat, text, by="minder": out.append((seat, text)) or True)
+    return out
+
+
+def downs(env):
+    return [(e["op"], e["for_seat"], e["text"]) for e in board.read_events(env.run)[0] if e["op"] in ("down", "up")]
+
+
+def test_the_minder_records_a_seat_whose_model_keeps_failing_once_and_names_it_to_the_orchestrator(env, sent):
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text("earlier output\n" + DOWN)
+    minder.down(env.run)
+    minder.down(env.run)
+    assert downs(env) == [("down", "codex1", "codex1's model keeps failing: " + DOWN.splitlines()[0])]
+    [(to, text)] = sent
+    assert to == "orchestrator" and "codex1's CLI ends on a model error" in text and "board reassign" in text
+
+
+def test_the_minder_leaves_a_busy_seat_with_a_model_error_on_screen(env, sent):
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(DOWN + CODEX_BUSY)  # it is trying again
+    minder.down(env.run)
+    assert downs(env) == [] and sent == []
+
+
+def test_the_minder_records_a_seat_whose_model_answers_again(env, sent):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+    screen.write_text(DOWN)
+    minder.down(env.run)
+    screen.write_text(IDLE)
+    minder.down(env.run)
+    minder.down(env.run)
+    assert [(op, seat) for op, seat, _ in downs(env)] == [("down", "codex1"), ("up", "codex1")]
+
+
+def test_the_orchestrators_failing_model_is_recorded_and_not_sent_to_itself(env, sent):
+    (env.state / "screens" / f"{B['orch']}.txt").write_text(DOWN)
+    minder.down(env.run)
+    assert [(op, seat) for op, seat, _ in downs(env)] == [("down", "orchestrator")]
+    assert sent == []
+
+
+def test_a_secret_on_a_failing_seats_screen_is_hidden_on_the_board_and_in_the_message(env, sent):
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(f"API error: Error 502 key {KEY_LIKE}\n> \n")
+    minder.down(env.run)
+    [(_, _, text)] = downs(env)
+    [(_, said)] = sent
+    assert KEY_LIKE not in text + said and "[secret hidden]" in text and "[secret hidden]" in said
 
 
 @pytest.mark.parametrize("order", ORDERS)

@@ -318,6 +318,31 @@ def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
     assert "x says it is finished" in out  # though saving it fails here
 
 
+def test_a_seat_whose_model_is_down_is_told_once_and_only_from_after_follow_started(tmp_path):
+    lane_in(tmp_path)
+    told, sbx_calls = tmp_path / "told", tmp_path / "sbx_calls"
+    # the Mac's record: the minder's down rows, one copied before follow started and one after
+    (tmp_path / "downs").write_text(
+        "2000-01-01 00:00:00+00\tagent7's model keeps failing: old\n"
+        '2999-01-01 00:00:00+00\torchestrator\'s model keeps failing: "API error" Error 503 \\ auth_unavailable\n'
+    )
+    subprocess.run(
+        [tmp_path / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True,
+        env=fake(
+            tmp_path,
+            sbx=f"""printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 4)) && echo '[]' || echo '[{{"id": "sbx_1", "status": "running"}}]'""",
+            ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n"',
+            # as Postgres would answer: the rows copied after :since
+            psql=f"""q=$(cat); for a in "$@"; do [[ $a != since=* ]] || since=${{a#since=}}; done; [[ $q != *max\\(copied\\)* ]] || echo 1
+                [[ $q != *"'minder'"*"'down'"*"copied > :'since'"* ]] || while IFS=$'\\t' read -r at text; do
+                    [[ $at > $since ]] && printf '%s\\t%s\\n' "$at" "$text"; done < {tmp_path}/downs; true""",
+            osascript=f'echo "$2" >> {told}', rex="", pkill="", sleep="", createdb="",
+        ),
+    )  # fmt: skip
+    [down] = [ln for ln in told.read_text().splitlines() if "model keeps failing" in ln]
+    assert "x: orchestrator's model keeps failing: API error Error 503  auth_unavailable. Sign that CLI in again" in down
+
+
 def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tmp_path):
     out, told, *_ = quiet_lane(tmp_path, 1, rounds=33)  # rounds of 10 seconds: the save is due at 1, and again 5 minutes on at 31
     assert (tmp_path / "saves").read_text().split() == ["save"] * 2

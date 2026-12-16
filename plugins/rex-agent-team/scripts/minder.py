@@ -12,6 +12,9 @@ minutes it tells the orchestrator about a server a seat left running, until it i
 one line of counts when any is above zero: free seats while the board holds a ticket they may take,
 taken tickets gone quiet, and messages held over ten minutes. The orchestrator otherwise learns a
 seat is free only from a message, and those were lost (2026-12-09: 2h27m with no assignment).
+Every ten minutes it also records a seat whose screen ends on a model API error, and names a worker to
+the orchestrator: such a seat does no work and only looked quiet (2026-12-15: a worker seat dead 45
+minutes, the orchestrator 62).
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`reviewed`,
 `words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
 another run's.
@@ -23,6 +26,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -35,6 +39,7 @@ import board
 import holds
 import inbox
 import pg
+import secrets_hidden
 import team
 
 EVERY = 60  # seconds between reads
@@ -42,6 +47,8 @@ NAG = 600  # seconds between messages about a server left running, and between c
 LATE = 600  # seconds a held message waits before it is counted: one waited 4h12m (2026-12-09)
 ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 RED = ("FAILURE", "ERROR")
+# A line a seat's CLI prints when its model does not answer (captured live: Antigravity through a CLI API proxy)
+MODEL_DOWN = re.compile(r"API error|\bError (?:429|5\d\d)\b|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE")
 
 WROTE = "... on Comment { body authorAssociation author { __typename login } }"
 WORDS = (
@@ -262,6 +269,28 @@ def ready(run: Path) -> set[str]:
         return set()
 
 
+def down(run: Path) -> None:
+    """Record each seat whose screen ends on a model error, once per change, and name a worker to the
+    orchestrator; record it again when it answers. A busy or missing pane is left as it is."""
+    roster = team.run_roster(run)
+    term = team.terminal(roster)
+    events = board.read_events(run)[0]
+    for agent in roster.agents:
+        if team.pane_state(term, agent) in ("busy", "missing"):
+            continue
+        seat, tail = agent.tab, team.nonblank(term.capture(agent.target, 60) or "")[-team.BUSY_TAIL :]
+        line = next((ln.strip() for ln in reversed(tail) if MODEL_DOWN.search(ln)), "")
+        was = [e["op"] for e in events if e["op"] in ("down", "up") and e.get("for_seat") == seat]
+        if line and was[-1:] != ["down"]:
+            record(run, "down", f"{seat}'s model keeps failing: {line}", for_seat=seat)
+            if agent.role != "orchestrator":
+                why = f"{seat}'s CLI ends on a model error and does no work: {line}."
+                do = "Reassign its ticket (board reassign) or restart the seat."
+                send(run, "orchestrator", secrets_hidden.hide(f"{why} {do}"))
+        elif not line and was[-1:] == ["down"]:
+            record(run, "up", f"{seat}'s model answers again", for_seat=seat)
+
+
 def counts(run: Path) -> str:
     """The orchestrator's line of counts, or "" when every count is zero."""
     events, seats = board.read_events(run)[0], board.roster(run)
@@ -325,6 +354,7 @@ def main(argv: list[str] | None = None) -> int:
                     if line:
                         send(run, "orchestrator", f"Minder counts: {line}.")
                     nagged = time.monotonic()
+                    down(run)
             except (board.BoardError, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
                 complain(str(e))
             if args.once:

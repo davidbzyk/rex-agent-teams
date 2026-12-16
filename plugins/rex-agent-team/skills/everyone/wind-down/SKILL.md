@@ -31,7 +31,8 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    `team send orchestrator "<reply>" --from <seat>`. Text in your own pane reaches nobody.
 
 Update `board handoff` at every stop and at PR open, not only at the end. Before saying nothing runs,
-check with `pgrep -fl -- '<your worktree path>|<ticket id>'`. On a lane every seat is the same user, so
+check with `pgrep -fl -- '<your worktree path>|<ticket id>'`. The one line whose command is this `pgrep` itself
+(its shell) is the check, not something left running. On a lane every seat is the same user, so
 `pgrep -u` lists them all.
 
 The handoff holds what you found and what is left, in words. A file in the run folder may hold more
