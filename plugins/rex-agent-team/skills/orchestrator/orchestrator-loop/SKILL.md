@@ -134,7 +134,7 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - A LOW or weak seat's ruling is numbered steps, each naming the file it changes.
 - Give spec paths as absolute paths.
 - A release trace, tracker read or other lookup that opens no PR gets `--class trace`.
-- Viewer privacy, permission pools, shared-reader visibility and races are `hard` class (XHIGH), whatever their size.
+- Viewer privacy, permission pools, shared-reader visibility and races are `hard` class, whatever their size.
 - Tickets that share code get `board add --needs` and merge in that order.
 - If `team assign` refuses, do not send the assignment text.
 - Read `team status` before `team assign`, and run `board add` and `team assign` as separate calls. Give the
@@ -193,8 +193,8 @@ as it is. The seat has ended its turn and waits for it.
 
 **The defect-class stop.** At the second finding of one class on a ticket (`board finding`), the board
 refuses `take` and `ready`, and the plugin's hook refuses a push, until you record
-`board ruling <ticket> redesign "<what changes>"`. Stop the patching, move the ticket to a XHIGH seat if
-it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is
+`board ruling <ticket> redesign "<what changes>"`. Stop the patching, move the ticket to a seat on the `hard` class's
+rung or above if it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is
 an automatic F, for the seat and for you. When a ticket's findings are inputs that a hand-written scan of text
 misses (another spelling of HCL, a shell launch line, an import), the first redesign ruling either uses a real
 parser the repo already has (`ast`, `shlex`, the tool's own JSON output) or narrows what the guard claims to

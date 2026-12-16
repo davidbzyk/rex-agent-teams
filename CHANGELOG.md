@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `hard` and `database` work need HIGH, not XHIGH (the team template's `team.toml`, `docs/tiering.md` and the skills), so Astra and the HIGH seats take it; `review` stays on XHIGH.
 - A lane records where its repo started (right after the pull) and where it ended (at `lane-done`, or at the save): GitHub's default-branch commit and the commit checked out. `lane-commits` prints both for the Pick-up-here issue, and the saved run's `run.json` keeps them as `commits`.
 - The roll call shows `./start.sh --help` before setup, keeps model credentials out of uv and uses complete proxy settings together.
 

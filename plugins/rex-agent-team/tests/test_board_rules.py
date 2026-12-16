@@ -18,6 +18,19 @@ import board
 
 PR_NEEDS, TELL = board.pr_needs, board.tell_orchestrator  # conftest.py stands in for them
 
+def test_the_templates_hard_and_database_work_is_high_seats_and_not_medium_ones(run, capsys):
+    template = Path(board.__file__).resolve().parents[1] / "templates/team-run/team.toml"
+    (run / "team.toml").write_text(template.read_text())
+    (run / "lineup.json").write_text(json.dumps(LINEUP | {"rungs": {"XHIGH": [], "HIGH": ["opus"], "MEDIUM": ["sonnet"], "LOW": ["haiku"]}}))
+    for cls in ("hard", "database"):
+        assert b(run, "add", f"{cls} work", "--class", cls, "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent2") == 1
+    assert "T1 is hard work, rung HIGH; agent2 is on MEDIUM" in capsys.readouterr().err
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
+    assert b(run, "take", "T2", "--seat", "agent1") == 0
+
+
 ROSTER = {
     "run": "t",
     "transport": "cmux",
