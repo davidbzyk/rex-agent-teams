@@ -54,6 +54,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
    An ask for a login or a command on the user's machine names the host, the exact command ready to paste,
    what it unblocks, and, from a cloud lane or a server, that the lane cannot reach the Mac.
+   Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
+   asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
+   user's words on the ticket as they came.
 3. **The minder's line.** Free seats, idle seats with nothing on the board at their rung, quiet tickets and held messages, when any count is above zero. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
@@ -136,7 +139,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
   diff. Approve, and the seat opens the PR. Read a Stop 2 diff one file at a time
   (`git -C <worktree> diff origin/main... -- <file>`), each read short enough that your CLI does not truncate
-  it. A 'truncated output' warning means that part is unread.
+  it. A 'truncated output' warning means that part is unread. Save each file's diff to `$HOME/.cache/<ID>/<n>.diff`
+  and read it with `sed -n` in slices of at most 200 lines. Name the line ranges you read in the approval ('read
+  1-200, 201-388 of 388'). 'In full' or 'uncut' is written only when those ranges cover every line. A review
+  receipt is read whole the same way, never as one field printed by a one-liner.
 
 A Stop 1 approval never says push. Approve Stop 2 only after reading the code diff in the seat's worktree and
 checking every 'invalid' local verdict against every site it names, never from the seat's summary. One ruling per
@@ -145,9 +151,13 @@ stop; a changed ruling says it replaces the last one.
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it.
 
-At a second `board ruling <id> redesign` on one PR, block it `--human` with the rounds and hours so far and
-two options, with your recommendation: (a) narrow the PR, naming the part that moves to its own ticket, or
-(b) go on.
+At a second `board ruling <id> redesign` on one PR, narrow it yourself. Keep in the PR the files with no open
+finding that work without the rest; a file that needs a part that moves (a migration its code reads) moves with it.
+`board add` the rest as its own ticket (`--needs` the PR's ticket) and
+`board note <id> "decided: narrowed after the second redesign; <part> moved to <new id>"`. Tell the user in your
+next summary, with the rounds and hours so far, that they can say 'go on' to put it back. Block it `--human` only
+when the moved part is something the user asked for by name in this PR. The moved part leaves with its findings, so
+nothing merges with one open: it is no follow-up PR for leftover findings.
 
 ## Review rounds
 
@@ -172,7 +182,10 @@ as it is. The seat has ended its turn and waits for it.
 refuses `take` and `ready`, and the plugin's hook refuses a push, until you record
 `board ruling <ticket> redesign "<what changes>"`. Stop the patching, move the ticket to a XHIGH seat if
 it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is
-an automatic F, for the seat and for you.
+an automatic F, for the seat and for you. When a ticket's findings are inputs that a hand-written scan of text
+misses (another spelling of HCL, a shell launch line, an import), the first redesign ruling either uses a real
+parser the repo already has (`ast`, `shlex`, the tool's own JSON output) or narrows what the guard claims to
+cover. It never adds more cases to the scan.
 
 ## Merging
 
@@ -192,7 +205,9 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
    the approval; a transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
-   tested at its head first.
+   tested at its head first. A merge GitHub refuses for a branch rule is not retried with `--admin`. Before you
+   recommend a branch rule (required approving reviews, required reviewers), name the seat or bot that can satisfy
+   it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
 5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). QA
    waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on

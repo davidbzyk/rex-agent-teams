@@ -12,6 +12,9 @@ minutes it tells the orchestrator about a server a seat left running, until it i
 one line of counts when any is above zero: free seats while the board holds a ticket they may take,
 taken tickets gone quiet, and messages held over ten minutes. The orchestrator otherwise learns a
 seat is free only from a message, and those were lost (2026-12-09: 2h27m with no assignment).
+Every ten minutes it also records a seat whose screen ends on a model API error, and names a worker to
+the orchestrator: such a seat does no work and only looked quiet (2026-12-15: a worker seat dead 45
+minutes, the orchestrator 62).
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`reviewed`,
 `words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
 another run's.
@@ -23,6 +26,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -35,6 +39,8 @@ import board
 import holds
 import inbox
 import pg
+import secrets_hidden
+import store
 import team
 
 EVERY = 60  # seconds between reads
@@ -42,6 +48,10 @@ NAG = 600  # seconds between messages about a server left running, and between c
 LATE = 600  # seconds a held message waits before it is counted: one waited 4h12m (2026-12-09)
 ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 RED = ("FAILURE", "ERROR")
+# The line a seat's CLI ends its turn on when its model does not answer (captured live: Antigravity through a CLI
+# API proxy, "API error (attempt 8): Error 503 Service Unavailable: auth_unavailable"). It starts the line: a reply
+# that mentions an API error is no such line.
+MODEL_DOWN = re.compile(r"^\W*(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE)\b")
 
 WROTE = "... on Comment { body authorAssociation author { __typename login } }"
 WORDS = (
@@ -262,6 +272,33 @@ def ready(run: Path) -> set[str]:
         return set()
 
 
+def down(run: Path) -> None:
+    """Record each seat whose last turn ended on a model error, once per change, and name a worker to
+    the orchestrator; record it again when it answers. A busy pane, or one whose screen cannot be read,
+    is left as it is."""
+    roster = team.run_roster(run)
+    term = team.terminal(roster)
+    mine = store.store_for(run).run_id  # a team's Postgres holds every run's events
+    events = [e for e in board.read_events(run)[0] if e["op"] in ("down", "up") and board.ours(e, mine)]
+    for agent in roster.agents:
+        if team.pane_state(term, agent) in ("busy", "missing"):
+            continue
+        said = team.last_said(term, agent)
+        if said is None:
+            continue
+        seat, line = agent.tab, said if MODEL_DOWN.search(said) else ""
+        was = [e["op"] for e in events if e.get("for_seat") == seat]
+        if line and was[-1:] != ["down"]:
+            if agent.role != "orchestrator":
+                why = f"{seat}'s CLI ends on a model error and does no work: {line}."
+                do = "Reassign its ticket (board reassign) or restart the seat."
+                if not send(run, "orchestrator", secrets_hidden.hide(f"{why} {do}")):
+                    continue  # not recorded, so the next pass tells it again
+            record(run, "down", f"{seat}'s model keeps failing: {line}", for_seat=seat)
+        elif not line and was[-1:] == ["down"]:
+            record(run, "up", f"{seat}'s model answers again", for_seat=seat)
+
+
 def counts(run: Path) -> str:
     """The orchestrator's line of counts, or "" when every count is zero."""
     events, seats = board.read_events(run)[0], board.roster(run)
@@ -316,10 +353,13 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 if board.live_reading(run)[1]:
                     break
+                due = time.monotonic() - nagged >= NAG
+                if due:  # before a message wakes a seat: one whose model fails is busy again while it retries
+                    down(run)
                 tell(run)
                 deliver(run)
                 wake(run)
-                if time.monotonic() - nagged >= NAG:
+                if due:
                     nag(run)
                     line = counts(run)
                     if line:

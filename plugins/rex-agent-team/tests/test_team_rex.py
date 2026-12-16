@@ -14,8 +14,10 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import board  # noqa: E402
 import inbox  # noqa: E402
 import minder  # noqa: E402
+import store  # noqa: E402
 import team as ht  # noqa: E402
 
 # Records every call to calls.jsonl. capture serves screens/<block>.txt (exit 1 for blocks in
@@ -402,6 +404,134 @@ def test_the_minder_leaves_a_busy_or_drafting_seat_to_its_hooks(env):
     minder.wake(env.run)
     assert typed(env) == []
     assert {m["state"] for s in ("codex1", "agy1") for m in inbox.listing(env.run, s)} == {"queued"}
+
+
+# what an Antigravity seat showed on a run whose proxy had lost its sign-in (2026-12-15), over its input box
+FAILED = "API error (attempt 8): Error 503 Service Unavailable: auth_unavailable: no auth available"
+DOWN = f"earlier output\n{FAILED}\n" + AGY_PROMPT
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    out = []
+    monkeypatch.setattr(minder, "send", lambda run, seat, text, by="minder": out.append((seat, text)) or True)
+    return out
+
+
+def downs(env):
+    return [(e["op"], e["for_seat"], e["text"]) for e in board.read_events(env.run)[0] if e["op"] in ("down", "up")]
+
+
+@pytest.fixture
+def agy(env):
+    with_agy(env)
+
+
+def agy_screen(env, text):
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(text)
+
+
+def test_the_minder_records_a_seat_whose_model_keeps_failing_once_and_names_it_to_the_orchestrator(env, agy, sent):
+    agy_screen(env, DOWN)
+    minder.down(env.run)
+    minder.down(env.run)
+    assert downs(env) == [("down", "agy1", "agy1's model keeps failing: " + FAILED)]
+    [(to, text)] = sent
+    assert to == "orchestrator" and "agy1's CLI ends on a model error" in text and "board reassign" in text
+
+
+def test_a_grok_seat_whose_turn_ends_on_a_model_error_inside_its_boxed_prompt_is_down(env, sent):
+    agents = {**ROSTER["agents"], "grok1": {"tab_title": "grok1", "block": "block:0000-grok1", "command": "grok"}}
+    (env.run / "agents.json").write_text(json.dumps({**ROSTER, "agents": agents}))
+    rule = "─" * 40  # grok's prompt box, as captured live
+    box = f"  ╭{rule}╮\n  │ ❯     │\n  ╰{rule} Grok 4.7 (high) · always-approve ─╯\n"
+    (env.state / "screens" / "block:0000-grok1.txt").write_text(f"{FAILED}\n{box}")
+    minder.down(env.run)
+    assert downs(env) == [("down", "grok1", "grok1's model keeps failing: " + FAILED)]
+
+
+def test_the_minder_leaves_a_busy_seat_with_a_model_error_on_screen(env, sent):
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(FAILED + "\n" + CODEX_BUSY)  # it is trying again
+    minder.down(env.run)
+    assert downs(env) == [] and sent == []
+
+
+def test_the_minder_records_a_seat_whose_model_answers_again(env, agy, sent):
+    agy_screen(env, DOWN)
+    minder.down(env.run)
+    agy_screen(env, "fine\n" + AGY_PROMPT)
+    minder.down(env.run)
+    minder.down(env.run)
+    assert [(op, seat) for op, seat, _ in downs(env)] == [("down", "agy1"), ("up", "agy1")]
+
+
+def test_a_short_answer_after_the_error_is_a_seat_that_answers_again(env, agy, sent):
+    agy_screen(env, DOWN)
+    minder.down(env.run)
+    agy_screen(env, f"{FAILED}\n> go on\ndone\n" + AGY_PROMPT)  # the error is still on screen, above its next turn
+    minder.down(env.run)
+    assert [(op, seat) for op, seat, _ in downs(env)] == [("down", "agy1"), ("up", "agy1")]
+
+
+def test_a_seat_whose_answer_mentions_an_api_error_is_not_down(env, agy, sent):
+    agy_screen(env, "Fixed the API error handling; Error 503 now retries. All tests pass.\n" + AGY_PROMPT)
+    minder.down(env.run)
+    assert downs(env) == [] and sent == []
+
+
+def test_a_seat_the_orchestrator_was_not_told_of_is_told_at_the_next_pass(env, agy, monkeypatch):
+    went = iter([False, True])
+    tries = []
+    monkeypatch.setattr(minder, "send", lambda run, seat, text, by="minder": tries.append(seat) or next(went))
+    agy_screen(env, DOWN)
+    minder.down(env.run)  # the orchestrator's prompt was open, so team send refused it
+    assert downs(env) == []
+    minder.down(env.run)
+    assert tries == ["orchestrator", "orchestrator"] and [op for op, *_ in downs(env)] == ["down"]
+
+
+def test_a_screen_that_cannot_be_read_is_no_answer(env, agy, sent, monkeypatch):
+    agy_screen(env, DOWN)
+    minder.down(env.run)
+    monkeypatch.setattr(ht, "pane_state", lambda term, agent: "idle")
+    monkeypatch.setattr(ht.Rex, "capture", lambda self, target, lines: None)
+    minder.down(env.run)
+    assert [op for op, *_ in downs(env)] == ["down"]
+
+
+def test_a_down_seat_of_an_earlier_run_does_not_hide_this_runs(env, agy, sent, monkeypatch):
+    old = board.event("minder", "down", board.NO_TICKET, text="agy1's model keeps failing: old", for_seat="agy1")
+    board.change(env.run, lambda _: [{**old, "run_id": "run-1"}])
+    monkeypatch.setattr(store.FileStore, "run_id", "run-2")  # as a team's Postgres reads back every run's events
+    agy_screen(env, DOWN)
+    minder.down(env.run)
+    assert sent and [op for op, seat, _ in downs(env) if seat == "agy1"] == ["down", "down"]
+
+
+def test_the_orchestrators_failing_model_is_recorded_and_not_sent_to_itself(env, sent):
+    (env.state / "screens" / f"{B['orch']}.txt").write_text(f"{FAILED}\n> \n  ? for shortcuts\n")
+    minder.down(env.run)
+    assert [(op, seat) for op, seat, _ in downs(env)] == [("down", "orchestrator")]
+    assert sent == []
+
+
+def test_a_secret_on_a_failing_seats_screen_is_hidden_on_the_board_and_in_the_message(env, agy, sent):
+    agy_screen(env, f"API error: Error 502 key {KEY_LIKE}\n" + AGY_PROMPT)
+    minder.down(env.run)
+    [(_, _, text)] = downs(env)
+    [(_, said)] = sent
+    assert KEY_LIKE not in text + said and "[secret hidden]" in text and "[secret hidden]" in said
+
+
+def test_the_minder_reads_failing_models_before_it_wakes_any_seat(env, monkeypatch):
+    did = []
+    for step in ("down", "tell", "deliver", "wake", "nag"):
+        monkeypatch.setattr(minder, step, lambda run, step=step: did.append(step))
+    monkeypatch.setattr(minder, "counts", lambda run: "")
+    monkeypatch.setattr(minder, "NAG", 0)
+    monkeypatch.setattr(minder.board, "live_reading", lambda run: (None, False))
+    assert minder.main(["--run", str(env.run), "--once"]) == 0
+    assert did == ["down", "tell", "deliver", "wake", "nag"]
 
 
 @pytest.mark.parametrize("order", ORDERS)

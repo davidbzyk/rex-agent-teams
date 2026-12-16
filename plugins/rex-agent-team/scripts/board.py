@@ -274,6 +274,8 @@ OP_TEXT = {
     "unready": "no longer ready",
     "clear": "clear on GitHub",
     "pinged": "orchestrator told a PR is clear",
+    "down": "a seat's model keeps failing",
+    "up": "a seat's model answers again",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 

@@ -224,6 +224,8 @@ PROMPT_ROWS = {
     "cursor-agent": re.compile(r"^\s*│?\s*[❯→]\s?(.*?)\s*│?$"),
 }
 RULE = re.compile(r"^─{3,}$")
+# A rule, or the top of an input box drawn round the prompt (grok's `╭───╮`, captured live).
+BORDER = re.compile(r"^[╭┌]?─{3,}[╮┐]?$")
 # Text an empty prompt shows (captured live), which is no draft.
 NO_DRAFT = {
     "claude": re.compile(r'^Try "'),
@@ -926,6 +928,26 @@ def draft(term: Tmux | Cmux | Rex, agent: Agent) -> bool:
             hint = NO_DRAFT.get(harness)
             return bool(text) and not (hint and hint.match(text))
     return False
+
+
+def last_said(term: Tmux | Cmux | Rex, agent: Agent) -> str | None:
+    """The last line a seat's CLI printed above its input box (its own lines left out): what its turn
+    ended on. None when its screen cannot be read or shows no input box."""
+    text = term.capture(agent.target, 60)
+    if text is None:
+        return None
+    harness = "cursor-agent" if agent.harness == "grok" else agent.harness
+    screen = nonblank(text)
+    if harness == "pi":  # its box is between its last two rules
+        rules = [i for i, ln in enumerate(screen) if RULE.match(ln.strip())]
+        box = rules[-2] if len(rules) >= 2 else None
+    else:
+        row = PROMPT_ROWS.get(harness, PROMPT_ROW)
+        box = next((i for i in reversed(range(len(screen))) if row.match(screen[i])), None)
+    if box is None:
+        return None
+    above = [ln.strip() for ln in screen[:box] if not BORDER.match(ln.strip())]
+    return above[-1] if above else ""
 
 
 def pane_state(tmux: Tmux | Cmux | Rex, agent: Agent) -> str:

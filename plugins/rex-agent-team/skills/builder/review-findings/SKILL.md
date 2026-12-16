@@ -23,7 +23,9 @@ patch opened the edge the next round found. This is the way a round goes instead
 3. **Record its defect class,** every valid finding, the local review's too. `board finding <id>` lists
    the classes this run has used, your ticket's first. Ask "same cause?": if one is, record it by its
    number (`board finding <id> <n>`); if none is, add one with
-   `board finding <id> "<class>" --new "<why it's different>"`.
+   `board finding <id> "<class>" --new "<why it's different>"`. A finding of the same kind on the same file or
+   part is the same class, whatever its wording: another thing a doc leaves out, another spelling the same scan
+   misses. Use `--new` only when its cause is different, not only the line its patch would change.
 4. **At the second finding of one class, stop.** The class is a symptom of a wrong design. The board
    refuses more patches; send the orchestrator a redesign plan instead, and the redesign lands in
    this PR after its ruling.

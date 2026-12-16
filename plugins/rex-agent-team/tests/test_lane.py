@@ -11,6 +11,7 @@ import signal
 import subprocess
 import tarfile
 import time
+import uuid
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -316,6 +317,86 @@ def test_a_poke_that_finds_no_orchestrator_says_so(tmp_path):
 def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
     out, *_ = quiet_lane(tmp_path, 3)
     assert "x says it is finished" in out  # though saving it fails here
+
+
+def follow_downs(tmp_path, *since):
+    """./lane follow over a fake record holding two down rows, one copied in 2000 and one in 2999; what it told."""
+    lane_in(tmp_path)
+    told, sbx_calls = tmp_path / "told", tmp_path / "sbx_calls"
+    (tmp_path / "downs").write_text(
+        "2000-01-01 00:00:00+00\tagent7's model keeps failing: old\n"
+        '2999-01-01 00:00:00+00\torchestrator\'s model keeps failing: "API error" Error 503 \\ auth_unavailable\n'
+    )
+    subprocess.run(
+        [tmp_path / "lane", "follow", "x", "sbx_1", *since], check=True, capture_output=True,
+        env=fake(
+            tmp_path,
+            sbx=f"""printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 4)) && echo '[]' || echo '[{{"id": "sbx_1", "status": "running"}}]'""",
+            ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n"',
+            # as Postgres would answer: the rows copied after :since
+            psql=f"""q=$(cat); for a in "$@"; do [[ $a != since=* ]] || since=${{a#since=}}; done; [[ $q != *max\\(copied\\)* ]] || echo 1
+                [[ $q != *"'minder'"*"'down'"*"copied > :'since'"* ]] || while IFS=$'\\t' read -r at text; do
+                    [[ $at > $since ]] && printf '%s\\t%s\\n' "$at" "$text"; done < {tmp_path}/downs; true""",
+            osascript=f'echo "$2" >> {told}', rex="", pkill="", sleep="", createdb="",
+        ),
+    )  # fmt: skip
+    return [ln for ln in told.read_text().splitlines() if "model keeps failing" in ln]
+
+
+def test_a_seat_whose_model_is_down_is_told_once_and_only_from_after_follow_started(tmp_path):
+    [down] = follow_downs(tmp_path)
+    assert "x: orchestrator's model keeps failing: API error Error 503  auth_unavailable. Sign that CLI in again" in down
+
+
+def test_follow_tells_the_down_rows_copied_after_the_time_it_is_given(tmp_path):
+    old, new = follow_downs(tmp_path, "1999-01-01 00:00:00+00")
+    assert "agent7's model keeps failing: old" in old and "orchestrator's model keeps failing" in new
+
+
+def test_sync_has_follow_tell_the_down_rows_its_first_copy_brings(tmp_path):
+    lane_in(tmp_path)
+    started, copied = tmp_path / "started", tmp_path / "copied"
+    env = fake(
+        tmp_path,
+        sbx="""echo '[{"name": "x", "id": "sbx_1"}]'""",
+        ssh="cat >/dev/null",
+        psql=f"""cat >/dev/null; for a in "$@"; do [[ $a != *mac.sql ]] || date -u '+%F %T+00' > {copied}; done; true""",
+        pgrep="exit 1", nohup=f'printf "%s\\n" "$@" > {started}', createdb="",
+        # a clock that moves on a second at each reading
+        date=f"""n=$(( $(cat {tmp_path}/clock 2>/dev/null || echo 0) + 1 )); echo $n > {tmp_path}/clock; printf '2000-01-01 00:00:%02d+00\\n' $n""",
+    )  # fmt: skip
+    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
+    for _ in range(100):  # sync starts follow in the background
+        if started.exists() and started.read_text().endswith("\n"):
+            break
+        time.sleep(0.05)
+    *_, follow, lane, vm, since = started.read_text().splitlines()
+    assert (follow, lane, vm) == ("follow", "x", "sbx_1") and since < copied.read_text().strip()
+
+
+def test_follow_tells_only_this_runs_seats_that_are_still_down(tmp_path, pg_cluster):
+    """A lane of a used name carries the last one's events; a seat that answered again is no news."""
+    def sql(dsn, text):
+        return subprocess.run(["psql", "-XqAt", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-d", dsn, "-c", text],
+                              check=True, capture_output=True, text=True).stdout.strip()  # fmt: skip
+
+    name = "mac" + uuid.uuid4().hex[:12]
+    sql(pg_cluster, f"create database {name}")
+    mac = pg_cluster.replace("/postgres?", f"/{name}?")
+    subprocess.run(["psql", "-Xq", "-d", mac, "-f", HERE / "sync/setup.sql"], check=True, capture_output=True)
+    runs = [("run-1", "2026-12-14T10:00:00+00:00"), ("run-2", "2026-12-15T10:00:00+00:00")]
+    downs = [(1, "run-1", "down", "agent3"), (2, "run-2", "down", "agent4"), (3, "run-2", "down", "agent5"), (4, "run-2", "up", "agent5")]
+    rows = [("runs", run, {"id": run, "started": at}) for run, at in runs] + [
+        ("events", str(n), {"n": n, "run_id": run, "body": {"by": "minder", "op": op, "for_seat": seat, "text": f"{seat} {op}"}})
+        for n, run, op, seat in downs
+    ]
+    for tbl, key, row in rows:
+        sql(mac, f"insert into record (vm, tbl, key, row) values ('sbx_1', '{tbl}', '{key}', '{json.dumps(row)}')")
+    told = subprocess.run(
+        ["psql", "-XqAt", "-F", "\t", "-v", "vm=sbx_1", "-v", "since=2000-01-01 00:00:00+00", "-d", mac],
+        stdin=(HERE / "sync/downs.sql").open(), check=True, capture_output=True, text=True,
+    ).stdout  # fmt: skip
+    assert [ln.split("\t")[1] for ln in told.splitlines()] == ["agent4 down"]
 
 
 def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tmp_path):
