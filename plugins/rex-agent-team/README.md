@@ -15,6 +15,8 @@ One more team, Alert Triage, is the issue-lanes engine with its own lineup (`lau
 
 The deeper setup pages are [docs/mac.md](docs/mac.md), [docs/server.md](docs/server.md) and [cloud lanes](docker-sandbox-environments/README.md).
 
+The [application architecture guide](../../docs/architecture.md#explore-the-application) links the interactive diagram, runtime map and shared Python dependency explorer.
+
 ## How it works
 
 1. **A launcher starts the seats.** It reads a lineup (which seats, which session, where the record lives) and a roster (which model and command each seat runs). It types each seat's start line and nothing else. Run again, it starts only the seats that are missing and leaves running ones alone, so the same command also brings a team back.

@@ -1,0 +1,2100 @@
+{
+  "plugin": "rex-agent-team@0.11.0",
+  "companion": "rex-issue-lanes@0.5.1",
+  "repository": {
+    "url": "https://github.com/standard-envs/rex-agent-teams.git",
+    "revision": "b66696339e0ea2f8d09540ab5f25fb9cf4dfc2a3"
+  },
+  "brief": "Map the application architecture for Trace to Skill import.",
+  "evidence": "Application source and configuration only. No session or trial data. Seat commands are templates for fresh runs, one trusted directory and no extra plugins. Replace placeholders before use. Launch commands are relative to the main plugin except for cloud. This is a proposed import reference, not an executable manifest.",
+  "setups": [
+    {
+      "id": "mac",
+      "command": "launch/mac <repo>",
+      "host": "Mac, one tab with panes",
+      "lineup": "plugins/rex-agent-team/lineups/mac.json",
+      "board_port": 8897,
+      "seat_count": 11,
+      "source": [
+        "plugins/rex-agent-team/launch/mac:9-28",
+        "plugins/rex-agent-team/scripts/orchestra.py:1200-1229",
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82"
+      ]
+    },
+    {
+      "id": "mac-b",
+      "command": "AGENT_TEAM_MAC_LINEUP=<plugin>/lineups/mac-b.json launch/mac <repo>",
+      "host": "Second Mac team, separate database",
+      "lineup": "plugins/rex-agent-team/lineups/mac-b.json",
+      "board_port": 8895,
+      "seat_count": 11,
+      "source": [
+        "README.md:102-104",
+        "plugins/rex-agent-team/launch/mac:9-28",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82"
+      ]
+    },
+    {
+      "id": "server",
+      "command": "launch/server <repo>",
+      "host": "Linux host, one window per seat. launch/server-from-mac uses SSH.",
+      "lineup": "plugins/rex-agent-team/lineups/server.json",
+      "board_port": 8897,
+      "seat_count": 11,
+      "source": [
+        "plugins/rex-agent-team/launch/server:34-43",
+        "plugins/rex-agent-team/server/rex-server-orchestra:145-151",
+        "plugins/rex-agent-team/server/rex-start-agents:339-359",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82"
+      ]
+    },
+    {
+      "id": "server-b",
+      "command": "AGENT_TEAM_SERVER_LINEUP=<plugin>/lineups/server-b.json launch/server <repo>",
+      "host": "Second Linux team",
+      "lineup": "plugins/rex-agent-team/lineups/server-b.json",
+      "board_port": 8896,
+      "seat_count": 11,
+      "source": [
+        "README.md:114-118",
+        "plugins/rex-agent-team/server/rex-start-agents:178-190",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82"
+      ]
+    },
+    {
+      "id": "issues",
+      "command": "launch/lanes --dir <repo>",
+      "host": "Mac, one issue per worker plus a watch seat. Workers stop at reviewed PRs.",
+      "lineup": "plugins/rex-issue-lanes/lineups/lanes.json",
+      "board_port": "derived from lane name",
+      "seat_count": 12,
+      "source": [
+        "plugins/rex-agent-team/launch/lanes:16-23",
+        "plugins/rex-issue-lanes/scripts/lanes_up.py:505-519",
+        "plugins/rex-issue-lanes/README.md:3-5",
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82"
+      ]
+    },
+    {
+      "id": "triage",
+      "command": "launch/alert-triage --dir <repo>",
+      "host": "Mac, issue launcher with inline seats and a triage brief",
+      "lineup": "plugins/rex-agent-team/lineups/alert-triage.json",
+      "board_port": 8898,
+      "seat_count": 9,
+      "source": [
+        "plugins/rex-agent-team/launch/alert-triage:1-11",
+        "plugins/rex-issue-lanes/scripts/lanes_up.py:420-434",
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81"
+      ]
+    },
+    {
+      "id": "cloud",
+      "command": "./lane up <lane> <owner/repo>",
+      "host": "Docker cloud VM, Mac controller. Run from docker-sandbox-environments.",
+      "lineup": "plugins/rex-agent-team/docker-sandbox-environments/lane.json",
+      "board_port": "derived from lane name",
+      "seat_count": 11,
+      "source": [
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:405-431",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:439-448",
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-start:74-102",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane.json:1-15",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/docker-sandbox-environments/README.md:19-20"
+      ]
+    }
+  ],
+  "seats": [
+    {
+      "seat": "orchestrator",
+      "role": "orchestrator",
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "reasoning": "high",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "issues",
+        "triage",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-opus-5-5 --effort high",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=orchestrator TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-opus-5-5 --effort high --name <run-id>-orchestrator",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18",
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81"
+      ]
+    },
+    {
+      "seat": "agent1",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-opus-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent1 TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-opus-5-5 --effort xhigh --name <run-id>-agent1",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent2",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-sonnet-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-sonnet-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent2 TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-sonnet-5-5 --effort xhigh --name <run-id>-agent2",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent3",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-haiku-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-haiku-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent3 TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-haiku-5-5 --effort xhigh --name <run-id>-agent3",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent4",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.3-astra -c 'model_reasoning_effort=\"high\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent4 TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.3-astra -c 'model_reasoning_effort=\"high\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent5",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "xhigh",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.1-terra -c 'model_reasoning_effort=\"xhigh\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent5 TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.1-terra -c 'model_reasoning_effort=\"xhigh\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent6",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "xhigh",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6-luna -c 'model_reasoning_effort=\"xhigh\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent6 TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6-luna -c 'model_reasoning_effort=\"xhigh\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent7",
+      "role": "agent",
+      "cli": "agy",
+      "model": "gemini-4-hydrogen-high",
+      "reasoning": "high",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "agy --dangerously-skip-permissions --model gemini-4-hydrogen-high",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent7 TEAM_RUN=<run-dir>; agy --settings '{\"trustedWorkspaces\": [\"<repo>\", \"<plugin>/hooks/antigravity\"]}' --dangerously-skip-permissions --model gemini-4-hydrogen-high --add-dir <plugin>/hooks/antigravity",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent8",
+      "role": "agent",
+      "cli": "cursor-agent",
+      "model": "grok-4.7-high",
+      "reasoning": "high",
+      "setups": [
+        "mac",
+        "mac-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model grok-4.7-high",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent8 TEAM_RUN=<run-dir>; cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model grok-4.7-high",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16"
+      ]
+    },
+    {
+      "seat": "agent9",
+      "role": "agent",
+      "cli": "agy",
+      "model": "gemini-4-neon-xhigh",
+      "reasoning": "xhigh",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "agy --dangerously-skip-permissions --model gemini-4-neon-xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent9 TEAM_RUN=<run-dir>; agy --settings '{\"trustedWorkspaces\": [\"<repo>\", \"<plugin>/hooks/antigravity\"]}' --dangerously-skip-permissions --model gemini-4-neon-xhigh --add-dir <plugin>/hooks/antigravity",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent10",
+      "role": "agent",
+      "cli": "pi",
+      "model": "deepseek-flash",
+      "reasoning": "max",
+      "setups": [
+        "mac",
+        "mac-b",
+        "server",
+        "server-b",
+        "cloud"
+      ],
+      "cwd": "<repo>",
+      "base_command": "pi --model deepseek/deepseek-flash --thinking max",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent10 TEAM_RUN=<run-dir>; pi -e <plugin>/hooks/pi.ts --approve --model deepseek/deepseek-flash --thinking max",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/mac.json:1-16",
+        "plugins/rex-agent-team/lineups/mac-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/mac-b.json:1-16",
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "agent8",
+      "role": "agent",
+      "cli": "cursor-agent",
+      "model": "grok-4.7-high",
+      "reasoning": "high",
+      "setups": [
+        "server",
+        "server-b"
+      ],
+      "cwd": "<repo>",
+      "base_command": "cursor-agent --yolo --trust --approve-mcps --model grok-4.7-high",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=agent8 TEAM_RUN=<run-dir>; cursor-agent --yolo --trust --approve-mcps --model grok-4.7-high",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/server.json:1-16",
+        "plugins/rex-agent-team/lineups/server-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106",
+        "plugins/rex-agent-team/lineups/server-b.json:1-18"
+      ]
+    },
+    {
+      "seat": "lane1",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-opus-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane1 TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-opus-5-5 --effort xhigh --name <run-id>-lane1",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane2",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-sonnet-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-sonnet-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane2 TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-sonnet-5-5 --effort xhigh --name <run-id>-lane2",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane3",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-haiku-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-haiku-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane3 TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-haiku-5-5 --effort xhigh --name <run-id>-lane3",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane4",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.3-astra -c 'model_reasoning_effort=\"high\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane4 TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.3-astra -c 'model_reasoning_effort=\"high\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane5",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "xhigh",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.1-terra -c 'model_reasoning_effort=\"xhigh\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane5 TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.1-terra -c 'model_reasoning_effort=\"xhigh\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane6",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "xhigh",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6-luna -c 'model_reasoning_effort=\"xhigh\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane6 TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6-luna -c 'model_reasoning_effort=\"xhigh\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane7",
+      "role": "agent",
+      "cli": "agy",
+      "model": "gemini-4-hydrogen-high",
+      "reasoning": "high",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "agy --dangerously-skip-permissions --model gemini-4-hydrogen-high",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane7 TEAM_RUN=<run-dir>; agy --settings '{\"trustedWorkspaces\": [\"<repo>\", \"<plugin>/hooks/antigravity\"]}' --dangerously-skip-permissions --model gemini-4-hydrogen-high --add-dir <plugin>/hooks/antigravity",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane8",
+      "role": "agent",
+      "cli": "cursor-agent",
+      "model": "grok-4.7-high",
+      "reasoning": "high",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model grok-4.7-high",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane8 TEAM_RUN=<run-dir>; cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model grok-4.7-high",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane9",
+      "role": "agent",
+      "cli": "agy",
+      "model": "gemini-4-neon-xhigh",
+      "reasoning": "xhigh",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "agy --dangerously-skip-permissions --model gemini-4-neon-xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane9 TEAM_RUN=<run-dir>; agy --settings '{\"trustedWorkspaces\": [\"<repo>\", \"<plugin>/hooks/antigravity\"]}' --dangerously-skip-permissions --model gemini-4-neon-xhigh --add-dir <plugin>/hooks/antigravity",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "lane10",
+      "role": "agent",
+      "cli": "pi",
+      "model": "deepseek-flash",
+      "reasoning": "max",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "pi --model deepseek/deepseek-flash --thinking max",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=lane10 TEAM_RUN=<run-dir>; pi -e <plugin>/hooks/pi.ts --approve --model deepseek/deepseek-flash --thinking max",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "watch",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-haiku-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "issues"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-haiku-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=watch TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-haiku-5-5 --effort xhigh --name <run-id>-watch",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-issue-lanes/lineups/lanes.json:1-21",
+        "plugins/rex-issue-lanes/lineups/lanes-roster.json:1-82",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "opus",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "triage"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-opus-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=opus TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-opus-5-5 --effort xhigh --name <run-id>-opus",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "sonnet",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-sonnet-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "triage"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-sonnet-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=sonnet TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-sonnet-5-5 --effort xhigh --name <run-id>-sonnet",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "haiku",
+      "role": "agent",
+      "cli": "claude",
+      "model": "claude-haiku-5-5",
+      "reasoning": "xhigh",
+      "setups": [
+        "triage"
+      ],
+      "cwd": "<repo>",
+      "base_command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-haiku-5-5 --effort xhigh",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=haiku TEAM_RUN=<run-dir>; claude --plugin-dir <plugin> --dangerously-skip-permissions --disallowedTools Agent,Workflow --model claude-haiku-5-5 --effort xhigh --name <run-id>-haiku",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "astra",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "setups": [
+        "triage"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.3-astra -c 'model_reasoning_effort=\"high\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=astra TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.3-astra -c 'model_reasoning_effort=\"high\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "terra",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "high",
+      "setups": [
+        "triage"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.1-terra -c 'model_reasoning_effort=\"high\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=terra TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6.1-terra -c 'model_reasoning_effort=\"high\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "luna",
+      "role": "agent",
+      "cli": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "setups": [
+        "triage"
+      ],
+      "cwd": "<repo>",
+      "base_command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6-luna -c 'model_reasoning_effort=\"high\"'",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=luna TEAM_RUN=<run-dir>; <plugin>/hooks/codex codex --dangerously-bypass-hook-trust -c 'projects={\"<repo>\"={trust_level=\"trusted\"}}' --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model gpt-6-luna -c 'model_reasoning_effort=\"high\"'",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "deepseek",
+      "role": "agent",
+      "cli": "pi",
+      "model": "deepseek-flash",
+      "reasoning": "max",
+      "setups": [
+        "triage"
+      ],
+      "cwd": "<repo>",
+      "base_command": "pi --model deepseek/deepseek-flash --thinking max",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=deepseek TEAM_RUN=<run-dir>; pi -e <plugin>/hooks/pi.ts --approve --model deepseek/deepseek-flash --thinking max",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    },
+    {
+      "seat": "grok",
+      "role": "agent",
+      "cli": "cursor-agent",
+      "model": "grok-4.7-high",
+      "reasoning": "high",
+      "setups": [
+        "triage"
+      ],
+      "cwd": "<repo>",
+      "base_command": "cursor-agent --yolo --trust --approve-mcps --model grok-4.7-high",
+      "command": "export TEAM_TRANSPORT=rex TEAM_SEAT=grok TEAM_RUN=<run-dir>; cursor-agent --yolo --trust --approve-mcps --model grok-4.7-high",
+      "env": [
+        "TEAM_SEAT",
+        "TEAM_RUN",
+        "TEAM_TRANSPORT"
+      ],
+      "source": [
+        "plugins/rex-agent-team/lineups/alert-triage.json:1-81",
+        "plugins/rex-agent-team/scripts/orchestra.py:157-171",
+        "plugins/rex-agent-team/scripts/orchestra.py:218-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:465-492",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624",
+        "plugins/rex-agent-team/server/rex-start-agents:85-106"
+      ]
+    }
+  ],
+  "configuration": [
+    {
+      "what": "Lineups expand a roster or declare agents inline. Apply exclusions before numbering, then extra seats. A saved lineup contains resolved base commands. Launch time adds hook, trust and naming arguments.",
+      "source": [
+        "plugins/rex-agent-team/scripts/orchestra.py:174-225",
+        "plugins/rex-agent-team/scripts/orchestra.py:228-263",
+        "plugins/rex-agent-team/scripts/orchestra.py:587-624"
+      ]
+    },
+    {
+      "what": "A lane starts from the Mac roster. LANE_ROSTER overlays an image roster, LANE_WITHOUT excludes workers, and LANE_PROXY rewrites agy models with gemini-api://. Recompute seat names after exclusions.",
+      "overlays": {
+        "b": {
+          "orchestrator": {
+            "cli": "agy",
+            "model": "gemini-4-neon-{reasoning}",
+            "reasoning": "high",
+            "model_window": "neon",
+            "command": "agy --dangerously-skip-permissions --model {model}"
+          }
+        },
+        "c": {
+          "orchestrator": {
+            "cli": "codex",
+            "model": "gpt-6.3-astra",
+            "reasoning": "high",
+            "model_window": "astra",
+            "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+          }
+        },
+        "d": {
+          "orchestrator": {
+            "cli": "cursor-agent",
+            "model": "grok-4.7-{reasoning}",
+            "reasoning": "high",
+            "model_window": "grok",
+            "command": "cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model {model}"
+          }
+        }
+      },
+      "source": [
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:423-431",
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-roster:6-16",
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-start:82-84",
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-proxy:23-29",
+        "plugins/rex-agent-team/docker-sandbox-environments/rosters/b.json:1-9",
+        "plugins/rex-agent-team/docker-sandbox-environments/rosters/c.json:1-9",
+        "plugins/rex-agent-team/docker-sandbox-environments/rosters/d.json:1-9"
+      ]
+    },
+    {
+      "what": "Claude loads the plugin. Codex uses a wrapper. Antigravity loads its hook directory. Pi uses an extension. Grok uses a project hook file unless an unrelated file already owns that path.",
+      "source": [
+        "plugins/rex-agent-team/scripts/orchestra.py:465-482",
+        "plugins/rex-agent-team/scripts/orchestra.py:503-520",
+        "plugins/rex-agent-team/scripts/orchestra.py:552-570",
+        "plugins/rex-agent-team/scripts/orchestra.py:596-609",
+        "plugins/rex-agent-team/hooks/codex:13-19",
+        "plugins/rex-agent-team/hooks/pi.ts:36-53"
+      ]
+    },
+    {
+      "what": "Trace to Skill reads se.toml for the base roster, CLI setup and saved log paths. Resolve the selected lineup before using those defaults. The manifest pins some installers separately from the cloud image.",
+      "manifest": "plugins/rex-agent-team/se.toml",
+      "runs": {
+        "layout": "{lane}/{run}",
+        "done": "run.json",
+        "logs": [
+          ".claude/projects",
+          ".codex/sessions",
+          ".gemini/antigravity-cli",
+          ".grok/sessions",
+          ".grok/agent-host/projects",
+          ".grok/agent-host/sessions",
+          ".pi/agent/sessions"
+        ]
+      },
+      "source": [
+        "plugins/rex-agent-team/se.toml:1-26",
+        "plugins/rex-agent-team/se.toml:28-63",
+        "plugins/rex-agent-team/se.toml:65-70"
+      ]
+    }
+  ],
+  "messaging": {
+    "transport": "Rex terminal input and per-seat inbox files",
+    "send": "team send <seat> \"<text>\" [--from <name>]",
+    "assign": "team assign <seat> <ticket>",
+    "receive": "Hooks consume queued messages. team inbox [seat] [-n N] lists status.",
+    "sender_identity": "--from, then TEAM_FROM, TEAM_SEAT, then orchestrator",
+    "source": [
+      "plugins/rex-agent-team/scripts/team.py:1093-1107",
+      "plugins/rex-agent-team/scripts/team.py:1907-1915",
+      "plugins/rex-agent-team/scripts/team.py:1947-1949",
+      "plugins/rex-agent-team/scripts/team.py:1238-1287"
+    ],
+    "routes": [
+      {
+        "what": "Claude receives an inbox file. A busy supported non-Claude seat can receive one through its hooks. A remote relay needs evidence the recipient can read it.",
+        "source": [
+          "plugins/rex-agent-team/scripts/team.py:812-846",
+          "plugins/rex-agent-team/scripts/team.py:1118-1125",
+          "plugins/rex-agent-team/scripts/inbox.py:99-115",
+          "plugins/rex-agent-team/scripts/inbox.py:139-168"
+        ]
+      },
+      {
+        "what": "For idle non-Claude seats Rex types into a clear prompt. A pending file can be withdrawn and typed if the seat became idle. Blocked prompts or drafts can hold delivery.",
+        "source": [
+          "plugins/rex-agent-team/scripts/team.py:843-865",
+          "plugins/rex-agent-team/scripts/team.py:1136-1165"
+        ]
+      },
+      {
+        "what": "Multiline or oversized text uses a file and a pointer. After delivery the sender appends a message record. A logging failure can follow a successful send.",
+        "source": [
+          "plugins/rex-agent-team/scripts/team.py:1111-1114",
+          "plugins/rex-agent-team/scripts/team.py:1166-1204"
+        ]
+      }
+    ]
+  },
+  "credentials": [
+    {
+      "what": "Native seats use the logins on the execution host. A cloud lane without its own proxy requests credentials through the lane secrets helper. Values are excluded.",
+      "names": [
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "LANE_CODEX_TOKEN",
+        "LANE_AGY_TOKEN",
+        "CURSOR_AUTH_TOKEN",
+        "GH_TOKEN",
+        "GITHUB_TOKEN"
+      ],
+      "source": [
+        "README.md:57-65",
+        "plugins/rex-issue-lanes/scripts/lanes_up.py:44-48",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:412-422",
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-start:20-40"
+      ]
+    },
+    {
+      "what": "Optional cloud model proxy. The controller uses the network join key separately. lane-proxy configures each provider.",
+      "names": [
+        "LANE_PROXY",
+        "LANE_PROXY_KEY",
+        "LANE_TAILSCALE_KEY",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+        "GEMINI_API_KEY",
+        "GOOGLE_GEMINI_BASE_URL",
+        "DEEPSEEK_API_KEY"
+      ],
+      "paths": [
+        "~/.lane-env",
+        "/etc/codex/config.toml",
+        "~/.pi/agent/models.json",
+        "~/.grok/config.toml",
+        "~/.gemini/antigravity-cli/settings.json"
+      ],
+      "source": [
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:412-420",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:447-448",
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-proxy:9-29",
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-proxy:34-45"
+      ]
+    }
+  ],
+  "lifecycle": [
+    {
+      "step": 1,
+      "marker": "launch/<setup> or ./lane up",
+      "what": "Select machine and lineup. For cloud, use an image with installed CLIs and start Rex and Postgres inside the VM.",
+      "source": [
+        "README.md:85-118",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane.dockerfile:17-25",
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-start:74-102"
+      ]
+    },
+    {
+      "step": 2,
+      "marker": "load_lineup → launch_line",
+      "what": "Create or resume a run, open missing seats and record terminal routing. Start the configured board and watchers.",
+      "source": [
+        "plugins/rex-agent-team/scripts/orchestra.py:1136-1157",
+        "plugins/rex-agent-team/scripts/orchestra.py:1200-1229",
+        "plugins/rex-agent-team/scripts/orchestra.py:657-681",
+        "plugins/rex-issue-lanes/scripts/lanes_up.py:505-519",
+        "plugins/rex-agent-team/server/rex-start-agents:335-359"
+      ]
+    },
+    {
+      "step": 3,
+      "marker": "team assign <seat> <ticket>",
+      "what": "Check eligibility, clear the seat and deliver a brief with skills and a take instruction. A reassigned ticket is already held.",
+      "source": [
+        "plugins/rex-agent-team/scripts/team.py:1238-1287"
+      ]
+    },
+    {
+      "step": 4,
+      "marker": "board take <ticket>",
+      "what": "Record ownership under the board lock. The worker uses a worktree and returns work for review.",
+      "source": [
+        "plugins/rex-agent-team/scripts/board.py:1491-1532",
+        "plugins/rex-agent-team/scripts/board.py:1931-1962",
+        "plugins/rex-agent-team/scripts/board.py:1063-1078"
+      ]
+    },
+    {
+      "step": 5,
+      "marker": "board ready <pr>",
+      "what": "Inspect GitHub reviews and checks and record the verdict for the repository, PR and commit. A later failure can revoke it.",
+      "source": [
+        "plugins/rex-agent-team/scripts/board.py:3110-3148",
+        "plugins/rex-agent-team/scripts/board.py:3187-3222"
+      ]
+    },
+    {
+      "step": 6,
+      "marker": "gh pr merge <pr> --squash --match-head-commit <sha>",
+      "what": "Where permitted, the orchestrator merges in a separate command. Issue workers leave merging to the user or orchestrator.",
+      "source": [
+        "plugins/rex-agent-team/hooks/team_guard.py:506-521",
+        "plugins/rex-agent-team/skills/orchestrator/orchestrator-loop/SKILL.md:184-196",
+        "plugins/rex-issue-lanes/README.md:3-5"
+      ]
+    },
+    {
+      "step": 7,
+      "marker": "lane-done",
+      "what": "Cloud only. After handoff, the orchestrator checks board left --end and records the end note. The Mac copies and verifies the files and board record before normal deletion.",
+      "source": [
+        "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-done:6-20",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:313-328",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:155-188",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:200-213"
+      ]
+    },
+    {
+      "step": 8,
+      "marker": "run.json",
+      "what": "Cloud only. The Mac publishes the complete run directory. The saved row can notify a listener on run_saved.",
+      "source": [
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:180-203",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:223-227",
+        "plugins/rex-agent-team/se.toml:65-70",
+        "plugins/rex-agent-team/docker-sandbox-environments/sync/setup.sql:42-54"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "what": "Run configuration and seat material",
+      "step": 2,
+      "paths": [
+        "<run-dir>/lineup.json",
+        "<run-dir>/team.toml",
+        "<run-dir>/brief.md",
+        "<run-dir>/plans/",
+        "<run-dir>/store.json (Postgres)"
+      ],
+      "source": [
+        "plugins/rex-agent-team/scripts/orchestra.py:627-645",
+        "plugins/rex-agent-team/scripts/teamrun.py:1-8",
+        "plugins/rex-agent-team/scripts/team.py:1271-1287"
+      ]
+    },
+    {
+      "what": "Delivery and message history",
+      "step": 3,
+      "paths": [
+        "<run-dir>/inbox/<seat>/*.json",
+        "<run-dir>/msgs/*.md",
+        "Postgres messages or <run-dir>/messages.jsonl"
+      ],
+      "source": [
+        "plugins/rex-agent-team/scripts/inbox.py:99-115",
+        "plugins/rex-agent-team/scripts/team.py:1166-1199",
+        "plugins/rex-agent-team/scripts/store.py:111-114",
+        "plugins/rex-agent-team/scripts/store.py:225-229"
+      ]
+    },
+    {
+      "what": "Ticket history. Postgres keeps events across runs of one team. File mode keeps one run. Only Postgres accepts comments.",
+      "step": 4,
+      "paths": [
+        "Postgres events and comments",
+        "<run-dir>/tickets.jsonl (file mode)"
+      ],
+      "source": [
+        "plugins/rex-agent-team/scripts/store.py:68-88",
+        "plugins/rex-agent-team/scripts/store.py:168-179",
+        "plugins/rex-agent-team/scripts/store.py:285-292",
+        "plugins/rex-agent-team/scripts/board.py:1603-1620"
+      ]
+    },
+    {
+      "what": "Published cloud run and native CLI sessions",
+      "step": 8,
+      "paths": [
+        "~/.local/share/rex-lanes/<lane>/<run>/run.json",
+        "<saved-run>/lane-saved/files.sha256",
+        "<saved-run>/lane-saved/panes/"
+      ],
+      "source": [
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:131-133",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:180-203",
+        "plugins/rex-agent-team/docker-sandbox-environments/sync/pack.sh:112-125",
+        "plugins/rex-agent-team/se.toml:65-70",
+        "docs/architecture.md:97-105"
+      ]
+    }
+  ],
+  "failure_modes": [],
+  "brief_fit": [
+    {
+      "what": "Application architecture only. The map describes configured behavior and deliberately leaves observed failure modes and message samples empty.",
+      "source": [
+        "docs/architecture.md:38-50",
+        "plugins/rex-agent-team/se.toml:1-7"
+      ]
+    }
+  ],
+  "unknowns": [
+    {
+      "what": "The effective roster, selected login, actual start commands, messages, failures and final state of any particular session require its own records.",
+      "source": [
+        "plugins/rex-agent-team/scripts/orchestra.py:228-263",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:412-431",
+        "plugins/rex-agent-team/se.toml:65-70"
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "what": "The issue launcher locates the main plugin and adds its scripts directory to the Python search path.",
+      "source": [
+        "plugins/rex-issue-lanes/scripts/lanes_up.py:75-100"
+      ]
+    },
+    {
+      "what": "board imports team. Assignment imports board inside the command, and inbox post loads both on demand. These are deferred dependencies.",
+      "source": [
+        "plugins/rex-agent-team/scripts/board.py:195-204",
+        "plugins/rex-agent-team/scripts/team.py:157-162",
+        "plugins/rex-agent-team/scripts/team.py:1242-1257",
+        "plugins/rex-agent-team/scripts/inbox.py:353-363"
+      ]
+    }
+  ],
+  "architecture": {
+    "components": [
+      {
+        "id": "config",
+        "type": "database",
+        "label": "Lineup & roster",
+        "sublabel": "Models, commands, roles",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/scripts/orchestra.py",
+            "line": 174,
+            "end_line": 225
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/orchestra.py",
+            "line": 228,
+            "end_line": 263
+          },
+          {
+            "path": "plugins/rex-agent-team/lineups/alert-triage.json",
+            "line": 1,
+            "end_line": 22
+          }
+        ],
+        "explanation": "The lineup selects a host, board and store. It can declare its agents directly or expand a roster. The launcher removes excluded seats before numbering them and adds any named extras. Each seat gets the configured model and effort."
+      },
+      {
+        "id": "launch",
+        "type": "backend",
+        "label": "Team launchers",
+        "sublabel": "Mac · Linux · issue lanes",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/scripts/orchestra.py",
+            "line": 1200,
+            "end_line": 1229
+          },
+          {
+            "path": "plugins/rex-agent-team/server/rex-start-agents",
+            "line": 335,
+            "end_line": 359
+          },
+          {
+            "path": "plugins/rex-issue-lanes/scripts/lanes_up.py",
+            "line": 505,
+            "end_line": 519
+          }
+        ],
+        "explanation": "Mac teams use orchestra.py. The Linux launcher opens windows on the server, which the Mac can reach over SSH. Issue lanes and alert triage use lanes_up.py and reuse the core launch and board code. Watchers run in the background unless disabled."
+      },
+      {
+        "id": "cloud",
+        "type": "cloud",
+        "label": "Cloud controller",
+        "sublabel": "Optional · runs on Mac",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/lane",
+            "line": 439,
+            "end_line": 469
+          },
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-start",
+            "line": 74,
+            "end_line": 102
+          },
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/lane",
+            "line": 155,
+            "end_line": 209
+          }
+        ],
+        "explanation": "The Mac provisions a Docker VM. Inside it, lane-start restores board history and invokes launch/mac. The orchestrator signals completion with lane-done after handoff. The Mac verifies the copied files and row counts before normal VM deletion. A failed save keeps the VM."
+      },
+      {
+        "id": "archive",
+        "type": "database",
+        "label": "Saved lane",
+        "sublabel": "Mac · logs and run.json",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/sync/pack.sh",
+            "line": 112,
+            "end_line": 125
+          },
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/lane",
+            "line": 180,
+            "end_line": 203
+          },
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/lane",
+            "line": 223,
+            "end_line": 227
+          }
+        ],
+        "explanation": "The Mac publishes the run under the lane name after checking the copy. It keeps database rows separately. A saved row notifies listeners on run_saved. This archive exists on the cloud path."
+      },
+      {
+        "id": "import",
+        "type": "external",
+        "label": "Trace to Skill",
+        "sublabel": "Saved lane intake",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/se.toml",
+            "line": 1,
+            "end_line": 20
+          },
+          {
+            "path": "plugins/rex-agent-team/se.toml",
+            "line": 65,
+            "end_line": 70
+          },
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/lane",
+            "line": 223,
+            "end_line": 227
+          }
+        ],
+        "explanation": "Rex declares a lane/run folder layout, run.json as the completion marker and the CLI log directories. The manifest points to the default Mac roster. For a specific run, check its expanded lineup for overrides. The importer is outside this repository."
+      },
+      {
+        "id": "seats",
+        "type": "frontend",
+        "label": "Rex terminals",
+        "sublabel": "Orchestrator + workers",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/scripts/orchestra.py",
+            "line": 596,
+            "end_line": 624
+          },
+          {
+            "path": "plugins/rex-agent-team/skills/orchestrator/orchestrator-loop/SKILL.md",
+            "line": 58,
+            "end_line": 65
+          },
+          {
+            "path": "plugins/rex-agent-team/skills/orchestrator/orchestrator-loop/SKILL.md",
+            "line": 181,
+            "end_line": 196
+          }
+        ],
+        "explanation": "One CLI runs in each seat. The orchestrator assigns work, reviews changes and decides when a PR may merge. Workers claim tickets, work in Git and return PRs. Issue lanes stop at reviewed PRs. A lead and ten workers form the default Mac team."
+      },
+      {
+        "id": "models",
+        "type": "external",
+        "label": "Model access",
+        "sublabel": "CLI login or lane proxy",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/lane",
+            "line": 412,
+            "end_line": 422
+          },
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-proxy",
+            "line": 9,
+            "end_line": 29
+          },
+          {
+            "path": "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-proxy",
+            "line": 30,
+            "end_line": 45
+          }
+        ],
+        "explanation": "Each agent CLI calls its provider. Cloud lanes can instead use LANE_PROXY. The proxy path configures Claude, Codex, Antigravity, Grok and Pi separately. It carries model requests. Seat messages use the team command."
+      },
+      {
+        "id": "messages",
+        "type": "messagebus",
+        "label": "Team messages",
+        "sublabel": "team.py · inbox.py",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/scripts/team.py",
+            "line": 1238,
+            "end_line": 1287
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/team.py",
+            "line": 824,
+            "end_line": 865
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/team.py",
+            "line": 1166,
+            "end_line": 1203
+          }
+        ],
+        "explanation": "team assign checks ticket eligibility before sending instructions. Claude receives inbox files. Busy supported CLIs can receive them via hooks. For idle non-Claude seats, Rex types into the terminal when the prompt is clear. The sender records each send separately from the delivery mechanism."
+      },
+      {
+        "id": "board",
+        "type": "backend",
+        "label": "Ticket board",
+        "sublabel": "board.py · event history",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/scripts/board.py",
+            "line": 1063,
+            "end_line": 1078
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/board.py",
+            "line": 1491,
+            "end_line": 1532
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/board.py",
+            "line": 3110,
+            "end_line": 3206
+          }
+        ],
+        "explanation": "board take claims an eligible ticket. With the board locked, each change reads the current events, reconstructs the tickets and appends new events. Report cards derive from this history. board ready queries GitHub and records the result for a particular PR head."
+      },
+      {
+        "id": "record",
+        "type": "database",
+        "label": "Run record",
+        "sublabel": "Postgres or files",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/scripts/store.py",
+            "line": 68,
+            "end_line": 114
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/store.py",
+            "line": 150,
+            "end_line": 179
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/store.py",
+            "line": 285,
+            "end_line": 309
+          }
+        ],
+        "explanation": "store.json selects Postgres. Without it, the run keeps its own files. PostgreSQL keeps events across runs for one team. Both modes have a run folder for the brief, plans and inbox. Only Postgres supports ticket comments."
+      },
+      {
+        "id": "web",
+        "type": "frontend",
+        "label": "Live board",
+        "sublabel": "Browser · board_server.py",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/scripts/board_server.py",
+            "line": 214,
+            "end_line": 224
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/board_server.py",
+            "line": 256,
+            "end_line": 268
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/board_server.py",
+            "line": 159,
+            "end_line": 181
+          }
+        ],
+        "explanation": "The server rebuilds each page from the current record. A Postgres comment is saved before notification. The board selects the current holder, the review owner or the orchestrator. If sending fails the comment remains saved."
+      },
+      {
+        "id": "hooks",
+        "type": "security",
+        "label": "Seat hooks",
+        "sublabel": "Guard + AI checker",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/hooks/team_guard.py",
+            "line": 506,
+            "end_line": 521
+          },
+          {
+            "path": "plugins/rex-agent-team/hooks/team_after.py",
+            "line": 30,
+            "end_line": 42
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/checker.py",
+            "line": 243,
+            "end_line": 277
+          }
+        ],
+        "explanation": "The guard checks a merge against the latest board verdict for this repository, PR and head. A separate background checker reads the transcript and records warnings. The minder relays them to seats. An AI warning alone does not block a command."
+      },
+      {
+        "id": "watch",
+        "type": "backend",
+        "label": "Watchers",
+        "sublabel": "PR queue + minder",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/hooks/pr_queue.py",
+            "line": 76,
+            "end_line": 93
+          },
+          {
+            "path": "plugins/rex-agent-team/hooks/pr_queue.py",
+            "line": 130,
+            "end_line": 145
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/minder.py",
+            "line": 108,
+            "end_line": 147
+          }
+        ],
+        "explanation": "The PR queue polls GitHub, records changes on the board and alerts the orchestrator about PRs attached to run tickets. The minder relays warnings and held messages. The queue does not authorize a merge."
+      },
+      {
+        "id": "github",
+        "type": "external",
+        "label": "GitHub",
+        "sublabel": "Branches · reviews · checks",
+        "sources": [
+          {
+            "path": "plugins/rex-agent-team/hooks/pr_queue.py",
+            "line": 162,
+            "end_line": 194
+          },
+          {
+            "path": "plugins/rex-agent-team/scripts/board.py",
+            "line": 3187,
+            "end_line": 3222
+          },
+          {
+            "path": "plugins/rex-agent-team/skills/orchestrator/orchestrator-loop/SKILL.md",
+            "line": 184,
+            "end_line": 196
+          }
+        ],
+        "explanation": "The orchestrator runs board ready, then a separate gh pr merge command pinned to the approved commit. A later failed check at the same head revokes the earlier verdict. A merge and a release are separate actions."
+      }
+    ],
+    "connections": [
+      {
+        "id": "config-launch",
+        "from": "config",
+        "to": "launch",
+        "label": "seat definitions",
+        "variant": "default"
+      },
+      {
+        "id": "cloud-launch",
+        "from": "cloud",
+        "to": "launch",
+        "label": "VM only",
+        "variant": "dashed"
+      },
+      {
+        "id": "cloud-archive",
+        "from": "cloud",
+        "to": "archive",
+        "label": "verified save",
+        "variant": "default"
+      },
+      {
+        "id": "archive-import",
+        "from": "archive",
+        "to": "import",
+        "label": "run.json + logs",
+        "variant": "dashed"
+      },
+      {
+        "id": "launch-seats",
+        "from": "launch",
+        "to": "seats",
+        "label": "start CLIs",
+        "variant": "emphasis"
+      },
+      {
+        "id": "seats-models",
+        "from": "seats",
+        "to": "models",
+        "label": "model calls",
+        "variant": "default"
+      },
+      {
+        "id": "seats-messages",
+        "from": "seats",
+        "to": "messages",
+        "label": "assign / send",
+        "variant": "emphasis"
+      },
+      {
+        "id": "messages-seats",
+        "from": "messages",
+        "to": "seats",
+        "label": "inbox or typing",
+        "variant": "dashed"
+      },
+      {
+        "id": "seats-board",
+        "from": "seats",
+        "to": "board",
+        "label": "take / put",
+        "variant": "emphasis"
+      },
+      {
+        "id": "board-record",
+        "from": "board",
+        "to": "record",
+        "label": "read / append",
+        "variant": "emphasis"
+      },
+      {
+        "id": "messages-record",
+        "from": "messages",
+        "to": "record",
+        "label": "log send",
+        "variant": "default"
+      },
+      {
+        "id": "web-board",
+        "from": "web",
+        "to": "board",
+        "label": "read / comment¹",
+        "variant": "default"
+      },
+      {
+        "id": "web-messages",
+        "from": "web",
+        "to": "messages",
+        "label": "notify¹",
+        "variant": "dashed"
+      },
+      {
+        "id": "seats-hooks",
+        "from": "seats",
+        "to": "hooks",
+        "label": "tool calls",
+        "variant": "security"
+      },
+      {
+        "id": "hooks-board",
+        "from": "hooks",
+        "to": "board",
+        "label": "verdict / alerts",
+        "variant": "security"
+      },
+      {
+        "id": "launch-watch",
+        "from": "launch",
+        "to": "watch",
+        "label": "if enabled",
+        "variant": "dashed"
+      },
+      {
+        "id": "watch-github",
+        "from": "watch",
+        "to": "github",
+        "label": "poll PRs",
+        "variant": "default"
+      },
+      {
+        "id": "watch-board",
+        "from": "watch",
+        "to": "board",
+        "label": "PR events",
+        "variant": "default"
+      },
+      {
+        "id": "watch-messages",
+        "from": "watch",
+        "to": "messages",
+        "label": "alerts",
+        "variant": "dashed"
+      },
+      {
+        "id": "board-github",
+        "from": "board",
+        "to": "github",
+        "label": "check head",
+        "variant": "default"
+      },
+      {
+        "id": "seats-github",
+        "from": "seats",
+        "to": "github",
+        "label": "PRs · gated merge",
+        "variant": "security"
+      }
+    ],
+    "cards": [
+      {
+        "dot": "cyan",
+        "title": "Who owns a ticket?",
+        "items": [
+          "The lead sends an assignment.",
+          "The worker claims it with board take.",
+          "Issue workers leave merging to the lead or user."
+        ]
+      },
+      {
+        "dot": "emerald",
+        "title": "What survives a restart?",
+        "items": [
+          "Ticket events reconstruct the board.",
+          "¹ Comments require Postgres.",
+          "A saved comment survives a failed notification."
+        ]
+      },
+      {
+        "dot": "violet",
+        "title": "What does Trace to Skill read?",
+        "items": [
+          "se.toml declares the default team and log paths.",
+          "A saved lineup captures roster overrides.",
+          "run.json marks a complete cloud export."
+        ]
+      }
+    ],
+    "views": [
+      {
+        "id": "start",
+        "label": "Launch a team",
+        "focus": [
+          "config",
+          "launch",
+          "seats",
+          "models"
+        ],
+        "note": "The lineup selects the roster. Rex opens a terminal for each seat on the selected host."
+      },
+      {
+        "id": "work",
+        "label": "Assign a ticket",
+        "focus": [
+          "seats",
+          "messages",
+          "board",
+          "record"
+        ],
+        "note": "Sending the assignment and claiming a ticket are separate operations."
+      },
+      {
+        "id": "comment",
+        "label": "Follow a comment",
+        "focus": [
+          "web",
+          "board",
+          "messages",
+          "seats",
+          "record"
+        ],
+        "note": "Postgres saves the comment before the web server attempts to notify its recipient."
+      },
+      {
+        "id": "review",
+        "label": "Check a merge",
+        "focus": [
+          "watch",
+          "board",
+          "hooks",
+          "seats",
+          "github"
+        ],
+        "note": "GitHub supplies evidence. The board records readiness and the guard checks the exact commit."
+      },
+      {
+        "id": "save",
+        "label": "Import a cloud lane",
+        "focus": [
+          "cloud",
+          "launch",
+          "archive",
+          "import"
+        ],
+        "note": "The Mac verifies the copy and publishes the saved run. The manifest tells Trace to Skill where to look."
+      }
+    ],
+    "relationship_evidence": {
+      "config-launch": {
+        "source": [
+          "plugins/rex-agent-team/scripts/orchestra.py:174-192",
+          "plugins/rex-agent-team/scripts/orchestra.py:1136-1143"
+        ]
+      },
+      "cloud-launch": {
+        "source": [
+          "plugins/rex-agent-team/docker-sandbox-environments/lane:464-469",
+          "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-start:98-102"
+        ]
+      },
+      "cloud-archive": {
+        "source": [
+          "plugins/rex-agent-team/docker-sandbox-environments/lane:155-188",
+          "plugins/rex-agent-team/docker-sandbox-environments/lane:200-213"
+        ]
+      },
+      "archive-import": {
+        "source": [
+          "plugins/rex-agent-team/se.toml:65-70",
+          "plugins/rex-agent-team/docker-sandbox-environments/lane:223-227",
+          "plugins/rex-agent-team/docker-sandbox-environments/sync/setup.sql:42-54"
+        ]
+      },
+      "launch-seats": {
+        "source": [
+          "plugins/rex-agent-team/scripts/orchestra.py:1211-1229",
+          "plugins/rex-agent-team/scripts/orchestra.py:1034-1083"
+        ]
+      },
+      "seats-models": {
+        "source": [
+          "plugins/rex-agent-team/docker-sandbox-environments/lane:412-422",
+          "plugins/rex-agent-team/docker-sandbox-environments/bin/lane-proxy:9-45"
+        ]
+      },
+      "seats-messages": {
+        "source": [
+          "plugins/rex-agent-team/skills/orchestrator/orchestrator-loop/SKILL.md:58-65",
+          "plugins/rex-agent-team/scripts/team.py:1238-1287"
+        ]
+      },
+      "messages-seats": {
+        "source": [
+          "plugins/rex-agent-team/scripts/team.py:812-865",
+          "plugins/rex-agent-team/hooks/team_after.py:60-65",
+          "plugins/rex-agent-team/scripts/inbox.py:139-168"
+        ]
+      },
+      "seats-board": {
+        "source": [
+          "plugins/rex-agent-team/scripts/board.py:1491-1532",
+          "plugins/rex-agent-team/scripts/board.py:1931-1962"
+        ]
+      },
+      "board-record": {
+        "source": [
+          "plugins/rex-agent-team/scripts/board.py:1063-1078",
+          "plugins/rex-agent-team/scripts/store.py:285-292"
+        ]
+      },
+      "messages-record": {
+        "source": [
+          "plugins/rex-agent-team/scripts/team.py:1183-1204",
+          "plugins/rex-agent-team/scripts/store.py:111-114",
+          "plugins/rex-agent-team/scripts/store.py:225-229"
+        ]
+      },
+      "web-board": {
+        "source": [
+          "plugins/rex-agent-team/scripts/board_server.py:214-224",
+          "plugins/rex-agent-team/scripts/board.py:1603-1626"
+        ]
+      },
+      "web-messages": {
+        "source": [
+          "plugins/rex-agent-team/scripts/board_server.py:159-181",
+          "plugins/rex-agent-team/scripts/board_server.py:259-265"
+        ]
+      },
+      "seats-hooks": {
+        "source": [
+          "plugins/rex-agent-team/hooks/codex:13-19",
+          "plugins/rex-agent-team/hooks/pi.ts:36-53",
+          "plugins/rex-agent-team/scripts/orchestra.py:596-609"
+        ]
+      },
+      "hooks-board": {
+        "source": [
+          "plugins/rex-agent-team/hooks/team_guard.py:506-521",
+          "plugins/rex-agent-team/scripts/checker.py:259-277"
+        ]
+      },
+      "launch-watch": {
+        "source": [
+          "plugins/rex-agent-team/scripts/orchestra.py:657-681",
+          "plugins/rex-agent-team/server/rex-start-agents:355-359"
+        ]
+      },
+      "watch-github": {
+        "source": [
+          "plugins/rex-agent-team/hooks/pr_queue.py:76-93"
+        ]
+      },
+      "watch-board": {
+        "source": [
+          "plugins/rex-agent-team/hooks/pr_queue.py:130-145"
+        ]
+      },
+      "watch-messages": {
+        "source": [
+          "plugins/rex-agent-team/hooks/pr_queue.py:162-193",
+          "plugins/rex-agent-team/scripts/minder.py:108-147"
+        ]
+      },
+      "board-github": {
+        "source": [
+          "plugins/rex-agent-team/scripts/board.py:3110-3146",
+          "plugins/rex-agent-team/scripts/board.py:3187-3222"
+        ]
+      },
+      "seats-github": {
+        "source": [
+          "plugins/rex-agent-team/skills/orchestrator/orchestrator-loop/SKILL.md:181-196",
+          "plugins/rex-agent-team/hooks/team_guard.py:506-521"
+        ]
+      }
+    }
+  },
+  "scope": {
+    "entrypoint": "plugins/rex-agent-team/se.toml",
+    "launch_root": "plugins/rex-agent-team/",
+    "cloud_root": "plugins/rex-agent-team/docker-sandbox-environments/",
+    "revision_scope": "Rex Agent Teams only. External importer behavior is outside this map."
+  }
+}

@@ -14,6 +14,14 @@ You give a team an issue. An orchestrator and ten more agents plan it, build it,
 
 These pictures show a cloud lane. A team on a Mac or a Linux server works the same way, without the VM around it.
 
+## Explore the application
+
+- [Interactive architecture diagram](rex-runtime.html) follows a team from its lineup through ticket assignment, review and cloud export.
+- [Runtime map](runtime-map.json) lists the commands, seats, message routes and storage for all seven configurations. It describes the source at the recorded revision. For an individual run, check its saved lineup for overrides.
+- [Dependency explorer](architecture-analysis.html) shows how the shared Python modules in `plugins/rex-agent-team/scripts` call and import one another.
+
+Download either HTML file and open it in a browser. The explorer’s recheck command assumes you are at the repository root with Archify installed in `~/.agents/skills`.
+
 ## How it all fits together
 
 <picture>
