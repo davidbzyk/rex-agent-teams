@@ -49,12 +49,15 @@ def open_holds(events: Iterable[dict[str, Any]]) -> dict[str, dict[str, dict[str
 def unread(
     events: Iterable[dict[str, Any]], seat: str, session: str, wanted: list[str]
 ) -> list[str]:
-    """The skills in `wanted` that `seat` has not opened in this session."""
-    got = {
-        e.get("skill")
-        for e in events
-        if e["op"] == "read" and e.get("by") == seat and e.get("session") == session
-    }
+    """The skills in `wanted` that `seat` has not opened in this session since its last compaction."""
+    got: set[Any] = set()
+    for e in events:
+        if e.get("by") != seat or e.get("session") != session:
+            continue
+        if e["op"] == "compacted":  # the session forgot what it read
+            got.clear()
+        elif e["op"] == "read":
+            got.add(e.get("skill"))
     return [s for s in wanted if s not in got]
 
 

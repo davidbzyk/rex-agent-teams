@@ -12,7 +12,9 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
    Going without is a deduction (`no-handoff`). Your final handoff names every `mistake` row of this run
    that is yours, not only the current ticket's (`board handoff` with no ticket lists every mistake by number and seat), by number with
-   its state ("mistakes 8, 13, 17: answered, fixed"), and your redesign stops, one clause each. `board outcome` is the orchestrator's: ask for it.
+   its state ("mistakes 8, 13, 17: answered, fixed"), and your redesign stops, one clause each. A mistake
+   made in an earlier session of yours is listed as "not checked this session" unless a command in this
+   session shows its state. Never copy a state line from another note or handoff. `board outcome` is the orchestrator's: ask for it.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down. A worktree stays until its PR merges, since its gitignored run output
@@ -31,9 +33,10 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    `team send orchestrator "<reply>" --from <seat>`. Text in your own pane reaches nobody.
 
 Update `board handoff` at every stop and at PR open, not only at the end. Before saying nothing runs,
-check with `pgrep -fl -- '<your worktree path>|<ticket id>'`. The one line whose command is this `pgrep` itself
-(its shell) is the check, not something left running. On a lane every seat is the same user, so
-`pgrep -u` lists them all.
+check with `pgrep -fl -- '[<first character>]<rest of the ticket id>|[<first character>]<rest of the worktree path>'`
+(for example `'[B]ASE-1-X|[/]home/me/wt'`). The brackets stop the pattern from matching the shell that runs
+it. A plain pattern always matches that shell. On a lane every seat is the same user, so `pgrep -u` lists
+them all.
 
 The handoff holds what you found and what is left, in words. A file in the run folder may hold more
 detail, but it is deleted with the lane, so the handoff never points at it in place of the finding.

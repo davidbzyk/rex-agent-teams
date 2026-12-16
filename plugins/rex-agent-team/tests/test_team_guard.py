@@ -644,3 +644,14 @@ def test_a_scratch_in_the_wrong_case_is_refused_with_the_exact_folder(run, check
     board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
     got = guard(bash("rm -r $HOME/.cache/t1", str(checkout / ".worktrees" / "wt")), run)
     assert got and "The scratch for this ticket is $HOME/.cache/T1 (exact case)" in got["permissionDecisionReason"]
+
+
+def test_what_board_runs_for_a_ticket_with_no_worktree_is_judged_in_its_scratch(run, checkout, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    board.main(["--run", str(run), "add", "research", "--seat", "orchestrator"])
+    line = "board bg T1 -- rm -rf src"
+    assert guard(bash(line, str(checkout)), run)["permissionDecision"] == "deny"  # board says no folder: judged here
+    (tmp_path / "home" / ".cache" / "T1").mkdir(parents=True)
+    assert guard(bash(line, str(checkout)), run) is None  # it runs in the scratch
+    got = guard(bash("board bg T1 -- rm -rf ../../src", str(checkout)), run)
+    assert got and got["permissionDecision"] == "deny"

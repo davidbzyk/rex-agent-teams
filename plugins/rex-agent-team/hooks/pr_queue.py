@@ -10,7 +10,7 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
      conflicts with its base, or a check failed, or every check has finished and every review bot has
      reviewed the head. A bot still reviewing after ROUND makes it a `reviewing` row, which says to wait
-     (`board ready` waits for it too), and a repo with no checks holds it up for NO_CHECKS. Each clear PR is written to the board's "Clear on
+     (`board ready` waits for it too), and after STALL a `stalled` row, which says to restart it; a repo with no checks holds it up for NO_CHECKS. Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
@@ -44,13 +44,14 @@ import team
 
 EVERY = 60  # seconds between reads
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
+STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
 QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
     " nodes { number headRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
-    " commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } } } }"
+    " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } } } } } }"
 )
 
 
@@ -93,26 +94,54 @@ def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     return got.get("defaultBranchRef") or {}, prs
 
 
+def pushed_at(commit: dict[str, Any]) -> str:
+    """When the commit reached GitHub: the first check suite or commit status made at it, which follow the push
+    (a repo may report only statuses); else, in a repo with neither, its commit date, which is older when a seat
+    committed long before it pushed."""
+    made = [s["createdAt"] for s in (commit.get("checkSuites") or {}).get("nodes") or []]
+    made += [c["createdAt"] for c in (commit.get("status") or {}).get("contexts") or []]
+    return max(made, key=minder.since) if made else commit["committedDate"]  # the longest ago
+
+
+def reviewers(going: list[str]) -> str:
+    """Who `going`, `unfinished`'s reasons, waits on."""
+    bots = sorted({w.split(" ")[0] for w in going if w != board.NO_REVIEWER})
+    return f"{', '.join(bots)} still reviewing" if bots else "no review bot has reported"
+
+
+def stalled(pr: dict[str, Any], going: list[str], pushed: float) -> tuple[str, str]:
+    """The `stalled` row of a PR still waiting STALL after the push, on each check run (a build as much as a
+    review) and review bot `unfinished` names, as it names them."""
+    fix = (
+        "if one is stuck, re-run that check or re-request that bot's review; if a review bot cannot review and has"
+        f" commented on the PR, run `board ready {pr['number']} --without <bot>`, and otherwise ask the user"
+    )
+    return "stalled", f"{'; '.join(going)}, {int(pushed // 60)}m after the push: {fix}"
+
+
 def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
     """(state, what is left) once GitHub is done with the PR's head; None while it is not."""
     if pr["mergeable"] == "CONFLICTING":
         return "conflict", "it conflicts with its base: rebase it and push"
     tips = pr["commits"]["nodes"]
     checks = board.blocking(pr, tips[0]["commit"]) if tips else "none"
-    pushed = minder.since(tips[0]["commit"]["committedDate"]) if tips else NO_CHECKS
+    pushed = minder.since(pushed_at(tips[0]["commit"])) if tips else NO_CHECKS
     if checks in minder.RED:
         return "failed", f"a check failed: `gh pr checks {pr['number']}` names it"
     if checks in ("PENDING", "EXPECTED") or (checks == "none" and pushed < NO_CHECKS):
-        return None
+        if pushed < STALL:
+            return None
+        going = [w for w in minder.unfinished(pr["number"], None) if w != board.NO_REVIEWER]
+        return stalled(pr, going, pushed) if going else None  # a review check the base requires, stuck
     if pr["mergeable"] == "UNKNOWN":
         return None
     going = minder.unfinished(pr["number"], None)  # `board ready` waits on these however long ago the push was
     if going and pushed < minder.ROUND:
         return None
     if going:
-        bots = sorted({w.split(" ")[0] for w in going if w != board.NO_REVIEWER})
-        who = f"{', '.join(bots)} still reviewing" if bots else "no review bot has reported"
-        return "reviewing", f"{who} {int(pushed // 60)}m after the push: board ready waits for them; nothing to do yet"
+        if pushed >= STALL:  # a new state: a new row, and the orchestrator is told once
+            return stalled(pr, going, pushed)
+        return "reviewing", f"{reviewers(going)} {int(pushed // 60)}m after the push: board ready waits for them; nothing to do yet"
     if pushed < minder.ROUND:
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:

@@ -42,6 +42,7 @@ class Call:
     again: bool = False  # a hook already kept this turn going
     agy: bool = False  # Antigravity, which takes its own answers
     grok: bool = False  # Grok, which reads only a tool call's hooks for what to tell the model
+    source: str = ""  # SessionStart: startup, resume, clear or compact
 
 
 def read() -> Call | None:
@@ -76,6 +77,7 @@ def read() -> Call | None:
         again=bool(raw.get("continuationActive" if agy else "stop_hook_active") or raw.get("loop_count")),
         agy=agy,
         grok="toolResult" in raw,  # Grok's other name for tool_response, which only Grok sends
+        source=str(raw.get("source") or ""),
     )
 
 

@@ -435,6 +435,7 @@ def ready_github(
     merges_into: str = "main",
     merge_state: str = "CLEAN",
     main_checks: list | None = None,
+    review_decision: str | None = None,
 ) -> list:
     """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments, check
     suites) a page, each paged by its own cursor, and the suites of an older commit from `past`
@@ -470,6 +471,7 @@ def ready_github(
             "baseRefName": merges_into,
             "mergeable": mergeable,
             "mergeStateStatus": merge_state,
+            "reviewDecision": review_decision,
             "commits": {"nodes": [{"commit": commit}]},
             "reviews": page(reviews, "reviews"),
             "comments": page(comments or [], "comments"),
@@ -499,6 +501,23 @@ def test_ready_reads_every_thread_page_and_says_what_is_not_ready(
     ready_github(monkeypatch, [True] * 5, "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7") == 0
     assert "PR 7 is ready at abc123" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [("--seat", "orchestrator", "ready", "7"), ("ready", "7", "--seat", "orchestrator"), ("ready", "7")])
+def test_ready_says_when_github_still_blocks_a_merge_it_passed(run, monkeypatch, capsys, argv):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", merge_state="BLOCKED", review_decision="REVIEW_REQUIRED")
+    assert b(run, *argv) == 0  # a report, not a gate
+    out = capsys.readouterr().out
+    assert "  approval: review_required" in out
+    assert "GitHub still blocks this merge (approval: review_required): the team's own account cannot approve it" in out
+    assert out.index("GitHub still blocks") < out.index("PR 7 is ready at abc123")
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", merge_state="BLOCKED", review_decision="APPROVED")
+    assert b(run, *argv) == 0
+    assert "(approval: approved): a branch rule the checks above do not show" in capsys.readouterr().out
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
+    assert b(run, *argv) == 0
+    out = capsys.readouterr().out
+    assert "  approval: none required" in out and "GitHub still blocks" not in out
 
 
 def test_ready_waits_on_no_check_the_base_does_not_require(run, monkeypatch, capsys):
@@ -1161,3 +1180,105 @@ def test_outcome_says_a_ticket_no_seat_took_has_no_grade(run, monkeypatch, capsy
     b(run, "take", "T2", "--seat", "agent1")
     assert b(run, "outcome", "T2", "--seat", "orchestrator") == 1  # taken, not yet put back
     assert "once it is put back" in capsys.readouterr().err
+
+
+SEATED = [lambda verb, *rest: ("--seat", "agent1", verb, *rest), lambda verb, *rest: (verb, "--seat", "agent1", *rest)]
+
+
+@pytest.mark.parametrize("seated", SEATED)
+def test_ran_and_bg_run_in_the_tickets_scratch_when_it_has_no_worktree(run, tmp_path, monkeypatch, capsys, seated):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    b(run, "add", "research", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, *seated("ran", "T1", "pwd > where")) == 1  # no worktree and no scratch
+    err = capsys.readouterr().err
+    assert '`board note T1 "<line>" --worktree <path>`' in err and "`mkdir -p $HOME/.cache/T1`" in err
+    assert b(run, *seated("bg", "T1", "--", "true")) == 1
+    assert "`mkdir -p $HOME/.cache/T1`" in capsys.readouterr().err
+    scratch = tmp_path / ".cache" / "T1"
+    scratch.mkdir(parents=True)
+    assert b(run, *seated("ran", "T1", "pwd > where")) == 0
+    assert (scratch / "where").read_text().strip() == str(scratch)
+    ran = tickets(run)["T1"]["ran"]
+    assert ran["text"] == "ran `pwd > where`: exit 0" and not ran.get("head") and not ran.get("dirty")
+    stub = tmp_path / "team_stub.py"
+    stub.write_text("")
+    real = subprocess.Popen
+
+    class Foreground:  # runs the detached line now, with the send stubbed
+        def __init__(self, argv, **kw):
+            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))]).wait()
+
+    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+    assert b(run, *seated("bg", "T1", "--", "pwd > bg-where")) == 0
+    assert (scratch / "bg-where").read_text().strip() == str(scratch)
+
+
+@pytest.mark.parametrize("seated", SEATED)
+def test_ran_keeps_a_prs_real_run_out_of_the_scratch(run, tmp_path, monkeypatch, capsys, seated):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache" / "T1").mkdir(parents=True)
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    assert b(run, *seated("ran", "T1", "true")) == 1  # board ready checks it ran on the PR head
+    assert "has PR 7: run it in the PR's worktree" in capsys.readouterr().err
+    assert not tickets(run)["T1"]["ran"]
+
+
+def test_a_scratch_run_is_no_run_of_a_pr_attached_later(run, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache" / "T1").mkdir(parents=True)
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0
+    assert tickets(run)["T1"]["ran"]["scratch"]
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    assert not tickets(run)["T1"]["ran"]  # board ready asks for a run on the PR head
+    capsys.readouterr()
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 1
+    assert "has no real run recorded" in capsys.readouterr().err
+
+
+def test_a_seat_stops_what_it_left_running_in_the_tickets_scratch(run, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scratch = tmp_path / ".cache" / "T1"
+    scratch.mkdir(parents=True)
+    b(run, "add", "research", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    where = []
+    monkeypatch.setattr(board.holds, "left_running", lambda wt, seat, r: where.append(wt) or ["41 node"])
+    assert b(run, "put", "T1", "--seat", "agent1") == 1
+    assert where == [str(scratch)] and f"left this running in {scratch}: 41 node" in capsys.readouterr().err
+
+
+def test_a_scratch_run_that_ends_after_a_pr_is_attached_is_no_run_of_it(run, tmp_path, monkeypatch, capsys):
+    """`board bg` in the scratch, a PR attached while it runs, then its `ran` lands: still no run of the PR's code."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache" / "T1").mkdir(parents=True)
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    late = board.event("agent1", "ran", "T1", text="true", code=0, head="", dirty=False, scratch=True)
+    board.change(run, lambda _: [late])
+    assert not tickets(run)["T1"]["ran"]
+    capsys.readouterr()
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 1
+    assert "has no real run recorded" in capsys.readouterr().err
+
+
+def test_the_minder_keeps_a_hold_on_a_server_left_running_in_the_scratch(run, tmp_path, monkeypatch, capsys):
+    import minder
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scratch = tmp_path / ".cache" / "T1"
+    scratch.mkdir(parents=True)
+    b(run, "add", "research", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    monkeypatch.setattr(board.holds, "left_running", lambda wt, seat, r: ["41 node"] if wt == str(scratch) else [])
+    assert b(run, "put", "T1", "--seat", "agent1") == 1  # the hold
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
+    minder.nag(run)
+    assert sent == [f"agent1 still has this running in {scratch}: 41 node. Have it stopped."]
+    assert "running" in board.holds_now(run, board.read_events(run)[0]).get("agent1", {})
