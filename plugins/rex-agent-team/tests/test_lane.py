@@ -2093,11 +2093,10 @@ DOCKER_KEYS = json.dumps([[  # as `sbx secret ls --json` prints them, nested
 
 
 def test_up_lists_each_key_dockers_proxy_holds_by_its_variable_and_hosts_and_never_its_value(tmp_path):
-    did, run = up(tmp_path, "LANE_REPO=o/r\n", keys=f"echo '{DOCKER_KEYS}'")
+    did, run = up(tmp_path, "LANE_REPO=o/r\n", keys=f"echo '{DOCKER_KEYS}'", sent=".lane-keys")
     assert run.returncode == 0, run.stderr
-    (listed,) = [c for c in did.split("\n> ") if ".lane-keys" in c]
-    assert listed == ("--cloud exec -i x bash -lc umask 077; cat > $HOME/.lane-keys\n"
-                      "STRIPE_SECRET_KEY api.stripe.com\nEXAMPLE_KEY api.example.com up.example.com\n")  # fmt: skip
+    listed = (tmp_path / "sent").read_text()  # kept apart: the list and the exec that writes it run at once
+    assert listed == "STRIPE_SECRET_KEY api.stripe.com\nEXAMPLE_KEY api.example.com up.example.com\n"
     assert "placeholder" not in listed and "sbx-cs" not in listed
     assert did.index(".lane-keys") < did.index("lane-start")
 
