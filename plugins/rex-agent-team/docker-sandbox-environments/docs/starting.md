@@ -85,10 +85,10 @@ Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their
 
 ### App keys
 
-A ticket that calls a service of your app, such as Stripe's test mode, needs that service's key. Give it to Docker, not to the lane: add a line to your own `local/secrets`, before its `--cloud` exit, that reads the key from where you keep it:
+A ticket that calls a service of your app, such as Stripe's test mode, needs that service's key. Give it to Docker, not to the lane, from your own `local/secrets`: a bash script that runs in place of `./secrets`. Give it the `put` function from the top of `./secrets`, and for each key a line like this one, which reads the key from where you keep it:
 
 ```
-put STRIPE_SECRET_KEY sk_test_lane-placeholder "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" api.stripe.com
+put STRIPE_SECRET_KEY "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin
 ```
 
 Then run `./secrets --cloud`, and check with `sbx --cloud secret ls`. The next `./lane up` writes each such key's variable and hosts in `$HOME/.lane-keys`. The brief tells the team the value is a stand-in, and the orchestrator names any key the backlog needs that is missing. A running lane gets a new key only when it is made again.
