@@ -1049,7 +1049,7 @@ def test_an_eval_installs_each_cli_at_the_version_a_lane_does():
     runs = [line for line in (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
             if line.startswith("RUN ")]
     # a whole version, prerelease too, so 1.10.0 never matches inside 1.10.0-rc1
-    version = re.compile(r"(?<![\w.-])\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?(?![\w.-])")
+    version = re.compile(r"(?<![\w.-])\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?![\w.-])")
 
     def lane(installer):
         [line] = [line for line in runs if installer in line]
