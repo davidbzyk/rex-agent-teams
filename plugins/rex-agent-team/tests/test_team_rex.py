@@ -440,6 +440,16 @@ def test_the_minder_records_a_seat_whose_model_keeps_failing_once_and_names_it_t
     assert to == "orchestrator" and "agy1's CLI ends on a model error" in text and "board reassign" in text
 
 
+def test_a_grok_seat_whose_turn_ends_on_a_model_error_inside_its_boxed_prompt_is_down(env, sent):
+    agents = {**ROSTER["agents"], "grok1": {"tab_title": "grok1", "block": "block:0000-grok1", "command": "grok"}}
+    (env.run / "agents.json").write_text(json.dumps({**ROSTER, "agents": agents}))
+    rule = "─" * 40  # grok's prompt box, as captured live
+    box = f"  ╭{rule}╮\n  │ ❯     │\n  ╰{rule} Grok 4.7 (high) · always-approve ─╯\n"
+    (env.state / "screens" / "block:0000-grok1.txt").write_text(f"{FAILED}\n{box}")
+    minder.down(env.run)
+    assert downs(env) == [("down", "grok1", "grok1's model keeps failing: " + FAILED)]
+
+
 def test_the_minder_leaves_a_busy_seat_with_a_model_error_on_screen(env, sent):
     (env.state / "screens" / f"{B['codex1']}.txt").write_text(FAILED + "\n" + CODEX_BUSY)  # it is trying again
     minder.down(env.run)

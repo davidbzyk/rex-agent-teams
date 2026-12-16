@@ -224,6 +224,8 @@ PROMPT_ROWS = {
     "cursor-agent": re.compile(r"^\s*│?\s*[❯→]\s?(.*?)\s*│?$"),
 }
 RULE = re.compile(r"^─{3,}$")
+# A rule, or the top of an input box drawn round the prompt (grok's `╭───╮`, captured live).
+BORDER = re.compile(r"^[╭┌]?─{3,}[╮┐]?$")
 # Text an empty prompt shows (captured live), which is no draft.
 NO_DRAFT = {
     "claude": re.compile(r'^Try "'),
@@ -944,7 +946,7 @@ def last_said(term: Tmux | Cmux | Rex, agent: Agent) -> str | None:
         box = next((i for i in reversed(range(len(screen))) if row.match(screen[i])), None)
     if box is None:
         return None
-    above = [ln.strip() for ln in screen[:box] if not RULE.match(ln.strip())]
+    above = [ln.strip() for ln in screen[:box] if not BORDER.match(ln.strip())]
     return above[-1] if above else ""
 
 
