@@ -206,12 +206,13 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
 
 
 def reviewer(
-    monkeypatch, status: str, pushed_ago: int = 1800, rollup: str = "SUCCESS", merge: str = "CLEAN", committed_ago: int | None = None
+    monkeypatch, status: str, pushed_ago: int = 1800, rollup: str = "SUCCESS", merge: str = "CLEAN", committed_ago: int | None = None,
+    name: str = "review",
 ) -> tuple[str, str] | None:
     """clear() of a PR pushed `pushed_ago` seconds ago (its first check suite; committed `committed_ago` seconds
-    ago, the same when None) whose github-actions review run is at `status`, read as `board ready` reads it."""
+    ago, the same when None) whose github-actions run `name` is at `status`, read as `board ready` reads it."""
     head = "h1"
-    run = {"name": "review", "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None}
+    run = {"name": name, "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None}
     full = {
         "number": 7, "headRefOid": head, "reviews": {"nodes": [
             {"author": {"__typename": "Bot", "login": "github-actions"}, "commit": {"oid": head}}]},
@@ -237,15 +238,22 @@ def test_a_review_still_running_long_after_the_push_is_reviewing_not_clean(monke
 
 def test_a_review_still_running_an_hour_after_the_push_is_stalled(monkeypatch):
     state, text = reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=pr_queue.STALL + 60)
-    assert state == "stalled" and "github-actions still reviewing 61m after the push" in text
-    assert "`board ready 7 --without <bot>`" in text and "re-request its review" in text
+    assert state == "stalled" and "github-actions review is in_progress, 61m after the push" in text
+    assert "`board ready 7 --without <bot>`" in text and "re-request that bot's review" in text
 
 
 def test_a_required_review_check_stuck_queued_is_stalled(monkeypatch):
     """A queued review check the base requires keeps the rollup PENDING and the PR BLOCKED."""
     assert reviewer(monkeypatch, "QUEUED", rollup="PENDING", merge="BLOCKED") is None
     state, text = reviewer(monkeypatch, "QUEUED", pushed_ago=pr_queue.STALL + 60, rollup="PENDING", merge="BLOCKED")
-    assert state == "stalled" and "github-actions still reviewing 61m after the push" in text
+    assert state == "stalled" and "github-actions review is queued, 61m after the push" in text
+
+
+def test_a_build_stuck_an_hour_is_named_as_the_build_not_a_review(monkeypatch):
+    """CI and review bots can be one app (github-actions runs both), so the row names the run that is stuck."""
+    state, text = reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=pr_queue.STALL + 60, rollup="PENDING", name="build")
+    assert state == "stalled" and text.startswith("github-actions build is in_progress, 61m after the push")
+    assert "still reviewing" not in text and "re-run that check" in text
 
 
 def test_a_pending_check_with_every_review_done_is_never_stalled(monkeypatch):

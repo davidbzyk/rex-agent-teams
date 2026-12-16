@@ -108,12 +108,13 @@ def reviewers(going: list[str]) -> str:
 
 
 def stalled(pr: dict[str, Any], going: list[str], pushed: float) -> tuple[str, str]:
-    """The `stalled` row of a PR whose review is still unfinished STALL after the push."""
+    """The `stalled` row of a PR still waiting STALL after the push, on each check run (a build as much as a
+    review) and review bot `unfinished` names, as it names them."""
     fix = (
-        "re-run that bot's check or re-request its review; if it cannot review and has commented on the PR,"
-        f" run `board ready {pr['number']} --without <bot>`, and otherwise ask the user"
+        "if one is stuck, re-run that check or re-request that bot's review; if a review bot cannot review and has"
+        f" commented on the PR, run `board ready {pr['number']} --without <bot>`, and otherwise ask the user"
     )
-    return "stalled", f"{reviewers(going)} {int(pushed // 60)}m after the push: its review looks stuck: {fix}"
+    return "stalled", f"{'; '.join(going)}, {int(pushed // 60)}m after the push: {fix}"
 
 
 def clear(pr: dict[str, Any]) -> tuple[str, str] | None:

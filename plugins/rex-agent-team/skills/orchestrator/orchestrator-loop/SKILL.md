@@ -181,9 +181,10 @@ reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
 ticket stays on the page, marked "on no ticket: not told". A bot with no review summary whose checks at the head all ended, with one
 failed or none passed (out of quota, most often), holds nothing up, and a repo with no checks
-holds it up for five. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. One still
-reviewing after an hour gives a `stalled` line: re-run that bot's check or re-request its review once, and if it
-cannot review, use `board ready <pr> --without <bot>`. Only a
+holds it up for five. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. A check run
+(a build or a review) or bot still unfinished after an hour gives a `stalled` line that names each: if one is
+stuck, re-run that check or re-request that bot's review once, and if a review bot cannot review, use
+`board ready <pr> --without <bot>`. Only a
 PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
