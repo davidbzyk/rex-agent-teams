@@ -4,10 +4,14 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The roll call shows `./start.sh --help` before setup, keeps model credentials out of uv and uses complete proxy settings together.
+
 - `board ready` prints GitHub's approval state, and a line when GitHub still blocks a merge every check passed (a required approval no seat can give); its exit code is unchanged. The orchestrator asks the user once per run whether it may merge such PRs with `--admin`, and records the answer as a run ruling.
 - `board bg` and `board ran` run in the ticket's `$HOME/.cache/<ID>` scratch when it has no worktree (`ran` only for a ticket with no PR), and the guard judges the command there.
 - The PR queue writes a `stalled` row, naming each check run or review bot still unfinished an hour after the push, and tells the orchestrator once.
 - A compaction re-arms the skill-read hold on Claude Code seats: reads before it no longer count.
+- The Harbor roll call installs locked dependencies with uv and reads private settings from `.env`. Run `./start.sh --check` to check CLI API access. Remote proxies require HTTPS.
+
 - The Harbor roll call now includes `start.sh`, eleven per-seat ATIF traces, job and trial reports, verifier scores, and hub usage and lifecycle records.
 - Added a [Harbor team roll call](evals/task_rex-agent-team_zjzk2evx/README.md) with startup checks, message receipts, orchestrator sign-off and shutdown results for all eleven seats.
 - Fixes from a cloud-lane run. The minder records a seat whose model keeps failing (its screen ends on a model API error) and names a worker to the orchestrator; `./lane follow` shows a notification on the Mac for each one, so an orchestrator that is down is heard of too. At a second redesign stop the orchestrator narrows the PR itself, moving the rest to its own ticket, and tells the user instead of waiting. Stop 2 diffs are read in named slices of at most 200 lines, a conditional recommendation is a question, and a merge refused for a branch rule is not retried with `--admin`. Findings of the same kind on one file are one defect class. New seat-basics and wind-down lines for repeated slips (linting comments, `board scratch-rm`, backticks in board text, a model error on screen, `pgrep` matching itself). Needs `./build && ./lane upload` for the lane parts.

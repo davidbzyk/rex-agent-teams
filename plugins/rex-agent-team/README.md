@@ -406,7 +406,7 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 
 ## Team evals (se.toml)
 
-The [Harbor roll call](../../evals/task_rex-agent-team_zjzk2evx/README.md) shows a complete eleven-seat exchange with inbox receipts and a final sign-off. Each published eval has its own directory under `evals/`. Its `task/` contains the runnable snapshot, `gate.json` records the audit, and `jobs/` holds results for that task. Run `./start.sh --dry-run` inside the eval directory to validate it. The roll call includes an ATIF file for each seat at `jobs/team/<trial>/agent/<seat>/trajectory.json`.
+The [Harbor roll call](../../evals/task_rex-agent-team_zjzk2evx/README.md) shows a complete eleven-seat exchange with inbox receipts and a final sign-off. Each published eval has its own directory under `evals/`. Its `task/` contains the runnable snapshot, `gate.json` records the audit, and `jobs/` holds results for that task. Run `./start.sh --help` for options before setup. Copy `.env.example` to `.env` and follow the [setup instructions](../../evals/task_rex-agent-team_zjzk2evx/SETUP.md). Run `./start.sh --setup`, `./start.sh --check` and `./start.sh --dry-run` to install the locked runtime with uv, check the CLI API proxy and validate the job before starting agents. The roll call includes an ATIF file for each seat at `jobs/team/<trial>/agent/<seat>/trajectory.json`.
 
 `se.toml` tells trace-to-skill how this team runs, so it can take in a lane's saved runs and run the team in containers for a team eval (trace-to-skill MAC evals, run by the team harness). Nothing in the plugin reads it. The format is trace-to-skill's `docs/team-plugins.md`; check the file with `python -m trace_to_skill.se_manifest se.toml`. Every line copies what a lane does:
 
