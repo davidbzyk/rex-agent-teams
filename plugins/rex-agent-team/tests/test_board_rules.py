@@ -5,9 +5,11 @@ ready check read from GitHub."""
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,27 @@ sys.path.insert(0, str(SCRIPTS))
 import board
 
 PR_NEEDS, TELL = board.pr_needs, board.tell_orchestrator  # conftest.py stands in for them
+
+def test_the_readme_puts_each_of_the_templates_classes_on_its_rung():
+    plugin = Path(board.__file__).resolve().parents[1]
+    steps = tomllib.loads((plugin / "templates/team-run/team.toml").read_text())["steps"]
+    line = re.search(r"The template's `team.toml` puts (.*?)\.\s", (plugin / "README.md").read_text())
+    said = {c: rung for part in line[1].split(";") for rung in re.findall(r"on (\w+)$", part.strip()) for c in re.findall(r"`(\w+)`", part)}
+    assert said == {c: s["rung"] for c, s in steps.items() if "rung" in s}
+
+
+def test_the_templates_hard_and_database_work_is_high_seats_and_not_medium_ones(run, capsys):
+    template = Path(board.__file__).resolve().parents[1] / "templates/team-run/team.toml"
+    (run / "team.toml").write_text(template.read_text())
+    (run / "lineup.json").write_text(json.dumps(LINEUP | {"rungs": {"XHIGH": [], "HIGH": ["opus"], "MEDIUM": ["sonnet"], "LOW": ["haiku"]}}))
+    for cls in ("hard", "database"):
+        assert b(run, "add", f"{cls} work", "--class", cls, "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent2") == 1
+    assert "T1 is hard work, rung HIGH; agent2 is on MEDIUM" in capsys.readouterr().err
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
+    assert b(run, "take", "T2", "--seat", "agent1") == 0
+
 
 ROSTER = {
     "run": "t",

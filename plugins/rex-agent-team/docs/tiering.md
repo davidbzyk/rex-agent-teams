@@ -13,15 +13,17 @@ roster.
 
 | Rung | Work | Seats |
 | --- | --- | --- |
-| XHIGH | judgment, design, security, architecture, database, second looks | Opus, Neon at xhigh |
-| HIGH | build to a settled spec, fix findings, research that needs judgment | Opus, Neon, Astra at high |
+| XHIGH | second looks (review) | Opus, Neon at xhigh |
+| HIGH | judgment, design, security, architecture, database, build to a settled spec, fix findings, research that needs judgment | Opus, Neon, Astra at high |
 | MEDIUM | smaller settled specs and fixes, independent QA | Sonnet, Terra, DeepSeek, Grok 4.7, Hydrogen |
 | LOW | near-mechanical: simple lookups, data work, clerk, publish loops, renames | Haiku, Luna |
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
 Reasoning levels are set in each roster and are not changed from here. With every roster as it
 ships, Opus and Neon run at xhigh (XHIGH) and still take HIGH work, and Astra runs at high (HIGH). Until 2026-12-09 only
-Opus did, and a database ticket waited 193 minutes for it while Neon and Sol sat on HIGH.
+Opus did, and a database ticket waited 193 minutes for it while Neon and Sol sat on HIGH. Hard and database work
+sat on XHIGH until 2026-12-16; once the models on HIGH got better, those tickets queued behind two seats
+while HIGH seats sat idle, so both moved to HIGH.
 
 ## Step classes to rungs
 
@@ -31,8 +33,8 @@ Opus did, and a database ticket waited 193 minutes for it while Neon and Sol sat
 | mechanical | LOW: simple lookups too |
 | trace | LOW: lookups and upkeep that open no PR; its seat needs only the `everyone/` skills |
 | build | MEDIUM for a small settled spec, HIGH for a larger one |
-| hard | XHIGH |
-| database | XHIGH: SQL, migrations, triggers, locking, index and query-plan work |
+| hard | HIGH |
+| database | HIGH: SQL, migrations, triggers, locking, index and query-plan work |
 | review | XHIGH, or HIGH from another model family than the builder |
 | qa | MEDIUM, never the builder's seat |
 | ruling | the orchestrator |

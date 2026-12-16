@@ -51,12 +51,12 @@ tabs = []
 
 [steps.hard]
 does = "specs whose approach is still open, security, concurrency, anything a build seat bounced, a redesign after a defect-class stop"
-rung = "XHIGH"
+rung = "HIGH"  # XHIGH until 2026-12-16, when the HIGH seats' models got better and this work queued behind two seats
 tabs = []
 
 [steps.database]
 does = "SQL, migrations, triggers, locking, guards on queries, index and query-plan work (skills/builder/database-work)"
-rung = "XHIGH"
+rung = "HIGH"  # XHIGH until 2026-12-16, as hard
 tabs = []
 
 [steps.review]
