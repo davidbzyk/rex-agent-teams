@@ -108,6 +108,27 @@ def test_a_good_copy_is_kept_under_its_lane_and_the_lane_deleted(tmp_path, files
     saved = json.loads((kept / "run.json").read_text())
     assert {k: saved[k] for k in ("lane", "session", "vm")} == {"lane": "x", "session": session, "vm": "sbx_1"}
     assert saved["saved_at"] == "2026-01-05T09:06:53+0000"
+    assert saved["commits"] == {"start": None, "end": None}  # a lane that gave no readings
+
+
+def test_a_saved_run_keeps_where_the_repo_started_and_ended(tmp_path):
+    start = {"at": "2026-01-05T08:00:00Z", "repo": "o/r", "remote": {"ref": "refs/heads/main", "sha": "a" * 40},
+             "checkout": {"path": "/home/agent/workspace/r", "sha": "a" * 40, "branch": "main", "dirty": False}}
+    finish = start | {"at": "2026-01-05T09:00:00Z", "remote": {"ref": "refs/heads/main", "sha": "b" * 40}}
+    files = GOOD | {"lane-saved/commits/start.json": json.dumps(start).encode(),
+                    "lane-saved/commits/end.json": json.dumps(finish).encode()}  # fmt: skip
+    deleted, run = end(tmp_path, copy_of(files))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    (kept,) = (tmp_path / "saved" / "x").iterdir()
+    assert json.loads((kept / "run.json").read_text())["commits"] == {"start": start, "end": finish}
+
+
+def test_a_reading_that_is_not_json_is_null_and_the_run_still_saved(tmp_path):
+    files = GOOD | {"lane-saved/commits/start.json": b"{cut off"}
+    deleted, run = end(tmp_path, copy_of(files))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    (kept,) = (tmp_path / "saved" / "x").iterdir()
+    assert json.loads((kept / "run.json").read_text())["commits"] == {"start": None, "end": None}
 
 
 def test_a_second_save_of_a_lane_is_a_second_run_beside_the_first(tmp_path):
@@ -922,6 +943,93 @@ def test_a_local_sign_in_gives_each_lane_a_fresh_session_and_the_saved_one_stand
     went = [c for c in did.split("\n> ") if 'cat > $HOME/"$0".json' in c]
     assert '"session": "saved auth-admin"' in went[0] and "fresh" not in went[0]
     assert '"session": "fresh auth-user"' in went[1] and "saved" not in went[1]
+
+
+def git(*args, env):
+    return subprocess.run(["git", *map(str, args)], check=True, env=env, capture_output=True, text=True).stdout.strip()
+
+
+def commits(tmp, *args, env):
+    return subprocess.run([HERE / "bin/lane-commits", *map(str, args)], check=False, env=env, capture_output=True, text=True)
+
+
+def test_lane_commits_records_where_the_repo_started_on_github_and_checked_out_and_where_it_ended(tmp_path):
+    env = fake(tmp_path)
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n[init]\n\tdefaultBranch = main\n")
+    origin, work, other = tmp_path / "o" / "r.git", tmp_path / "workspace" / "r", tmp_path / "other"
+    git("init", "-q", "--bare", origin, env=env)
+    git("clone", "-q", origin, other, env=env)
+    git("-C", other, "commit", "-q", "--allow-empty", "-m", "one", env=env)
+    git("-C", other, "push", "-q", "origin", "main", env=env)
+    git("clone", "-q", origin, work, env=env)
+    first = git("-C", work, "rev-parse", "HEAD", env=env)
+
+    run = commits(tmp_path, "start", work, env=env)
+    assert run.returncode == 0, run.stderr
+    start = json.loads((tmp_path / ".lane-commits/start.json").read_text())
+    assert start["repo"] == "o/r"
+    assert start["remote"] == {"ref": "refs/heads/main", "sha": first}
+    assert {k: start["checkout"][k] for k in ("sha", "branch", "dirty")} == {"sha": first, "branch": "main", "dirty": False}
+
+    # The team merges on GitHub while the lane's clone stays behind, with a change it never committed.
+    git("-C", other, "commit", "-q", "--allow-empty", "-m", "two", env=env)
+    git("-C", other, "push", "-q", "origin", "main", env=env)
+    merged = git("-C", other, "rev-parse", "HEAD", env=env)
+    (work / "left.txt").write_text("x")
+    assert commits(tmp_path, "start", work, env=env).returncode == 0  # lane-start again: the first start stands
+    assert json.loads((tmp_path / ".lane-commits/start.json").read_text()) == start
+
+    run = commits(tmp_path, "end", env=env)
+    assert run.returncode == 0, run.stderr
+    finish = json.loads((tmp_path / ".lane-commits/end.json").read_text())
+    assert finish["remote"]["sha"] == merged
+    assert {k: finish["checkout"][k] for k in ("sha", "dirty")} == {"sha": first, "dirty": True}
+    assert run.stdout.splitlines()[0].startswith("start ") and f"GitHub refs/heads/main {merged}" in run.stdout
+    assert json.loads(commits(tmp_path, "read", env=env).stdout)["remote"]["sha"] == merged
+
+
+def test_lane_commits_reads_a_linked_worktree_and_a_folder_inside_the_checkout_as_their_repo(tmp_path):
+    env = fake(tmp_path)
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n[init]\n\tdefaultBranch = main\n")
+    work, linked = tmp_path / "r", tmp_path / "linked"
+    git("init", "-q", work, env=env)
+    git("-C", work, "commit", "-q", "--allow-empty", "-m", "one", env=env)
+    git("-C", work, "worktree", "add", "-q", "-b", "side", linked, env=env)
+    (linked / "sub").mkdir()
+    for folder, top in ((linked, linked), (linked / "sub", linked)):
+        reading = json.loads(commits(tmp_path, "read", folder, env=env).stdout)
+        assert "error" not in reading
+        assert reading["checkout"]["branch"] == "side"
+        assert Path(reading["checkout"]["path"]).resolve() == top.resolve()
+
+
+def test_lane_commits_records_a_github_it_cannot_reach_and_still_succeeds(tmp_path):
+    env = fake(tmp_path)
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n")
+    work = tmp_path / "r"
+    git("init", "-q", work, env=env)
+    git("-C", work, "commit", "-q", "--allow-empty", "-m", "one", env=env)
+    git("-C", work, "remote", "add", "origin", tmp_path / "gone.git", env=env)
+    run = commits(tmp_path, "start", work, env=env)
+    assert run.returncode == 0, run.stderr
+    start = json.loads((tmp_path / ".lane-commits/start.json").read_text())
+    assert start["remote"]["error"] and start["checkout"]["sha"] == git("-C", work, "rev-parse", "HEAD", env=env)
+
+
+def test_lane_start_records_where_the_repo_starts_before_the_team_starts():
+    start = (HERE / "bin/lane-start").read_text()
+    assert 'lane-commits start "$dir"' in start
+    assert start.index('lane-commits start "$dir"') < start.index("exec /opt/lane/plugin/launch/mac")
+
+
+def test_lane_done_records_where_the_repo_ended_once_nothing_is_left(tmp_path):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    env = fake(tmp_path, psql=f"echo psql >> {tmp_path}/did; cat > /dev/null", board="exit 0",
+               **{"lane-commits": f'echo "lane-commits $*" >> {tmp_path}/did'})  # fmt: skip
+    env |= {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path)}
+    run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "did").read_text().splitlines() == ["lane-commits end", "psql"]
 
 
 def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):

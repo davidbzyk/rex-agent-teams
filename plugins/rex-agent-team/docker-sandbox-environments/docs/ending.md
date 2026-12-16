@@ -35,8 +35,11 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 | `.local/state/rex-agent-team/usage.tsv` | how busy the VM was, every 15 seconds: load, CPUs, memory available, swap, processes killed for memory and the share of time spent waiting on memory, to tell whether a smaller VM (`LANE_CPUS`, `LANE_MEMORY`) would do |
 | `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
 | `lane-saved/panes/` | each Rex pane that could be read, as HTML, named by its seat's window, as it looked before the team stopped |
+| `lane-saved/commits/` | `start.json` and `end.json`, the readings `lane-commits` took (run.json's `commits`) |
 | `atif/` | the converted logs |
-| `run.json` | the lane's name, the orchestrator's session id (null when none ran), the VM id, and when it was saved |
+| `run.json` | the lane's name, the orchestrator's session id (null when none ran), the VM id, when it was saved, and `commits`: where the repo started and ended |
+
+`commits` is `{"start": ..., "end": ...}`. Each reading has `at` (UTC), `repo` (owner/name), `remote` (the default branch on GitHub at that moment: `ref` and `sha`, or `error` when GitHub could not be read) and `checkout` (the lane's clone: `path`, `sha`, `branch`, and `dirty` when it held changes not committed). `start` is taken by `lane-start` right after the repo is pulled, before any seat starts, and is never taken again in that lane; `end` by `lane-done`, or by the save when the lane ended without it. A reading the lane could not give is null. A run of the work is `start.checkout.sha` to `end.remote.sha`.
 
 The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` table says which session logs are whose: `agents` lists each seat's CLI sessions, oldest first, as `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, so `select name, agents from lane` matches every log to its seat. Once a run is all in its folder (and its logs converted, with `LANE_CONVERT`), the save adds a row to the `saved` table (`vm`, `lane`, `folder`, `saved_at`), whose trigger notifies channel `run_saved`: trace-to-skill listens there to refine from the run, and reads the table to catch up on runs saved while it was off. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
 

@@ -183,8 +183,12 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         id=${session:0:8}
         [[ $session != "$vm" ]] || { id=$vm; ((${#id} <= 8)) || id=${id: -8}; }
         dir=$saved/$lane/$stamp-$id
-        jq -n --arg lane "$lane" --arg session "$session" --arg vm "$vm" --arg at "$at" \
-            '{lane: $lane, session: (if $session == $vm then null else $session end), vm: $vm, saved_at: $at}' >run.json ||
+        # Where the repo started and ended (lane-commits); one the lane could not give is null, and never stops the save.
+        from=$(jq -c . lane-saved/commits/start.json 2>/dev/null) || from=null
+        to=$(jq -c . lane-saved/commits/end.json 2>/dev/null) || to=null
+        jq -n --arg lane "$lane" --arg session "$session" --arg vm "$vm" --arg at "$at" --argjson from "${from:-null}" --argjson to "${to:-null}" \
+            '{lane: $lane, session: (if $session == $vm then null else $session end), vm: $vm, saved_at: $at,
+              commits: {start: $from, end: $to}}' >run.json ||
             keep "could not write its run.json"
         # The follow loop and ./lane rm can save one lane at once: mv onto a folder that is there moves into it.
         lock=$saved/.saving waited=0

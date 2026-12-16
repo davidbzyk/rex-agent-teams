@@ -5,6 +5,7 @@
 #   counts         how many rows each table of the record has
 #   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
 #   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
+#   commits/       start.json and end.json: where the repo stood when the lane started and ended (lane-commits)
 # No login files. Nothing is written to the disk, which may be full.
 set -euo pipefail
 main() {
@@ -100,6 +101,15 @@ for repo in ~/workspace/*/; do
         git -C "$tree" ls-files -oz --exclude-standard | tar -C "$tree" --null -T - -cf "$name.new-files.tar"
     done
 done
+
+# Where the repo started and ended (lane-commits), for run.json: an end lane-done did not take is read now.
+rm -rf "$keep/commits" && mkdir -p "$keep/commits"
+[[ ! -f ~/.lane-commits/start.json ]] || cp ~/.lane-commits/start.json "$keep/commits/"
+if [[ -f ~/.lane-commits/end.json ]]; then
+    cp ~/.lane-commits/end.json "$keep/commits/"
+elif [[ -x ~/.local/bin/lane-commits && -f ~/.lane-commits/start.json ]]; then  # a lane from an older image has none
+    ~/.local/bin/lane-commits read > "$keep/commits/end.json" || rm -f "$keep/commits/end.json"
+fi
 
 # A lane that was stopped may come back without its Postgres.
 pg_isready -q -p 5433 || /opt/lane/plugin/server/setup-db 9>&-
