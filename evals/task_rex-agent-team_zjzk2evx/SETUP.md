@@ -12,12 +12,14 @@ chmod 600 .env
 Edit `.env` beside `start.sh`. Use one literal value per line. No shell commands
 or variable expansion are evaluated. Keep this file and raw job logs private.
 
-- Set `TEAM_HARNESS_GIT_URL` to the HTTPS clone URL supplied by the project maintainer.
-  Authenticate through Git, without credentials in the URL. The local builder launcher
-  already has a runtime. A published eval can also use a prepared Trace to Skill
-  workspace by exporting `TRACE_TO_SKILL_WORKSPACE` and leaving the URL blank.
+- For a clone, set `TEAM_HARNESS_GIT_URL` and `HARBOR_GIT_URL` to the HTTPS clone URLs
+  for Team Harness and its Harbor fork. Obtain them from the maintainer. Authenticate
+  through Git without credentials in either URL. Alternatively export
+  `TRACE_TO_SKILL_WORKSPACE` to read those URLs from its configured eval interpreter.
+  Only the private builder launcher uses the builder's environment directly.
 - Set `LANE_PROXY` to your CLI API proxy root and `LANE_PROXY_KEY` to its bearer key.
-  Use a URL reachable from the hub and verifier containers. The launcher maps the
+  Use HTTPS for remote hosts. HTTP works only on loopback. Both containers must
+  be able to reach the proxy. The launcher maps the
   pair to `TEAM_MODEL_UPSTREAM` and `TEAM_MODEL_UPSTREAM_KEY`. An exported pair
   takes precedence over the file. To reuse an existing CLI API configuration, leave
   both fields blank and set `LANE_PROXY_ENV_FILE` to its path. Only `LANE_PROXY` and
@@ -32,8 +34,13 @@ or variable expansion are evaluated. Keep this file and raw job logs private.
 ./start.sh --dry-run
 ```
 
-Setup prepares the pinned runtime through uv or checks the existing environment.
-It creates a missing `.env` and leaves existing values alone. The proxy check calls
+In a clone, setup uses `.python-version` and `uv pip sync` with `requirements.lock`
+to install the recorded versions in a dedicated `.eval-venv/`. Each launch syncs
+this environment, so keep other packages elsewhere. To change Python versions,
+move the old directory aside before setup. Git ignores the installation and `.env`.
+Setup creates a missing `.env` and preserves existing settings.
+
+The proxy check calls
 `GET /v1/models` without generating tokens. It checks host access only. Harbor's dry
 run checks task and import wiring. The team hub handles model login, so Harbor can
 report unresolved agent authentication. Neither check starts agents or tests the judge.

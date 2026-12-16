@@ -8,7 +8,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - `board bg` and `board ran` run in the ticket's `$HOME/.cache/<ID>` scratch when it has no worktree (`ran` only for a ticket with no PR), and the guard judges the command there.
 - The PR queue writes a `stalled` row, naming each check run or review bot still unfinished an hour after the push, and tells the orchestrator once.
 - A compaction re-arms the skill-read hold on Claude Code seats: reads before it no longer count.
-- The Harbor roll call sets up its runtime with uv, reads private settings from `.env` and checks CLI API access before a live trial with `./start.sh --check`.
+- The Harbor roll call installs locked dependencies with uv and reads private settings from `.env`. Run `./start.sh --check` to check CLI API access. Remote proxies require HTTPS.
 
 - The Harbor roll call now includes `start.sh`, eleven per-seat ATIF traces, job and trial reports, verifier scores, and hub usage and lifecycle records.
 - Added a [Harbor team roll call](evals/task_rex-agent-team_zjzk2evx/README.md) with startup checks, message receipts, orchestrator sign-off and shutdown results for all eleven seats.

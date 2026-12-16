@@ -1,10 +1,12 @@
 """Run one team eval. Read only the declared settings and never execute an env file."""
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -24,7 +26,7 @@ JUDGE_ROUTES = {
 }
 HERE = Path(__file__).resolve().parent
 FIELDS = {
-    "TEAM_HARNESS_GIT_URL", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
+    "TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
     "TEAM_MODEL_UPSTREAM_KEY", "TEAM_MODEL_UPSTREAM_AUTH", "REWARDKIT_JUDGE",
     "REWARDKIT_MODEL", "CLAUDE_CODE_MODEL_EFFORT", "AGY_MODEL_EFFORT",
     "REWARDKIT_JUDGE_EFFORT", "REWARDKIT_REASONING_EFFORT",
@@ -44,27 +46,65 @@ def settings(path):
     return values
 
 
-def runtime(pin):
+def workspace_sources(workspace):
+    """Reuse private source URLs from the configured interpreter, never an ambient Harbor."""
+    root = Path(workspace).expanduser().resolve()
+    config = root / "config.json"
+    saved = json.loads(config.read_text()) if config.is_file() else {}
+    python = Path(saved.get("eval_harbor_python") or root / "eval-env/bin/python")
+    if not python.is_file():
+        return {}
+    installed = subprocess.check_output(
+        ["uv", "pip", "freeze", "--python", str(python), "--no-config"], text=True,
+    )
+    sources = {}
+    for name, key in (("team-harness", "TEAM_HARNESS_GIT_URL"), ("harbor", "HARBOR_GIT_URL")):
+        match = re.search(rf"^{name} @ git\+(https://[^@\s]+)@[a-f0-9]{{40}}$", installed, re.M)
+        if match:
+            sources[key] = match[1]
+    return sources
+
+
+def runtime(pin, path):
+    # Only the builder writes "local" and sets PATH. A clone must not pick an unrelated Harbor.
     if pin == "local":
-        return []
-    url = os.environ.get("TEAM_HARNESS_GIT_URL")
-    if url:
-        if not re.fullmatch(r"https://[\w.-]+/[\w./-]+", url):
-            sys.exit("Use a credential-free HTTPS clone URL for TEAM_HARNESS_GIT_URL.")
-        if not shutil.which("uv"):
-            sys.exit("Install uv, then run ./start.sh --setup again.")
-        os.environ.pop("PYTHONPATH", None)
-        os.environ.pop("PYTHONHOME", None)
-        return ["uv", "run", "--no-project", "--isolated", "--no-config", "--python", "3.13",
-                "--with", f"team-harness[hub] @ git+{url}@{pin}"]
+        return Path(sys.executable).parent
+    if not shutil.which("uv"):
+        sys.exit("Install uv, then run ./start.sh --setup again.")
+    lock = HERE / "requirements.lock"
+    version = (HERE / ".python-version").read_text().strip()
+    if f"team-harness @ git+${{TEAM_HARNESS_GIT_URL}}@{pin}" not in lock.read_text().splitlines():
+        sys.exit("The launcher and requirements.lock specify different Team Harness versions.")
+    values = settings(path) if path.is_file() else {}
+    keys = ("TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL")
+    sources = {k: os.environ.get(k) or values.get(k) for k in keys}
     workspace = os.environ.get("TRACE_TO_SKILL_WORKSPACE")
-    if workspace:
-        bindir = Path(workspace).expanduser().resolve() / "eval-env/bin"
-        if (bindir / "harbor").is_file():
-            os.environ["PATH"] = str(bindir) + os.pathsep + os.environ["PATH"]
-            os.environ.pop("PYTHONPATH", None)
-            return []
-    sys.exit("Set TEAM_HARNESS_GIT_URL in .env or use a prepared TRACE_TO_SKILL_WORKSPACE. See SETUP.md.")
+    if workspace and not all(sources.values()):
+        saved = workspace_sources(workspace)
+        sources = {k: v or saved.get(k) for k, v in sources.items()}
+    for name, url in sources.items():
+        if not url or not re.fullmatch(r"https://[\w.-]+/[\w./-]+", url):
+            sys.exit(f"Set {name} to the credential-free HTTPS clone URL in .env. See SETUP.md.")
+
+    # uv syncs only the launcher's own environment. Model credentials stay out of setup.
+    root = HERE / ".eval-venv"
+    if root.is_symlink():
+        sys.exit("Expected .eval-venv to be a local directory.")
+    bindir = root / "bin"
+    python = bindir / "python"
+    os.environ.pop("PYTHONPATH", None)
+    os.environ.pop("PYTHONHOME", None)
+    env = {k: v for k, v in os.environ.items() if k not in FIELDS}
+    env.update(sources)
+    if not python.is_file():
+        subprocess.run(["uv", "venv", "--python", version, str(root), "--no-config"],
+                       check=True, env=env)
+    elif subprocess.check_output([python, "-I", "-c", "import platform; print(platform.python_version())"],
+                                 text=True, env=env).strip() != version:
+        sys.exit(f"Recreate .eval-venv with Python {version}. See SETUP.md.")
+    subprocess.run(["uv", "pip", "sync", "--python", str(python), "--strict", "--no-config", str(lock)],
+                   check=True, env=env)
+    return bindir
 
 
 def proxy_pair(values):
@@ -118,9 +158,7 @@ def main(pin, args):
             out.write((HERE / ".env.example").read_bytes())
         print("Created .env. Fill in your own settings before a live trial.", flush=True)
     if args == ["--setup"]:
-        if path.is_file() and (source := settings(path).get("TEAM_HARNESS_GIT_URL")):
-            os.environ.setdefault("TEAM_HARNESS_GIT_URL", source)
-        cmd = [*runtime(pin), "python", "-c", "import team_harness.harbor, importlib.metadata as m; "
+        cmd = [str(runtime(pin, path) / "python"), "-c", "import team_harness.harbor, importlib.metadata as m; "
                "print('Team Harness is ready with Harbor', m.version('harbor'))"]
         os.execvp(cmd[0], cmd)
 
@@ -133,6 +171,13 @@ def main(pin, args):
     if url and (endpoint.scheme not in ("http", "https") or not endpoint.hostname
                 or endpoint.username is not None or endpoint.query or endpoint.fragment):
         sys.exit("Set the proxy root URL without credentials, query parameters or a fragment.")
+    if endpoint.scheme == "http":
+        try:
+            local = ipaddress.ip_address(endpoint.hostname).is_loopback
+        except ValueError:
+            local = endpoint.hostname == "localhost"
+        if not local:
+            sys.exit("Use HTTPS for remote CLI API proxies. HTTP is limited to loopback.")
     judge = os.environ.get("REWARDKIT_JUDGE", "")
     if args == ["--check"]:
         if not (url and key):
@@ -147,7 +192,7 @@ def main(pin, args):
     # The private builder links jobs to the selected round. Give converters the real
     # root so a trusted parent link does not look like a linked session inside it.
     jobs = (HERE / "jobs").resolve()
-    cmd = [*runtime(pin), "harbor", "run", "-p", str(HERE / "task"), "-o", str(jobs),
+    cmd = [str(runtime(pin, path) / "harbor"), "run", "-p", str(HERE / "task"), "-o", str(jobs),
            "-e", "team_harness.harbor:TeamEnvironment", "-a", "team_harness.harbor:TeamAgent"]
     if url and key and judge in ("claude-code", "agy"):
         # Preserve references in job configs. Harbor resolves them inside the verifier.

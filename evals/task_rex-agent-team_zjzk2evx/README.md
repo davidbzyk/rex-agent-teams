@@ -14,8 +14,8 @@ chmod 600 .env
 ```
 
 Edit [the example settings](.env.example) in your private `.env` copy. Set
-`TEAM_HARNESS_GIT_URL` to the HTTPS clone URL from the maintainer. You need Git access
-to Team Harness and its Harbor dependency. Set `LANE_PROXY` and `LANE_PROXY_KEY` or
+`TEAM_HARNESS_GIT_URL` and `HARBOR_GIT_URL` to the HTTPS clone URLs from the maintainer.
+Git needs access to Team Harness and the matching Harbor fork. Set `LANE_PROXY` and `LANE_PROXY_KEY` or
 point `LANE_PROXY_ENV_FILE` at your existing CLI API settings. The recorded trial used
 `REWARDKIT_JUDGE=claude-code` and `REWARDKIT_MODEL=claude-haiku-5-5`.
 
@@ -25,8 +25,9 @@ point `LANE_PROXY_ENV_FILE` at your existing CLI API settings. The recorded tria
 ./start.sh --dry-run
 ```
 
-[Setup instructions](SETUP.md) cover uv, the workspace option and how proxy settings
-reach the team and judge. The proxy check lists available models from the host.
+Setup uses uv to sync the pinned Python environment from [requirements.lock](requirements.lock)
+into a local `.eval-venv/`. The [setup instructions](SETUP.md) cover Git access, the
+workspace option and how proxy settings reach the team and judge. The proxy check lists available models from the host.
 Harbor checks the job separately and may show unresolved agent auth because the hub
 handles it.
 

@@ -8,26 +8,55 @@ import subprocess
 def test_roll_call_bootstraps_and_routes_seats_and_judge(tmp_path):
     source = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_zjzk2evx"
     folder = tmp_path / "roll call"
-    shutil.copytree(source, folder, ignore=shutil.ignore_patterns("task", "jobs"))
+    shutil.copytree(source, folder, ignore=shutil.ignore_patterns("task", "jobs", ".env", ".eval-venv", ".venv"))
     (folder / ".env").write_text(
         "TEAM_HARNESS_GIT_URL=https://example.org/org/runtime.git\n"
+        "HARBOR_GIT_URL=https://example.org/org/harbor.git\n"
         "LANE_PROXY=https://example.org\nLANE_PROXY_KEY=private-key\n"
         "REWARDKIT_JUDGE=claude-code\nREWARDKIT_MODEL=example\n"
     )
-    for name, script in [
-        ("harbor", "exit 19"),
-        ("uv", 'printf "%s\\n" "$@"; test "$TEAM_MODEL_UPSTREAM" = https://example.org '
-               '&& test "$TEAM_MODEL_UPSTREAM_KEY" = private-key'),
-    ]:
-        tool = tmp_path / name
-        tool.write_text("#!/bin/sh\n" + script + "\n")
-        tool.chmod(0o755)
+    uv = tmp_path / "uv"
+    uv.write_text("""#!/bin/sh
+set -eu
+if [ "$1" = venv ]; then
+    mkdir -p "$4/bin"
+    touch "$4/bin/python"
+    exit 0
+fi
+test "$1 $2" = "pip sync"
+test "$HARBOR_GIT_URL" = https://example.org/org/harbor.git
+test -z "${TEAM_MODEL_UPSTREAM_KEY:-}"
+printf '%s\\n' "$@"
+bin=$(dirname "$4")
+cat > "$bin/harbor" <<'EOF'
+#!/bin/sh
+set -eu
+test "$TEAM_MODEL_UPSTREAM" = https://example.org
+test "$TEAM_MODEL_UPSTREAM_KEY" = private-key
+printf '%s\\n' "$@"
+EOF
+chmod +x "$bin/harbor"
+""")
+    uv.chmod(0o755)
     result = subprocess.run([folder / "start.sh", "--dry-run"], cwd=tmp_path,
                             env={"PATH": f"{tmp_path}:{os.environ['PATH']}"},
                             text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
-    assert "team-harness[hub] @ git+https://example.org/org/runtime.git@" in result.stdout
+    assert "pip\nsync" in result.stdout and str(folder / "requirements.lock") in result.stdout
+    assert "team-harness @ git+${TEAM_HARNESS_GIT_URL}@" in (folder / "requirements.lock").read_text()
     assert "team_harness.harbor:TeamAgent" in result.stdout
     assert "ANTHROPIC_AUTH_TOKEN=${TEAM_MODEL_UPSTREAM_KEY}" in result.stdout
     assert "--allow-verifier-host\nexample.org" in result.stdout
     assert "private-key" not in result.stdout + result.stderr
+
+
+def test_roll_call_rejects_remote_http_before_setup_or_check(tmp_path):
+    source = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_zjzk2evx"
+    for name in ("run_team.py", "start.sh"):
+        shutil.copy2(source / name, tmp_path / name)
+    (tmp_path / ".env").write_text("LANE_PROXY=http://proxy.invalid\nLANE_PROXY_KEY=test-only\n")
+    for flag in ("--dry-run", "--check"):
+        result = subprocess.run([tmp_path / "start.sh", flag], cwd=tmp_path,
+                                env={"PATH": os.environ["PATH"]}, text=True, capture_output=True)
+        assert result.returncode and "Use HTTPS" in result.stderr
+        assert "test-only" not in result.stderr + result.stdout
