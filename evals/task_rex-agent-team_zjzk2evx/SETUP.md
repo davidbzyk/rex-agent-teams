@@ -34,8 +34,9 @@ or variable expansion are evaluated. Keep this file and raw job logs private.
 ./start.sh --dry-run
 ```
 
-In a clone, setup uses `.python-version` and `uv pip sync` with `requirements.lock`
-to install the recorded versions in a dedicated `.eval-venv/`. Each launch syncs
+The launcher uses the host's Python 3 standard library. In a clone, setup reads
+the Python release from the header of `requirements.lock` for Harbor alone. It runs
+`uv pip sync` in a dedicated `.eval-venv/`. Each launch syncs
 this environment, so keep other packages elsewhere. To change Python versions,
 move the old directory aside before setup. Git ignores the installation and `.env`.
 Setup creates a missing `.env` and preserves existing settings.

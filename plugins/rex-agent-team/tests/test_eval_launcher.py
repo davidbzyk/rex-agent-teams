@@ -3,10 +3,14 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 
 def test_roll_call_bootstraps_and_routes_seats_and_judge(tmp_path):
     source = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_zjzk2evx"
+    # A directory-level pin would change the interpreter for unrelated Rex commands.
+    assert not (source / ".python-version").exists()
+    (tmp_path / "python3").symlink_to(sys.executable)
     folder = tmp_path / "roll call"
     shutil.copytree(source, folder, ignore=shutil.ignore_patterns("task", "jobs", ".env", ".eval-venv", ".venv"))
     (folder / ".env").write_text(
@@ -19,6 +23,7 @@ def test_roll_call_bootstraps_and_routes_seats_and_judge(tmp_path):
     uv.write_text("""#!/bin/sh
 set -eu
 if [ "$1" = venv ]; then
+    test "$3" = "$(head -n 1 "$(dirname "$4")/requirements.lock" | cut -d " " -f 3)"
     mkdir -p "$4/bin"
     touch "$4/bin/python"
     exit 0

@@ -25,8 +25,8 @@ point `LANE_PROXY_ENV_FILE` at your existing CLI API settings. The recorded tria
 ./start.sh --dry-run
 ```
 
-Setup uses uv to sync the pinned Python environment from [requirements.lock](requirements.lock)
-into a local `.eval-venv/`. The [setup instructions](SETUP.md) cover Git access, the
+Use Python 3.14 or newer for Rex scripts. Setup uses uv to sync the pinned Python environment from [requirements.lock](requirements.lock)
+into a local `.eval-venv/` for Harbor only. The [setup instructions](SETUP.md) cover Git access, the
 workspace option and how proxy settings reach the team and judge. The proxy check lists available models from the host.
 Harbor checks the job separately and may show unresolved agent auth because the hub
 handles it.

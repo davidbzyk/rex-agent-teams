@@ -72,8 +72,12 @@ def runtime(pin, path):
     if not shutil.which("uv"):
         sys.exit("Install uv, then run ./start.sh --setup again.")
     lock = HERE / "requirements.lock"
-    version = (HERE / ".python-version").read_text().strip()
-    if f"team-harness @ git+${{TEAM_HARNESS_GIT_URL}}@{pin}" not in lock.read_text().splitlines():
+    # Pin only Harbor's virtual environment. Leave the caller's Python selection alone.
+    lines = lock.read_text().splitlines()
+    version = lines[0].removeprefix("# Python ")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        sys.exit("Expected a Python release in the requirements.lock header.")
+    if f"team-harness @ git+${{TEAM_HARNESS_GIT_URL}}@{pin}" not in lines:
         sys.exit("The launcher and requirements.lock specify different Team Harness versions.")
     values = settings(path) if path.is_file() else {}
     keys = ("TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL")
