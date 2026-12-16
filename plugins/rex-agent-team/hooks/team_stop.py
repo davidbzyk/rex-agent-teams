@@ -108,9 +108,10 @@ def unfinished(run: Path, seat: str) -> str | None:
             needs = ", ".join(n for n in needs.split(", ") if "open review thread" not in n)
         if needs and not running(run, {t["id"]}):  # the seat's own job on it may be what fixes it
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
-        up = holds.left_running(t["worktree"], seat, run) if t["state"] == "review" and board.workdir(t) else []
+        where_ = board.run_dir(t) if t["state"] == "review" else None  # where `board bg` started it
+        up = holds.left_running(where_, seat, run) if where_ else []
         if up:
-            todo.append(f"still running in {t['worktree']}: {', '.join(up)}")
+            todo.append(f"still running in {where_}: {', '.join(up)}")
     return "; ".join(todo) or None
 
 

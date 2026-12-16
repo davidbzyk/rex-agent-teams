@@ -1553,3 +1553,26 @@ def test_a_prs_needs_wait_while_the_seats_own_bg_job_on_it_runs(run, monkeypatch
         os.killpg(job.pid, signal.SIGKILL)
         job.wait()
     assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
+
+
+def test_a_compaction_on_an_ended_board_still_tells_the_seat_who_it_is(run, monkeypatch, capsys):
+    started(run)
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "source": "compact"})))
+    monkeypatch.setattr(team_start.board, "change", lambda *a, **k: (_ for _ in ()).throw(board.Refused("the team has ended")))
+    capsys.readouterr()
+    assert team_start.main() == 0
+    out = capsys.readouterr()
+    assert "until you have" in json.loads(out.out)["hookSpecificOutput"]["additionalContext"].lower()
+    assert "compaction was not recorded: the team has ended" in out.err
+
+
+def test_the_stop_hook_names_a_server_left_running_in_the_tickets_scratch(run, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scratch = tmp_path / ".cache" / "T1"
+    scratch.mkdir(parents=True)
+    started(run)
+    assert b(run, "put", "T1", "--seat", "agent2") == 0
+    monkeypatch.setattr(team_stop.holds, "left_running", lambda wt, seat, r: ["41 node"] if wt == str(scratch) else [])
+    assert f"still running in {scratch}: 41 node" in (team_stop.unfinished(run, "agent2") or "")

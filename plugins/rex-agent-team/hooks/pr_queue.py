@@ -51,7 +51,7 @@ QUEUE = (  # one line: gh passes it as a field
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
     " nodes { number headRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
-    " commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } } } }"
+    " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } statusCheckRollup { state } } } } } } } }"
 )
 
 
@@ -94,29 +94,51 @@ def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     return got.get("defaultBranchRef") or {}, prs
 
 
+def pushed_at(commit: dict[str, Any]) -> str:
+    """When the commit reached GitHub: its first check suite's creation, which a push makes; else its commit
+    date, which is older when a seat committed long before it pushed."""
+    suites = (commit.get("checkSuites") or {}).get("nodes") or []
+    return suites[0]["createdAt"] if suites else commit["committedDate"]
+
+
+def reviewers(going: list[str]) -> str:
+    """Who `going`, `unfinished`'s reasons, waits on."""
+    bots = sorted({w.split(" ")[0] for w in going if w != board.NO_REVIEWER})
+    return f"{', '.join(bots)} still reviewing" if bots else "no review bot has reported"
+
+
+def stalled(pr: dict[str, Any], going: list[str], pushed: float) -> tuple[str, str]:
+    """The `stalled` row of a PR whose review is still unfinished STALL after the push."""
+    fix = (
+        "re-run that bot's check or re-request its review; if it cannot review and has commented on the PR,"
+        f" run `board ready {pr['number']} --without <bot>`, and otherwise ask the user"
+    )
+    return "stalled", f"{reviewers(going)} {int(pushed // 60)}m after the push: its review looks stuck: {fix}"
+
+
 def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
     """(state, what is left) once GitHub is done with the PR's head; None while it is not."""
     if pr["mergeable"] == "CONFLICTING":
         return "conflict", "it conflicts with its base: rebase it and push"
     tips = pr["commits"]["nodes"]
     checks = board.blocking(pr, tips[0]["commit"]) if tips else "none"
-    pushed = minder.since(tips[0]["commit"]["committedDate"]) if tips else NO_CHECKS
+    pushed = minder.since(pushed_at(tips[0]["commit"])) if tips else NO_CHECKS
     if checks in minder.RED:
         return "failed", f"a check failed: `gh pr checks {pr['number']}` names it"
     if checks in ("PENDING", "EXPECTED") or (checks == "none" and pushed < NO_CHECKS):
-        return None
+        if pushed < STALL:
+            return None
+        going = [w for w in minder.unfinished(pr["number"], None) if w != board.NO_REVIEWER]
+        return stalled(pr, going, pushed) if going else None  # a review check the base requires, stuck
     if pr["mergeable"] == "UNKNOWN":
         return None
     going = minder.unfinished(pr["number"], None)  # `board ready` waits on these however long ago the push was
     if going and pushed < minder.ROUND:
         return None
     if going:
-        bots = sorted({w.split(" ")[0] for w in going if w != board.NO_REVIEWER})
-        who = f"{', '.join(bots)} still reviewing" if bots else "no review bot has reported"
         if pushed >= STALL:  # a new state: a new row, and the orchestrator is told once
-            fix = f"re-run that bot's check or re-request its review, or run `board ready {pr['number']} --without <bot>` if it cannot review"
-            return "stalled", f"{who} {int(pushed // 60)}m after the push: its review looks stuck: {fix}"
-        return "reviewing", f"{who} {int(pushed // 60)}m after the push: board ready waits for them; nothing to do yet"
+            return stalled(pr, going, pushed)
+        return "reviewing", f"{reviewers(going)} {int(pushed // 60)}m after the push: board ready waits for them; nothing to do yet"
     if pushed < minder.ROUND:
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:

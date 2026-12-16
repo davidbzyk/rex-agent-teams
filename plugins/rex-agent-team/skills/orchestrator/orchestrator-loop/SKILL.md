@@ -29,9 +29,10 @@ Before the first assignment:
   work on something else.
 - When the run's `team.toml` sets `setup_check`, run that command once.
 - When `gh api repos/OWNER/NAME/branches/main/protection` (or the repo's rulesets) requires an approving review,
-  ask the user once, with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own), with your recommendation, whether you may merge with `--admin` once `board ready` printed ready: every
-  seat is the same GitHub account, so none can approve. Write the answer word for word under "This run's
-  rulings" in `brief.md`. A yes covers every PR of the run, not only the ones named that turn.
+  ask the user once, with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own), with your recommendation, whether you may merge with `--admin` once `board ready` printed ready and the missing approval is all GitHub
+  still blocks it on: every seat is the same GitHub account, so none can approve. Write the answer word for word
+  under "This run's rulings" in `brief.md`. A yes covers every PR of the run, not only the ones named that turn, and
+  no other branch rule; a no is not asked again.
 - Standing rules go into the run's `brief.md` and are sent only to seats holding a ticket, never as a
   broadcast: a broadcast wakes idle seats into a full onboarding.
 
@@ -214,10 +215,13 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
    the approval; a transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
-   tested at its head first. If `board ready` says GitHub still blocks the merge, or `gh pr merge` says the base
-   branch policy prohibits it: with the run's ruling, merge with `gh pr merge <pr> --squash --admin --match-head-commit <sha>`;
-   the guard still checks `board ready` at that head. Without one, never retry with `--admin`: ask now with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own),
-   never inside a status message, and `board block <ticket> "approval: <the question>" --human`. Before you
+   tested at its head first. When `board ready` says GitHub still blocks the merge with `approval: review_required`
+   (the approval no seat can give): with the run's yes, merge with `gh pr merge <pr> --squash --admin --match-head-commit <sha>`;
+   the guard still checks `board ready` at that head. With the run's no, `board block <ticket> "approval: needs a person's approving review" --human`
+   and ask nothing again. With no answer yet, ask now with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own),
+   never inside a status message, and `board block <ticket> "approval: <the question>" --human`. Any other block
+   (`board ready` naming a branch rule the checks do not show, or `gh pr merge` saying the base branch policy
+   prohibits it with the approval given) is never merged with `--admin` on that ruling: ask about that rule. Before you
    recommend a branch rule (required approving reviews, required reviewers), name the seat or bot that can satisfy
    it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
 5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:

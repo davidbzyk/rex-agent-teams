@@ -475,6 +475,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         for key in ("spec", "spec_text", "branch", "worktree", "pr", "class"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
+        if e.get("pr") and (t["ran"] or {}).get("scratch"):  # a run in the scratch is no run of the PR's code
+            t["ran"] = None
         if op == "note" and e.get("spec") and not e.get("spec_text"):  # a new spec with no text: the old text is not its
             t["spec_text"] = None
         if e.get("worktree_gone"):  # a carried ticket's worktree, gone with the earlier run's machine
@@ -1699,13 +1701,14 @@ def must_have_run(run: Path, seat: str, t: dict[str, Any], pr: Any) -> None:
 
 
 def must_be_down(run: Path, seat: str, t: dict[str, Any]) -> None:
-    """Refused while something the seat whose ticket `t` is started still runs in its worktree. That
-    seat is held, whoever asked; the person is not refused."""
+    """Refused while something the seat whose ticket `t` is started still runs in its worktree or
+    scratch. That seat is held, whoever asked; the person is not refused."""
     whose = t["seat"] or t["owner"]
-    if not whose or not workdir(t) or seat == human.seat():
+    where_ = run_dir(t)
+    if not whose or not where_ or seat == human.seat():
         return
-    up = holds.left_running(t["worktree"], whose, run)
-    broke = f"{whose} left this running in {t['worktree']}: {', '.join(up)}. Stop it first" if up else None
+    up = holds.left_running(where_, whose, run)
+    broke = f"{whose} left this running in {where_}: {', '.join(up)}. Stop it first" if up else None
     rule(run, whose, "running", broke, t["id"])
 
 
@@ -1731,7 +1734,7 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
     text = f"ran `{' '.join(line.split())}`: exit {code}"
-    e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip(), dirty=dirty)
+    e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip(), dirty=dirty, scratch=not git_)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         now = ticket(tickets, args.id)

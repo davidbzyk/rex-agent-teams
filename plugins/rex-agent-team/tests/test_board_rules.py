@@ -1224,3 +1224,29 @@ def test_ran_keeps_a_prs_real_run_out_of_the_scratch(run, tmp_path, monkeypatch,
     assert b(run, *seated("ran", "T1", "true")) == 1  # board ready checks it ran on the PR head
     assert "has PR 7: run it in the PR's worktree" in capsys.readouterr().err
     assert not tickets(run)["T1"]["ran"]
+
+
+def test_a_scratch_run_is_no_run_of_a_pr_attached_later(run, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache" / "T1").mkdir(parents=True)
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0
+    assert tickets(run)["T1"]["ran"]["scratch"]
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    assert not tickets(run)["T1"]["ran"]  # board ready asks for a run on the PR head
+    capsys.readouterr()
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 1
+    assert "has no real run recorded" in capsys.readouterr().err
+
+
+def test_a_seat_stops_what_it_left_running_in_the_tickets_scratch(run, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scratch = tmp_path / ".cache" / "T1"
+    scratch.mkdir(parents=True)
+    b(run, "add", "research", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    where = []
+    monkeypatch.setattr(board.holds, "left_running", lambda wt, seat, r: where.append(wt) or ["41 node"])
+    assert b(run, "put", "T1", "--seat", "agent1") == 1
+    assert where == [str(scratch)] and f"left this running in {scratch}: 41 node" in capsys.readouterr().err

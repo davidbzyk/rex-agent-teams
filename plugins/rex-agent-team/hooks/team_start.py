@@ -46,7 +46,7 @@ def main() -> int:
         try:
             text = "compacted: reads its skills again"
             board.change(Path(run), lambda _: [board.event(seat, "compacted", board.NO_TICKET, session=call.session, text=text)])
-        except (board.BoardError, pg.PgError, OSError) as e:  # as recorded(): the intro is still told
+        except (board.BoardError, board.Refused, pg.PgError, OSError) as e:  # an ended board too: the intro is still told
             print(f"team_start: {seat}'s compaction was not recorded: {e}", file=sys.stderr)
     return calls.tell(call, intro(run, seat))
 

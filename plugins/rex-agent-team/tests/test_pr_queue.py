@@ -205,8 +205,11 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
     assert "blocked: waits on T1's migration" in sent[2] and "waiting on the user" not in sent[2]
 
 
-def reviewer(monkeypatch, status: str, pushed_ago: int = 1800) -> tuple[str, str] | None:
-    """clear() of a PR pushed `pushed_ago` seconds ago whose github-actions review run is at `status`, read as `board ready` reads it."""
+def reviewer(
+    monkeypatch, status: str, pushed_ago: int = 1800, rollup: str = "SUCCESS", merge: str = "CLEAN", committed_ago: int | None = None
+) -> tuple[str, str] | None:
+    """clear() of a PR pushed `pushed_ago` seconds ago (its first check suite; committed `committed_ago` seconds
+    ago, the same when None) whose github-actions review run is at `status`, read as `board ready` reads it."""
     head = "h1"
     run = {"name": "review", "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None}
     full = {
@@ -218,9 +221,11 @@ def reviewer(monkeypatch, status: str, pushed_ago: int = 1800) -> tuple[str, str
     }  # fmt: skip
     monkeypatch.setattr(pr_queue.board, "whole_pr", lambda number, cwd, repo: ({}, full, None))
     monkeypatch.setattr(pr_queue.board, "commit_suites", lambda oid, cwd, repo: [])
-    pushed = (datetime.now(UTC) - timedelta(seconds=pushed_ago)).isoformat()
-    tip = {"committedDate": pushed, "statusCheckRollup": {"state": "SUCCESS"}}
-    pr = {"number": 7, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "open": [], "commits": {"nodes": [{"commit": tip}]}}
+    ago = lambda s: (datetime.now(UTC) - timedelta(seconds=s)).isoformat()  # noqa: E731
+    tip = {"committedDate": ago(pushed_ago if committed_ago is None else committed_ago), "statusCheckRollup": {"state": rollup}}
+    if committed_ago is not None:
+        tip["checkSuites"] = {"nodes": [{"createdAt": ago(pushed_ago)}]}
+    pr = {"number": 7, "mergeable": "MERGEABLE", "mergeStateStatus": merge, "open": [], "commits": {"nodes": [{"commit": tip}]}}
     return pr_queue.clear(pr)
 
 
@@ -234,6 +239,23 @@ def test_a_review_still_running_an_hour_after_the_push_is_stalled(monkeypatch):
     state, text = reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=pr_queue.STALL + 60)
     assert state == "stalled" and "github-actions still reviewing 61m after the push" in text
     assert "`board ready 7 --without <bot>`" in text and "re-request its review" in text
+
+
+def test_a_required_review_check_stuck_queued_is_stalled(monkeypatch):
+    """A queued review check the base requires keeps the rollup PENDING and the PR BLOCKED."""
+    assert reviewer(monkeypatch, "QUEUED", rollup="PENDING", merge="BLOCKED") is None
+    state, text = reviewer(monkeypatch, "QUEUED", pushed_ago=pr_queue.STALL + 60, rollup="PENDING", merge="BLOCKED")
+    assert state == "stalled" and "github-actions still reviewing 61m after the push" in text
+
+
+def test_a_pending_check_with_every_review_done_is_never_stalled(monkeypatch):
+    assert reviewer(monkeypatch, "COMPLETED", pushed_ago=pr_queue.STALL + 60, rollup="PENDING", merge="BLOCKED") is None
+
+
+def test_a_commit_pushed_long_after_it_was_made_is_timed_from_the_push(monkeypatch):
+    assert reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=60, committed_ago=pr_queue.STALL + 60) is None
+    state, text = reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=1800, committed_ago=pr_queue.STALL * 3)
+    assert state == "reviewing" and "30m after the push" in text
 
 
 def test_a_review_that_stalls_at_one_head_is_a_new_row(monkeypatch, tmp_path):
