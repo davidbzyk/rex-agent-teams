@@ -11,8 +11,10 @@ kept=$HOME/.lane-commits
 read_at() {  # <folder>: one reading as JSON
     local dir=$1 origin head ref sha remote branch now dirty=false repo=null
     now=$(date -u +%FT%TZ)
-    [[ -d $dir/.git ]] || { jq -n --arg d "$dir" --arg at "$now" '{at: $at, path: $d, error: "no git repo here"}'; return; }
     export GIT_OPTIONAL_LOCKS=0
+    # Git finds the repo, so a linked worktree (whose .git is a file) or a folder inside the checkout reads as its repo.
+    dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) ||
+        { jq -n --arg d "$1" --arg at "$now" '{at: $at, path: $d, error: "no git repo here"}'; return; }
     origin=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
     [[ ! $origin =~ ([^/:]+/[^/:]+)$ ]] || repo=$(jq -n --arg r "${BASH_REMATCH[1]%.git}" '$r')
     # The default branch as GitHub has it now, not as this clone last fetched it.

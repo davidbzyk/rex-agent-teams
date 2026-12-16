@@ -988,6 +988,21 @@ def test_lane_commits_records_where_the_repo_started_on_github_and_checked_out_a
     assert json.loads(commits(tmp_path, "read", env=env).stdout)["remote"]["sha"] == merged
 
 
+def test_lane_commits_reads_a_linked_worktree_and_a_folder_inside_the_checkout_as_their_repo(tmp_path):
+    env = fake(tmp_path)
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n[init]\n\tdefaultBranch = main\n")
+    work, linked = tmp_path / "r", tmp_path / "linked"
+    git("init", "-q", work, env=env)
+    git("-C", work, "commit", "-q", "--allow-empty", "-m", "one", env=env)
+    git("-C", work, "worktree", "add", "-q", "-b", "side", linked, env=env)
+    (linked / "sub").mkdir()
+    for folder, top in ((linked, linked), (linked / "sub", linked)):
+        reading = json.loads(commits(tmp_path, "read", folder, env=env).stdout)
+        assert "error" not in reading
+        assert reading["checkout"]["branch"] == "side"
+        assert Path(reading["checkout"]["path"]).resolve() == top.resolve()
+
+
 def test_lane_commits_records_a_github_it_cannot_reach_and_still_succeeds(tmp_path):
     env = fake(tmp_path)
     (tmp_path / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n")
