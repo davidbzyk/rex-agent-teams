@@ -318,7 +318,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
             # A seat whose model keeps failing, as the lane's minder records it: a lane whose orchestrator is down may
             # still look busy, and nobody on it can say so (2026-12-15). tell puts the text in an AppleScript string.
-            if downs=$(psql -XqAt -F $'\t' -v vm="$2" -v since="$downat" -d "$db" <<<"select copied, row->'body'->>'text' from record where vm = :'vm' and tbl = 'events' and row->'body'->>'by' = 'minder' and row->'body'->>'op' = 'down' and copied > :'since' order by copied"); then
+            if downs=$(psql -XqAt -F $'\t' -v vm="$2" -v since="$downat" -d "$db" <"$here/sync/downs.sql"); then
                 while IFS=$'\t' read -r at text; do
                     [[ -n $at ]] || continue
                     tell "$1: ${text//[\"\\]/}. Sign that CLI in again on your proxy, or restart the seat"

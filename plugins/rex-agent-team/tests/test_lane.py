@@ -11,6 +11,7 @@ import signal
 import subprocess
 import tarfile
 import time
+import uuid
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -359,8 +360,10 @@ def test_sync_has_follow_tell_the_down_rows_its_first_copy_brings(tmp_path):
         tmp_path,
         sbx="""echo '[{"name": "x", "id": "sbx_1"}]'""",
         ssh="cat >/dev/null",
-        psql=f"""cat >/dev/null; for a in "$@"; do [[ $a != *mac.sql ]] || {{ sleep 1.1; date -u '+%F %T+00' > {copied}; }}; done; true""",
+        psql=f"""cat >/dev/null; for a in "$@"; do [[ $a != *mac.sql ]] || date -u '+%F %T+00' > {copied}; done; true""",
         pgrep="exit 1", nohup=f'printf "%s\\n" "$@" > {started}', createdb="",
+        # a clock that moves on a second at each reading
+        date=f"""n=$(( $(cat {tmp_path}/clock 2>/dev/null || echo 0) + 1 )); echo $n > {tmp_path}/clock; printf '2000-01-01 00:00:%02d+00\\n' $n""",
     )  # fmt: skip
     subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
     for _ in range(100):  # sync starts follow in the background
@@ -369,6 +372,31 @@ def test_sync_has_follow_tell_the_down_rows_its_first_copy_brings(tmp_path):
         time.sleep(0.05)
     *_, follow, lane, vm, since = started.read_text().splitlines()
     assert (follow, lane, vm) == ("follow", "x", "sbx_1") and since < copied.read_text().strip()
+
+
+def test_follow_tells_only_this_runs_seats_that_are_still_down(tmp_path, pg_cluster):
+    """A lane of a used name carries the last one's events; a seat that answered again is no news."""
+    def sql(dsn, text):
+        return subprocess.run(["psql", "-XqAt", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-d", dsn, "-c", text],
+                              check=True, capture_output=True, text=True).stdout.strip()  # fmt: skip
+
+    name = "mac" + uuid.uuid4().hex[:12]
+    sql(pg_cluster, f"create database {name}")
+    mac = pg_cluster.replace("/postgres?", f"/{name}?")
+    subprocess.run(["psql", "-Xq", "-d", mac, "-f", HERE / "sync/setup.sql"], check=True, capture_output=True)
+    runs = [("run-1", "2026-12-14T10:00:00+00:00"), ("run-2", "2026-12-15T10:00:00+00:00")]
+    downs = [(1, "run-1", "down", "agent3"), (2, "run-2", "down", "agent4"), (3, "run-2", "down", "agent5"), (4, "run-2", "up", "agent5")]
+    rows = [("runs", run, {"id": run, "started": at}) for run, at in runs] + [
+        ("events", str(n), {"n": n, "run_id": run, "body": {"by": "minder", "op": op, "for_seat": seat, "text": f"{seat} {op}"}})
+        for n, run, op, seat in downs
+    ]
+    for tbl, key, row in rows:
+        sql(mac, f"insert into record (vm, tbl, key, row) values ('sbx_1', '{tbl}', '{key}', '{json.dumps(row)}')")
+    told = subprocess.run(
+        ["psql", "-XqAt", "-F", "\t", "-v", "vm=sbx_1", "-v", "since=2000-01-01 00:00:00+00", "-d", mac],
+        stdin=(HERE / "sync/downs.sql").open(), check=True, capture_output=True, text=True,
+    ).stdout  # fmt: skip
+    assert [ln.split("\t")[1] for ln in told.splitlines()] == ["agent4 down"]
 
 
 def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tmp_path):
