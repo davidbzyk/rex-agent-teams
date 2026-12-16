@@ -20,6 +20,8 @@ Before the first assignment:
   message.
 - In a cloud lane, read `$HOME/.lane-sign-ins` and ask the user once, in your first reply, for any
   browser sign-in it lacks, naming `./lane sign-in <lane> <name>` on their Mac.
+- In a cloud lane, run `lane-commits` and put its `start` line (where the repo stood on GitHub and in the
+  lane's clone before any seat started) at the top of the Pick-up-here issue as you open it.
 - Every rung that has seats has a ticket. Write mechanical tickets for the LOW seats, or do not start them.
 - Split a hard ticket so the MEDIUM seats get build slices.
 - Never open a blocking menu, and never hold work on a question the architecture already established

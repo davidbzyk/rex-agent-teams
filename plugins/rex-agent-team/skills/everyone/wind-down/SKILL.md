@@ -96,4 +96,5 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    so: nobody watches the lane, and until it runs the lane keeps billing. It saves every seat's logs and
    pane, then deletes the lane. A lane where no ticket is taken or ready and every open one waits on the
    user or a release is at its end too: push every branch, hand off, and run `lane-done` in that turn once `board left`
-   names nothing.
+   names nothing. Before the last update of the Pick-up-here issue, run `lane-commits end` and put its
+   `start` and `end` lines at the top: where the repo started and ended, on GitHub and in the lane's clone.

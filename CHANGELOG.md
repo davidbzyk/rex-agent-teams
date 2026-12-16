@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A lane records where its repo started (right after the pull) and where it ended (at `lane-done`, or at the save): GitHub's default-branch commit and the commit checked out. `lane-commits` prints both for the Pick-up-here issue, and the saved run's `run.json` keeps them as `commits`.
 - The roll call shows `./start.sh --help` before setup, keeps model credentials out of uv and uses complete proxy settings together.
 
 - `board ready` prints GitHub's approval state, and a line when GitHub still blocks a merge every check passed (a required approval no seat can give); its exit code is unchanged. The orchestrator asks the user once per run whether it may merge such PRs with `--admin`, and records the answer as a run ruling.

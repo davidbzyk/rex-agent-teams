@@ -14,6 +14,8 @@ if ! left=$("${LANE_PLUGIN:-/opt/lane/plugin}/bin/board" left --end 2>&1); then
     printf 'lane-done: not ending the lane, this is left:\n%s\nDo each, then run lane-done again.\n' "$left" >&2
     exit 1
 fi
+# Where the work ended, for run.json; the save takes it itself when this could not.
+lane-commits end || echo "lane-done: where the repo ended could not be recorded; the save reads it instead" >&2
 if ! psql -Xq -v ON_ERROR_STOP=1 -v team="$team" -d "postgresql:///rex_agent_team?port=5433" <<'SQL'
 insert into notes (team, key, value, by) values (:'team', 'lane-done', 'true', 'orchestrator')
     on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();
