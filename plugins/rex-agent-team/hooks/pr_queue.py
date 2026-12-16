@@ -51,7 +51,7 @@ QUEUE = (  # one line: gh passes it as a field
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
     " nodes { number headRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
-    " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } statusCheckRollup { state } } } } } } } }"
+    " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } } } } } }"
 )
 
 
@@ -95,10 +95,12 @@ def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
 
 
 def pushed_at(commit: dict[str, Any]) -> str:
-    """When the commit reached GitHub: its first check suite's creation, which a push makes; else its commit
-    date, which is older when a seat committed long before it pushed."""
-    suites = (commit.get("checkSuites") or {}).get("nodes") or []
-    return suites[0]["createdAt"] if suites else commit["committedDate"]
+    """When the commit reached GitHub: the first check suite or commit status made at it, which follow the push
+    (a repo may report only statuses); else, in a repo with neither, its commit date, which is older when a seat
+    committed long before it pushed."""
+    made = [s["createdAt"] for s in (commit.get("checkSuites") or {}).get("nodes") or []]
+    made += [c["createdAt"] for c in (commit.get("status") or {}).get("contexts") or []]
+    return max(made, key=minder.since) if made else commit["committedDate"]  # the longest ago
 
 
 def reviewers(going: list[str]) -> str:

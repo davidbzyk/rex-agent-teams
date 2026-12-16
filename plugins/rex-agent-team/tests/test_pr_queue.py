@@ -207,7 +207,7 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
 
 def reviewer(
     monkeypatch, status: str, pushed_ago: int = 1800, rollup: str = "SUCCESS", merge: str = "CLEAN", committed_ago: int | None = None,
-    name: str = "review",
+    name: str = "review", statused: bool = False,
 ) -> tuple[str, str] | None:
     """clear() of a PR pushed `pushed_ago` seconds ago (its first check suite; committed `committed_ago` seconds
     ago, the same when None) whose github-actions run `name` is at `status`, read as `board ready` reads it."""
@@ -224,8 +224,9 @@ def reviewer(
     monkeypatch.setattr(pr_queue.board, "commit_suites", lambda oid, cwd, repo: [])
     ago = lambda s: (datetime.now(UTC) - timedelta(seconds=s)).isoformat()  # noqa: E731
     tip = {"committedDate": ago(pushed_ago if committed_ago is None else committed_ago), "statusCheckRollup": {"state": rollup}}
-    if committed_ago is not None:
-        tip["checkSuites"] = {"nodes": [{"createdAt": ago(pushed_ago)}]}
+    if committed_ago is not None:  # pushed when its first check suite, or with `statused` its first status, was made
+        made = {"nodes": [{"createdAt": ago(pushed_ago)}]} if not statused else {"contexts": [{"createdAt": ago(pushed_ago)}]}
+        tip["status" if statused else "checkSuites"] = made
     pr = {"number": 7, "mergeable": "MERGEABLE", "mergeStateStatus": merge, "open": [], "commits": {"nodes": [{"commit": tip}]}}
     return pr_queue.clear(pr)
 
@@ -263,6 +264,12 @@ def test_a_pending_check_with_every_review_done_is_never_stalled(monkeypatch):
 def test_a_commit_pushed_long_after_it_was_made_is_timed_from_the_push(monkeypatch):
     assert reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=60, committed_ago=pr_queue.STALL + 60) is None
     state, text = reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=1800, committed_ago=pr_queue.STALL * 3)
+    assert state == "reviewing" and "30m after the push" in text
+
+
+def test_a_repo_that_reports_only_statuses_is_timed_from_its_first_status(monkeypatch):
+    assert reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=60, committed_ago=pr_queue.STALL * 3, statused=True) is None
+    state, text = reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=1800, committed_ago=pr_queue.STALL * 3, statused=True)
     assert state == "reviewing" and "30m after the push" in text
 
 

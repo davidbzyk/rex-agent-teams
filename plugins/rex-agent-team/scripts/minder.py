@@ -184,11 +184,12 @@ def nag(run: Path) -> None:
         t = tickets.get(str((rules.get("running") or {}).get("about")))
         if t is None:
             continue
-        up = holds.left_running(t["worktree"], seat, run) if board.workdir(t) else []
+        where_ = board.run_dir(t)  # the worktree, else the scratch `board bg` ran it in
+        up = holds.left_running(where_, seat, run) if where_ else []
         if not up:
             board.rule(run, seat, "running", None)
         else:
-            send(run, "orchestrator", f"{seat} still has this running in {t['worktree']}: {', '.join(up)}. Have it stopped.")
+            send(run, "orchestrator", f"{seat} still has this running in {where_}: {', '.join(up)}. Have it stopped.")
 
 
 def deliver(run: Path) -> None:

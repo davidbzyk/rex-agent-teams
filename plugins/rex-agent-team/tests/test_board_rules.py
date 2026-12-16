@@ -1250,3 +1250,35 @@ def test_a_seat_stops_what_it_left_running_in_the_tickets_scratch(run, tmp_path,
     monkeypatch.setattr(board.holds, "left_running", lambda wt, seat, r: where.append(wt) or ["41 node"])
     assert b(run, "put", "T1", "--seat", "agent1") == 1
     assert where == [str(scratch)] and f"left this running in {scratch}: 41 node" in capsys.readouterr().err
+
+
+def test_a_scratch_run_that_ends_after_a_pr_is_attached_is_no_run_of_it(run, tmp_path, monkeypatch, capsys):
+    """`board bg` in the scratch, a PR attached while it runs, then its `ran` lands: still no run of the PR's code."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache" / "T1").mkdir(parents=True)
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    late = board.event("agent1", "ran", "T1", text="true", code=0, head="", dirty=False, scratch=True)
+    board.change(run, lambda _: [late])
+    assert not tickets(run)["T1"]["ran"]
+    capsys.readouterr()
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 1
+    assert "has no real run recorded" in capsys.readouterr().err
+
+
+def test_the_minder_keeps_a_hold_on_a_server_left_running_in_the_scratch(run, tmp_path, monkeypatch, capsys):
+    import minder
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scratch = tmp_path / ".cache" / "T1"
+    scratch.mkdir(parents=True)
+    b(run, "add", "research", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    monkeypatch.setattr(board.holds, "left_running", lambda wt, seat, r: ["41 node"] if wt == str(scratch) else [])
+    assert b(run, "put", "T1", "--seat", "agent1") == 1  # the hold
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
+    minder.nag(run)
+    assert sent == [f"agent1 still has this running in {scratch}: 41 node. Have it stopped."]
+    assert "running" in board.holds_now(run, board.read_events(run)[0]).get("agent1", {})

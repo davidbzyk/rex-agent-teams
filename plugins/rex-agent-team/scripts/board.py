@@ -475,8 +475,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         for key in ("spec", "spec_text", "branch", "worktree", "pr", "class"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
-        if e.get("pr") and (t["ran"] or {}).get("scratch"):  # a run in the scratch is no run of the PR's code
-            t["ran"] = None
+        if e.get("pr") and (t["ran"] or {}).get("scratch"):  # a run in the scratch is no run of the PR's code,
+            t["ran"] = None  # whichever of the PR and the run came first
         if op == "note" and e.get("spec") and not e.get("spec_text"):  # a new spec with no text: the old text is not its
             t["spec_text"] = None
         if e.get("worktree_gone"):  # a carried ticket's worktree, gone with the earlier run's machine
@@ -505,7 +505,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         elif op == "reopen":
             t.update(state="open", seat=None, reopens=t["reopens"] + 1)
         elif op == "ran":
-            t["ran"] = None if e.get("code") else e
+            t["ran"] = None if e.get("code") or (e.get("scratch") and t["pr"]) else e
         elif op == "block":
             # Runs recorded before 0.8.0 marked a question with the person's seat as the key.
             asks = e.get("human") or e.get(human.seat())
