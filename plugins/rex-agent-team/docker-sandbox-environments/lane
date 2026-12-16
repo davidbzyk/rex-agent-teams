@@ -12,7 +12,7 @@
 #   ./lane ls                        the lanes running, and lanes.csv: each one's Rex and ssh addresses and board
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
 # Once, before the first lane: sbx login; sbx --cloud setup ssh; ./secrets; ./build; ./lane upload
-# A lane stops after LANE_TTL (default 23h50m, the longest Docker allows); its disk is kept. An hour before Docker's
+# A lane stops LANE_TTL after it is made (default 23h50m, the longest Docker allows), busy or not; its disk is kept. An hour before Docker's
 # 24 hours are up, its orchestrator is told to wrap up. Every LANE_ setting is in .env.example.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -241,7 +241,7 @@ poke() { say_to_lead "$2" "$3"; }  # <lane> <vm id> <text>: to the lane's orches
 # 20 minutes it stays quiet.
 # Docker ends a lane 24 hours after it was made, whatever LANE_TTL says. With an hour left, this tells its orchestrator
 # once to wrap up. Docker's list of lanes, which this reads before each connection, says when it was made. Its expires_at
-# is not that end: it is the idle timeout, which this loop's connection keeps putting off. A marker in sync/ keeps a
+# is LANE_TTL's end, which gets no such line. A marker in sync/ keeps a
 # restarted follow from telling it twice.
 wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
 left() {  # <Docker's list of lanes> <vm id>: seconds until that lane's 24 hours are up
