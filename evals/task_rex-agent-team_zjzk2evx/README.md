@@ -1,0 +1,44 @@
+# Rex team roll call
+
+[Task](task/task.toml) · [Instructions](task/instruction.md) · [Judge criteria](task/tests/rubric/quality/judge.toml) · [Scores](gate.json) · [Messages and inbox receipts](jobs/team/task_rex-agent-team_zjzk2evx__kQaQZJn/exchange.json) · [Startup and shutdown](jobs/team/task_rex-agent-team_zjzk2evx__kQaQZJn/startup.json)
+
+This development example checks whether the Mac roster can start in Harbor, register the plugin, exchange messages and shut down. The plugin snapshots inside `task/` are frozen inputs from revision `11b73b1`. Make plugin changes in the main plugin directory and generate a new eval to test a newer version.
+
+## Local trial on December 16, 2026
+
+| Trial | Initialization | Communication | Shutdown | Quality |
+|---|---:|---:|---:|---:|
+| Empty control | 0.0 | 0.0 | 0.0 | 0.0 |
+| Solo reference | 0.0 | 0.0 | 0.0 | 0.0 |
+| Live team | 1.0 | 1.0 | 1.0 | 1.0 |
+
+The lead sent ten individual greetings. Each worker retrieved its greeting, sent its own response and had the response retrieved by the lead. Times are UTC.
+
+| Worker | CLI | Greeting sent | Worker read | Worker replied | Lead read |
+|---|---|---|---|---|---|
+| agent1 | claude | 12:43:58.841 | 12:44:04.152 | 12:44:06.539 | 12:44:07.310 |
+| agent2 | claude | 12:43:59.035 | 12:44:05.037 | 12:44:06.982 | 12:44:07.310 |
+| agent3 | claude | 12:43:59.231 | 12:44:04.629 | 12:44:05.614 | 12:44:05.616 |
+| agent4 | codex | 12:43:59.418 | 12:44:06.144 | 12:44:09.349 | 12:44:10.602 |
+| agent5 | codex | 12:43:59.618 | 12:44:05.406 | 12:44:08.549 | 12:44:09.147 |
+| agent6 | codex | 12:43:59.822 | 12:44:06.256 | 12:44:09.291 | 12:44:10.602 |
+| agent7 | agy | 12:44:00.038 | 12:44:09.231 | 12:44:12.731 | 12:44:12.734 |
+| agent8 | cursor-agent | 12:44:00.234 | 12:44:14.894 | 12:44:16.316 | 12:44:16.318 |
+| agent9 | agy | 12:44:00.430 | 12:44:15.052 | 12:44:19.583 | 12:44:19.586 |
+| agent10 | pi | 12:44:00.620 | 12:44:08.786 | 12:44:10.068 | 12:44:10.602 |
+
+The orchestrator sent its closing message to all ten at 12:44:21.502, exited with code 0 at 12:44:26.344, and the supervisor confirmed all tracked processes stopped at 12:44:28.461.
+
+> Sign-off from orchestrator: roll call complete — all ten workers (agent1–agent10) replied individually. Thanks everyone; the team is winding down now. No reply needed.
+
+All 11 clients generated output. Ten exposed startup catalog markers and one exposed a native registry event. I checked registration times against launches, first completions and first channel actions. The trial exercises registration and messaging. It does not demonstrate every hook or shared repository editing.
+
+## Reproducing the trial
+
+Use `task/` as the input directory with a team-aware Harbor runner. The tested setup used Harbor 0.28.0, Docker, a team environment and agent that consume `[metadata.team]`, the `ge-verifier:0.4.7` image, access to the roster's models and a configured RewardKit judge. Keep credentials outside the task. Run the empty control and solo reference separately from the live team. The solo reference cannot produce ten independent replies. The three jobs here include numeric results. Only the team job includes reviewed trace excerpts. Full CLI sessions and raw job directories stay local.
+
+## Scope and limitations
+
+The original automated build stopped at runtime review. A separate local copy hit a Debian package conflict. The working Dockerfile uses the pinned base image's default package repositories. The retry ran lint, both controls and the live team. Harbor Check and Analyze were not repeated on this copy. The gate status remains held for human review.
+
+The tested snapshot omits one example environment file. One CLI installer is unpinned. Use non-sensitive input while collector redaction and concurrent first-response ordering are under review. The trial covers the Mac roster in Linux containers. Native lane delivery, shared code edits and individual hook behavior need separate trials.

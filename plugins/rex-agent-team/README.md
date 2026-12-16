@@ -402,6 +402,8 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 
 ## Team evals (se.toml)
 
+The [Harbor roll call](../../evals/task_rex-agent-team_zjzk2evx/README.md) shows a complete eleven-seat exchange with inbox receipts and a final sign-off. Each published eval has its own directory under `evals/`. Its `task/` contains the runnable snapshot, `gate.json` records the audit, and `jobs/` holds results for that task.
+
 `se.toml` tells trace-to-skill how this team runs, so it can take in a lane's saved runs and run the team in containers for a team eval (trace-to-skill MAC evals, run by the team harness). Nothing in the plugin reads it. The format is trace-to-skill's `docs/team-plugins.md`; check the file with `python -m trace_to_skill.se_manifest se.toml`. Every line copies what a lane does:
 
 - `[team] roster`: the seats are `lineups/mac-roster.json`'s orchestrator and seats (`agent1` to `agent10` in roster order), read into members at intake, so a roster change reaches evals with nothing copied into `se.toml`.
