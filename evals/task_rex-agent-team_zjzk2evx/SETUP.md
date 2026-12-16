@@ -1,5 +1,6 @@
 # Running this team eval
 
+Run `./start.sh --help` to see the options before setup.
 Use a trusted checkout. You need Python 3, Git, uv and access to the Team Harness
 repository and its Harbor dependency. For a live trial, start Docker and make the
 task's verifier image available locally.
@@ -21,7 +22,7 @@ or variable expansion are evaluated. Keep this file and raw job logs private.
   Use HTTPS for remote hosts. HTTP works only on loopback. Both containers must
   be able to reach the proxy. The launcher maps the
   pair to `TEAM_MODEL_UPSTREAM` and `TEAM_MODEL_UPSTREAM_KEY`. An exported pair
-  takes precedence over the file. To reuse an existing CLI API configuration, leave
+  takes precedence over the file. A partial pair is ignored. To reuse an existing CLI API configuration, leave
   both fields blank and set `LANE_PROXY_ENV_FILE` to its path. Only `LANE_PROXY` and
   `LANE_PROXY_KEY` are read from that file. Choose a proxy serving the roster's APIs.
 - Choose `REWARDKIT_JUDGE` and `REWARDKIT_MODEL`. The launcher routes `claude-code`

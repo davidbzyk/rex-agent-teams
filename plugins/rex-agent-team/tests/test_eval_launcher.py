@@ -22,6 +22,7 @@ def test_roll_call_bootstraps_and_routes_seats_and_judge(tmp_path):
     uv = tmp_path / "uv"
     uv.write_text("""#!/bin/sh
 set -eu
+test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GEMINI_API_KEY:-}"
 if [ "$1" = venv ]; then
     test "$3" = "$(head -n 1 "$(dirname "$4")/requirements.lock" | cut -d " " -f 3)"
     mkdir -p "$4/bin"
@@ -44,7 +45,10 @@ chmod +x "$bin/harbor"
 """)
     uv.chmod(0o755)
     result = subprocess.run([folder / "start.sh", "--dry-run"], cwd=tmp_path,
-                            env={"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+                            env={"PATH": f"{tmp_path}:{os.environ['PATH']}",
+                                 "OPENAI_API_KEY": "unused", "ANTHROPIC_API_KEY": "unused",
+                                 "GEMINI_API_KEY": "unused",
+                                 "TEAM_MODEL_UPSTREAM": "https://incomplete.invalid"},
                             text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
     assert "pip\nsync" in result.stdout and str(folder / "requirements.lock") in result.stdout
@@ -65,3 +69,17 @@ def test_roll_call_rejects_remote_http_before_setup_or_check(tmp_path):
                                 env={"PATH": os.environ["PATH"]}, text=True, capture_output=True)
         assert result.returncode and "Use HTTPS" in result.stderr
         assert "test-only" not in result.stderr + result.stdout
+
+
+def test_roll_call_help_before_setup(tmp_path):
+    source = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_zjzk2evx"
+    for name in ("run_team.py", "start.sh"):
+        shutil.copy2(source / name, tmp_path / name)
+    tests = tmp_path / "task/tests"
+    tests.mkdir(parents=True)
+    (tests / "judge.toml").touch()
+    for flag in ("-h", "--help"):
+        result = subprocess.check_output([tmp_path / "start.sh", flag],
+                                         env={"PATH": os.environ["PATH"]}, text=True)
+        assert "--setup" in result and "--dry-run" in result
+    assert not (tmp_path / ".env").exists()
