@@ -64,6 +64,47 @@ Use `provider` for a direct API key, `oauth` for a compatible bearer token or
 forwards the recorded model ID and API format. Check that the account supports
 both. A rejected credential does not trigger a retry on another account.
 
+### Gateways for the team
+
+Use one SE API key and the saved credential names shown in SE Settings.
+These examples use placeholder names. Keep the shared proxy for the remaining
+members. Do not also set a direct login for a CLI assigned to SE.
+
+```dotenv
+SE_API_KEY=<your SE key>
+SE_SAVED_KEY_CLAUDE=team_anthropic
+SE_SAVED_KEY_CODEX=team_openai
+SE_SAVED_KEY_PI=team_deepseek
+```
+
+The launcher builds `https://gateway.standardenvs.com/k/<name>` and the hub
+sends the SE key as a bearer token. Each setting applies to all members of that
+CLI. Use the uppercase CLI name with underscores for punctuation, such as
+`SE_SAVED_KEY_CURSOR_AGENT`. The `claude-code` alias uses `CLAUDE`. Choose a
+saved account serving the requested API and model. A route does not translate
+requests or rename models. Check the model IDs before a paid run.
+
+Alternatively, copy endpoint and credential pairs into the private `.env`.
+
+| Agents | Base URL | Credential |
+| --- | --- | --- |
+| Claude | `ANTHROPIC_BASE_URL` | `ANTHROPIC_AUTH_TOKEN` for bearer access, including SE, or `ANTHROPIC_API_KEY` for an API-key endpoint |
+| Codex | `OPENAI_BASE_URL` | `OPENAI_API_KEY` |
+| Gemini and agy | `GOOGLE_GEMINI_BASE_URL` | `GEMINI_API_KEY` |
+
+A trailing `/v1` on the OpenAI URL is optional. For Gemini use the HTTPS root
+of a service that accepts native `/v1beta/models/...:generateContent` requests,
+a direct Gemini key, or the shared proxy. The SE saved-key gateway currently
+accepts Anthropic and OpenAI-compatible calls. Keep the SE key out of Gemini
+settings. Prompt caching depends on the provider, model and repeated input.
+Check the hub's reported `cache_read` and `cache_write` token counts for each run.
+
+Team gateway settings do not supply credentials to the verifier. To use SE
+for the Claude Code judge too, explicitly set `JUDGE_ENV_ANTHROPIC_BASE_URL`
+to the saved account URL and `JUDGE_ENV_ANTHROPIC_AUTH_TOKEN` to an SE key
+you authorize the verifier to use. Use literal values. Shell references in
+`.env` are not expanded.
+
 ### Judge access
 
 For `REWARDKIT_JUDGE=claude-code`, choose one login in the private `.env`.

@@ -108,3 +108,32 @@ class RoutesTest(unittest.TestCase):
                                     env={"PATH": os.environ["PATH"]}, capture_output=True, text=True)
             self.assertFalse((root / "ran-linked-python").exists())
             self.assertIn("Usage:", result.stdout)
+
+    def test_one_se_key_uses_different_saved_accounts_by_cli(self):
+        judge, env = self.launch("SE_API_KEY=se-secret\nSE_SAVED_KEY_CLAUDE=research\n"
+                                 "SE_SAVED_KEY_CODEX=development\n")
+        self.assertEqual(json.loads(env["TEAM_MODEL_ROUTES"]), {
+            "lead": {"base": "https://gateway.standardenvs.com/k/research", "auth": "oauth", "key": "se-secret"},
+            "helper-1": {"base": "https://gateway.standardenvs.com/k/development", "auth": "oauth", "key": "se-secret"},
+        })
+        self.assertNotIn("SE_API_KEY", env)
+        self.assertEqual(judge["ANTHROPIC_AUTH_TOKEN"], "${TEAM_MODEL_UPSTREAM_KEY}")
+
+    def test_native_gateway_pairs_keep_paths_and_transport(self):
+        _, env = self.launch("ANTHROPIC_BASE_URL=https://gateway.standardenvs.com/k/research\n"
+                             "ANTHROPIC_AUTH_TOKEN=se-secret\n"
+                             "OPENAI_BASE_URL=https://example.org/team/v1/\nOPENAI_API_KEY=other-secret\n")
+        self.assertEqual(json.loads(env["TEAM_MODEL_ROUTES"]), {
+            "lead": {"base": "https://gateway.standardenvs.com/k/research", "auth": "oauth", "key": "se-secret"},
+            "helper-1": {"base": "https://example.org/team", "auth": "provider", "key": "other-secret"},
+        })
+        self.assertNotIn("ANTHROPIC_AUTH_TOKEN", env)
+
+    def test_invalid_gateway_settings_do_not_switch_accounts(self):
+        for setting in ("SE_SAVED_KEY_CLAUDE=a", "SE_API_KEY=se-secret\nSE_SAVED_KEY_CODEX=../other",
+                        "ANTHROPIC_AUTH_TOKEN=se-secret", "OPENAI_BASE_URL=https://team.invalid/v1",
+                        "SE_API_KEY=se-secret\nSE_SAVED_KEY_CODEX=a\nOPENAI_API_KEY=other-secret",
+                        "OPENAI_API_KEY=ge-sk-fake-secret\nOPENAI_BASE_URL=https://other.invalid"):
+            with self.subTest(name=setting.partition("=")[0]), self.assertRaises(SystemExit) as caught:
+                self.launch(setting+"\n")
+            self.assertNotIn("secret", str(caught.exception))

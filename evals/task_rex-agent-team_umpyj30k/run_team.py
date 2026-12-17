@@ -37,12 +37,22 @@ FIELDS = {
 
 # Only opt in through the task file. An unrelated login in the parent shell
 # must never silently change which account pays for an agent.
-DIRECT = {
-    "ANTHROPIC_API_KEY": (("claude", "claude-code"), "https://api.anthropic.com", "provider"),
-    "CLAUDE_CODE_OAUTH_TOKEN": (("claude", "claude-code"), "https://api.anthropic.com", "oauth"),
-    "OPENAI_API_KEY": (("codex",), "https://api.openai.com", "provider"),
-    "GEMINI_API_KEY": (("gemini", "agy"), "https://generativelanguage.googleapis.com", "provider"),
+# Each tuple declares the URL setting, default root and supported login types.
+PROVIDERS = {
+    "claude": ("ANTHROPIC_BASE_URL", "https://api.anthropic.com",
+               {"ANTHROPIC_API_KEY": "provider", "CLAUDE_CODE_OAUTH_TOKEN": "oauth",
+                "ANTHROPIC_AUTH_TOKEN": "oauth"}),
+    "codex": ("OPENAI_BASE_URL", "https://api.openai.com", {"OPENAI_API_KEY": "provider"}),
+    "gemini": ("GOOGLE_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com",
+               {"GEMINI_API_KEY": "provider"}),
 }
+ALIASES = {"claude-code": "claude", "agy": "gemini"}
+SE_ROOT = "https://gateway.standardenvs.com"
+TEAM_FIELDS = {field for url, _, logins in PROVIDERS.values() for field in (url, *logins)}
+
+
+def team_field(name):
+    return name in TEAM_FIELDS or name == "SE_API_KEY" or name.startswith(("SE_SAVED_KEY_", "TEAM_SEAT_"))
 
 
 def settings(path):
@@ -50,7 +60,7 @@ def settings(path):
     for line in path.read_text(encoding="utf-8").splitlines():
         name, sep, value = line.strip().removeprefix("export ").partition("=")
         name = name.strip()
-        if sep and (name in FIELDS or name in DIRECT or name.startswith("TEAM_SEAT_")
+        if sep and (name in FIELDS or team_field(name)
                     or re.fullmatch(r"JUDGE_ENV_[A-Za-z_][A-Za-z0-9_]*", name)):
             value = value.strip()
             if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
@@ -205,9 +215,48 @@ def check_endpoint(url):
     return endpoint
 
 
+def provider_route(cli, settings, matched):
+    """Resolve one CLI's defaults. Only a saved name can select the shared SE key."""
+    cli = ALIASES.get(cli, cli)
+    saved = "SE_SAVED_KEY_" + re.sub("[^A-Z0-9]", "_", cli.upper())
+    url_field, default, logins = PROVIDERS.get(cli, ("", "", {}))
+    choices = [field for field in (*logins, saved) if field in settings]
+    url = settings.get(url_field, "").rstrip("/")
+    if not choices and url_field not in settings:
+        return None
+    if len(choices) != 1:
+        sys.exit(f"Choose just one API key or CLI token for {cli}, paired with its endpoint.")
+    field = choices[0]
+    matched.add(field)
+    if field == saved:
+        if cli in ("gemini", "script") or url_field in settings:
+            sys.exit(f"Use a compatible native endpoint for {cli} instead of a saved SE route.")
+        name = settings[field]
+        if not re.fullmatch("[a-z0-9_]+", name) or "SE_API_KEY" not in settings:
+            sys.exit(f"Set SE_API_KEY and a valid saved credential name for {cli}.")
+        matched.add("SE_API_KEY")
+        return {"base": f"{SE_ROOT}/k/{name}", "key": settings["SE_API_KEY"], "auth": "oauth"}
+    if field == "ANTHROPIC_AUTH_TOKEN" and not url:
+        sys.exit("Pair ANTHROPIC_AUTH_TOKEN with ANTHROPIC_BASE_URL.")
+    if url_field in settings:
+        matched.add(url_field)
+        if not url or field == "CLAUDE_CODE_OAUTH_TOKEN":
+            sys.exit(f"Check {url_field}. Use a separate gateway token for custom endpoints.")
+        check_endpoint(url)
+        if cli == "codex":
+            url = url.removesuffix("/v1")
+    base = url or default
+    key = settings[field]
+    if key.startswith("ge-sk-") or urlsplit(base).hostname == "gateway.standardenvs.com":
+        if (cli == "gemini" or field not in ("ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY")
+                or not re.fullmatch(re.escape(SE_ROOT) + "/k/[a-z0-9_]+", base)):
+            sys.exit(f"Use the SE saved-key URL and matching login for {cli}.")
+    return {"base": base, "key": key, "auth": logins[field]}
+
+
 def seat_routes(values, shared):
     """Resolve overrides from the live task roster, with no host key inheritance."""
-    settings = {k: v for k, v in values.items() if k in DIRECT or k.startswith("TEAM_SEAT_")}
+    settings = {k: v for k, v in values.items() if team_field(k)}
     if not settings:
         return {}
     try:
@@ -221,9 +270,7 @@ def seat_routes(values, shared):
     prefixes = set()
     for member in members:
         name, cli = member["name"], member["cli"]
-        candidates = [k for k, (clis, _, _) in DIRECT.items() if cli in clis and k in settings]
-        # Provider defaults still match when every member has an individual override.
-        matched.update(candidates)
+        default = provider_route(cli, settings, matched)
         prefix = "TEAM_SEAT_" + re.sub("[^A-Z0-9]", "_", name.upper()) + "_"
         keys = {prefix + suffix for suffix in ("URL", "KEY", "AUTH")}
         if keys.intersection(settings):
@@ -237,17 +284,11 @@ def seat_routes(values, shared):
                 sys.exit(f"Set {prefix}URL, {prefix}KEY and a valid auth mode together.")
             check_endpoint(base)
             matched.update(keys)
-        else:
-            if len(candidates) > 1:
-                sys.exit(f"Choose just one API key or CLI token for {cli}.")
-            if not candidates:
-                if not shared and cli != "script":
-                    sys.exit(f"No model login for {name}. Configure its seat or a shared proxy.")
-                continue
-            field = candidates[0]
-            _, base, auth = DIRECT[field]
-            key = settings[field]
-        routes[name] = {"base": base, "key": key, "auth": auth}
+            routes[name] = {"base": base, "key": key, "auth": auth}
+        elif default:
+            routes[name] = default
+        elif not shared and cli != "script":
+            sys.exit(f"No model login for {name}. Configure its seat or a shared proxy.")
     if set(settings) - matched:
         sys.exit("A team credential setting matches no seat. Check .env against task/task.toml.")
     return routes
@@ -257,7 +298,7 @@ def configure(path):
     values = settings(path) if path.is_file() else {}
     url, key = proxy_pair(values)
     for name, value in values.items():
-        if name not in DIRECT and not name.startswith(("LANE_PROXY", "TEAM_SEAT_")):
+        if not team_field(name) and not name.startswith("LANE_PROXY"):
             os.environ.setdefault(name, value)
     os.environ.update(TEAM_MODEL_UPSTREAM=url, TEAM_MODEL_UPSTREAM_KEY=key)
     return url, key, seat_routes(values, bool(url and key))
