@@ -1094,7 +1094,7 @@ def test_a_grok_hook_file_an_earlier_launcher_wrote_is_written_again(tmp_path):
         old = {"hooks": {"PreToolUse": [{"matcher": "Bash|Task", "hooks": [{"type": "command", "command": guard, "timeout": 30, "failClosed": True}]}]}}  # fmt: skip
         path.write_text(json.dumps(old, indent=2) + "\n")  # the guard alone, as the release before wrote it
         assert orchestra.write_hook_files(tmp_path, ["cursor-agent"]) == []
-        assert sorted(json.loads(path.read_text())["hooks"]) == ["PostToolUse", "PreToolUse", "SessionStart", "Stop"]
+        assert sorted(json.loads(path.read_text())["hooks"]) == ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]
     mine = {"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": f"{PLUGIN}/hooks/run team_guard.py"}, {"type": "command", "command": "./lint.sh"}]}]}}  # fmt: skip
     upstream = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/x/agent-team/hooks/team_stop.py"}]}]}}
     broken = f'{{"hooks": {{"Stop": [{{"hooks": [{{"command": "{PLUGIN}/hooks/run team_stop.py"}}'  # cut off

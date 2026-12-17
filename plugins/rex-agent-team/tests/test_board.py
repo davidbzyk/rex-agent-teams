@@ -1382,6 +1382,66 @@ def test_a_comment_on_a_file_run_says_it_needs_postgres(run, capsys):
     assert "comments need the Postgres record" in capsys.readouterr().err
 
 
+def recorded(run: Path, *events: dict) -> None:
+    """Events appended as board.change appends them, without its views (a test of what is read)."""
+    import store
+
+    store.store_for(run).append_events(list(events))
+
+
+def first_message() -> dict:
+    return board.event("orchestrator", "started", board.NO_TICKET, text="first message from its person")
+
+
+def scripts_only(run: Path) -> None:
+    """What the run's scripts record before anyone has spoken, in the shapes they record it."""
+    recorded(
+        run,
+        board.event("pr-queue", "clear", board.NO_TICKET, pr=70, head="a" * 40, state="clean", open=[], key="k1", text="PR 70: clean", repo="owner/repo"),
+        board.event("pr-queue", "pinged", board.NO_TICKET, pr=70, key="k1", text="PR 70 is clean"),
+        board.event("minder", "down", board.NO_TICKET, for_seat="agent1", text="agent1's model keeps failing: 529"),
+        board.event("checker", "check", board.NO_TICKET, for_seat="agent1", session="s1", to=10, text="checked: 0 mistakes"),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("speaks", ["started", "a seat's change", "a comment"])
+def test_orchestrator_started_false_on_carried_board_and_helper_events(tmp_path, monkeypatch, pg_dsn, speaks):
+    """A carried board woke a lane's orchestrator before its person had said a word (2026-12-17): an
+    earlier run's rows and this run's scripts' rows start nothing; the first word to it does."""
+    import store
+
+    monkeypatch.setenv("BOARD_LIVE", "0")
+
+    def new(run_id: str) -> Path:
+        r = tmp_path / run_id
+        store.new_run(r, pg_dsn, "mac", run_id, tmp_path / "mac.lock").write_roster(ROSTER)
+        return r
+
+    old = new("old")
+    assert b(old, "add", "carried", "--seat", "orchestrator") == 0
+    recorded(old, first_message())
+    store.store_for(old).append_comment("T1", "user", "from the earlier run")
+    run = new("now")
+    scripts_only(run)
+    assert not board.orchestrator_started(run)
+    if speaks == "started":
+        recorded(run, first_message())
+    elif speaks == "a seat's change":
+        assert b(run, "add", "new work", "--seat", "orchestrator") == 0
+    else:
+        assert b(run, "--seat", "user", "comment", "T1", "start with this one") == 0
+    assert board.orchestrator_started(run)
+    assert board.orchestrator_started(run, board.read_events(run)[0])
+    assert board.orchestrator_started(run, []) == (speaks == "a comment")  # the events given are the ones read
+
+
+def test_a_file_run_starts_with_a_seats_change_not_its_scripts(run):
+    scripts_only(run)
+    assert not board.orchestrator_started(run)
+    assert b(run, "add", "one", "--seat", "orchestrator") == 0
+    assert board.orchestrator_started(run)
+
+
 def test_a_seat_not_in_the_roster_cannot_comment(prun, capsys):
     assert b(prun, "--seat", "agent9", "comment", "T1", "hello") == 2
     assert "is not in the run's roster" in capsys.readouterr().err

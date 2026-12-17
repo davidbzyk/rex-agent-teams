@@ -6,6 +6,7 @@ import functools
 import io
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -30,11 +31,14 @@ import minder
 import orchestra
 import roles
 import secrets_hidden
+import team
 import team_after
 import team_guard
+import team_prompt
 import team_start
 import team_stop
 import transcript
+import wake
 from test_board_rules import b, run, tickets  # noqa: F401  (run is a fixture)
 
 PR_NEEDS = board.pr_needs  # conftest.py stands in for it
@@ -437,6 +441,77 @@ def test_a_session_that_starts_is_recorded_as_its_seats(run, monkeypatch, capsys
     assert [(r["seat"], r["session_id"]) for r in rows] == [("agent2", "s1")]
 
 
+# ------------------------------------------------------------------------------- the first message
+
+# a prompt hook's call as each CLI makes it, the message in that CLI's own field (calls.py reads them)
+PROMPTS = {
+    "claude": lambda said: {"session_id": "s1", "transcript_path": "/t.jsonl", "cwd": "/w", "hook_event_name": "UserPromptSubmit", "prompt": said},
+    "codex": lambda said: {"session_id": "s1", "transcript_path": None, "cwd": "/w", "hook_event_name": "UserPromptSubmit", "model": "gpt-5", "permission_mode": "default", "turn_id": "t1", "prompt": said},
+    "grok": lambda said: {"sessionId": "s1", "session_id": "s1", "hookEventName": "user_prompt_submit", "hook_event_name": "UserPromptSubmit", "cwd": "/w", "prompt": said},
+    "agy": lambda said: {"conversationId": "c1", "workspacePaths": ["/w"], "transcriptPath": "", "hookEventName": "PreInvocation", "invocationNum": 0, "initialNumSteps": 3, "lastUserInput": said, "cwd": "/w"},
+    "pi": lambda said: {"session_id": "s1", "transcript_path": "", "cwd": "/w", "prompt": said},  # as pi.ts passes it
+}  # fmt: skip
+
+
+def prompted(run, monkeypatch, capsys, seat: str, said: str, cli: str = "claude") -> str:
+    """team_prompt.py called in `seat` as `cli` calls it for the message `said`: what it printed."""
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", seat)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(PROMPTS[cli](said))))
+    capsys.readouterr()
+    assert team_prompt.main() == 0
+    return capsys.readouterr().out
+
+
+def firsts(run) -> list[tuple[str, str]]:
+    return [(e["by"], e["id"]) for e in board.read_events(run)[0] if e["op"] == "started"]
+
+
+@pytest.mark.parametrize("cli", sorted(PROMPTS))
+def test_team_prompt_records_started_once_and_ignores_workers_and_helpers(run, monkeypatch, capsys, cli):
+    marker = run / "locks" / "orchestrator-started"
+    assert prompted(run, monkeypatch, capsys, "agent1", "Plan the epic", cli) == ""
+    for helper in team.HELPERS:  # a line the run's scripts typed into the orchestrator's pane
+        assert prompted(run, monkeypatch, capsys, "orchestrator", f"[from {helper}] Minder counts: 3 idle seat(s).", cli) == ""
+    assert prompted(run, monkeypatch, capsys, "orchestrator", "  ", cli) == ""
+    assert firsts(run) == [] and not marker.exists() and not board.orchestrator_started(run)
+    opened = {name: wake.open_fifo(run, name) for name in ("minder", "pr_queue")}
+    try:
+        assert prompted(run, monkeypatch, capsys, "orchestrator", "Plan the epic in ~/notes.md", cli) == ""
+        assert wake.wait(opened["minder"][0], 0) == {"b"} and wake.wait(opened["pr_queue"][0], 0) == {"p"}
+    finally:
+        for rfd, wfd in opened.values():
+            wake.close_fifo(rfd, wfd)
+    assert firsts(run) == [("orchestrator", board.NO_TICKET)] and marker.exists() and board.orchestrator_started(run)
+    assert "first message from its person" not in (run / "board.html").read_text()  # left out of the activity list
+    changed = []
+    monkeypatch.setattr(board, "change", lambda *a: changed.append(a))
+    assert prompted(run, monkeypatch, capsys, "orchestrator", "and the next one", cli) == ""
+    assert changed == []  # the marker answers it: the board is not touched again
+
+
+def test_team_prompt_records_one_start_when_its_marker_is_gone(run, monkeypatch, capsys):
+    prompted(run, monkeypatch, capsys, "orchestrator", "Plan the epic")
+    (run / "locks" / "orchestrator-started").unlink()  # the run's folder made again elsewhere
+    assert prompted(run, monkeypatch, capsys, "orchestrator", "and the next one") == ""
+    assert firsts(run) == [("orchestrator", board.NO_TICKET)] and (run / "locks" / "orchestrator-started").exists()
+
+
+@pytest.mark.parametrize("error", [board.Refused("the team has ended"), OSError(28, "No space left on device"), RuntimeError("anything")])
+def test_team_prompt_fails_open_on_bad_store_and_retries(run, monkeypatch, capsys, error):
+    real = board.change
+
+    def broken(*_a, **_k):
+        raise error
+
+    monkeypatch.setattr(board, "change", broken)
+    assert prompted(run, monkeypatch, capsys, "orchestrator", "Plan the epic") == ""
+    assert firsts(run) == [] and not (run / "locks" / "orchestrator-started").exists()
+    monkeypatch.setattr(board, "change", real)
+    assert prompted(run, monkeypatch, capsys, "orchestrator", "Plan the epic") == ""
+    assert firsts(run) == [("orchestrator", board.NO_TICKET)]
+
+
 @functools.cache
 def node_loads_ts() -> bool:
     """Whether this machine's node imports a .ts file, as Pi's does: one with types in it, asked once."""
@@ -510,6 +585,31 @@ def test_pi_tells_each_new_session_its_seat_once(tmp_path, monkeypatch):
     assert calls == ["s1", "s2"]
 
 
+def test_pi_hands_the_orchestrators_own_messages_to_team_prompt(tmp_path, monkeypatch):
+    if not node_loads_ts():
+        pytest.skip("no node here that loads a .ts file, as pi.ts needs")
+    shutil.copy(PLUGIN / "hooks" / "pi.ts", tmp_path / "pi.ts")
+    run = tmp_path / "run"  # stands in for the hooks: notes each script and what it was given
+    run.write_text(f"#!/bin/sh\nprintf '%s ' \"$1\" >>'{tmp_path / 'calls'}'\ncat >>'{tmp_path / 'calls'}'\necho >>'{tmp_path / 'calls'}'\n")
+    run.chmod(0o755)
+    load = (
+        f"const pi = (await import({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
+        " pi({ on: (name, f) => { on[name] = f; } });"
+        " const ctx = { cwd: '/', sessionManager: { getSessionId: () => 's1', getSessionFile: () => '' } };"
+        " for (const source of ['interactive', 'extension', 'rpc']) on.input({ type: 'input', text: `from ${source}`, source }, ctx);"
+    )
+    monkeypatch.setenv("TEAM_RUN", str(tmp_path))
+    for seat in ("agent1", "orchestrator"):
+        monkeypatch.setenv("TEAM_SEAT", seat)
+        r = subprocess.run(["node", "--input-type=module", "-e", load], capture_output=True, text=True, timeout=20)
+        assert r.returncode == 0, r.stderr[-500:]
+    lines = (tmp_path / "calls").read_text().splitlines()
+    assert [(ln.split(" ", 1)[0], json.loads(ln.split(" ", 1)[1])["prompt"]) for ln in lines] == [
+        ("team_prompt.py", "from interactive"),
+        ("team_prompt.py", "from rpc"),
+    ]  # the orchestrator's only, and none an extension typed
+
+
 def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():
     def line(command):
         return orchestra.seat_command(command, "r", "agent1")
@@ -543,6 +643,48 @@ def test_codex_runs_the_hooks_whatever_folder_the_plugin_is_in(tmp_path):
     assert hooks["PreToolUse"][0]["matcher"] == "^(Bash|apply_patch|spawn_agent|mcp__codex_tui__.*)$"
     command = hooks["Stop"][0]["hooks"][0]["command"]
     assert subprocess.run(["sh", "-c", command], capture_output=True, text=True).stdout == "ran team_stop.py\n"
+
+
+def test_all_five_cli_hook_configs_wire_team_prompt(tmp_path):
+    """Every CLI runs team_prompt.py when it is given a prompt; Antigravity, which calls it before every
+    model call, only in the orchestrator's seat and until the run has started. Pi: the test above."""
+    hooks = tmp_path / "hooks"  # a copy of the hooks folder whose run says what it ran
+    agents = hooks / "antigravity" / ".agents"
+    agents.mkdir(parents=True)
+    (hooks / "run").write_text('#!/bin/sh\necho "ran $1"\n')
+    (hooks / "run").chmod(0o755)
+    shutil.copy(PLUGIN / "hooks/codex", hooks / "codex")
+    shutil.copy(PLUGIN / "hooks/antigravity/.agents/hooks.json", agents / "hooks.json")
+    run = tmp_path / "run"
+    (run / "locks").mkdir(parents=True)
+
+    def ran(commands, cwd=tmp_path, **env):
+        base = {"PATH": os.environ["PATH"], "CLAUDE_PLUGIN_ROOT": str(tmp_path), "TEAM_RUN": str(run)}
+        return "".join(
+            subprocess.run(["sh", "-c", c], cwd=cwd, capture_output=True, text=True, env={**base, **env}).stdout
+            for c in commands
+        )
+
+    claude = json.loads((PLUGIN / "hooks/hooks.json").read_text())["hooks"]["UserPromptSubmit"]
+    claude = [h["command"] for entry in claude for h in entry["hooks"]]
+    assert ran(claude, TEAM_TRANSPORT="rex", TEAM_SEAT="agent1") == "ran team_prompt.py\n"
+    assert ran(claude, TEAM_SEAT="orchestrator") == ""  # a Claude Code that no launcher started
+
+    lines = subprocess.run(["bash", str(hooks / "codex"), "printf", "%s\\n"], capture_output=True, text=True, check=True).stdout
+    codex = tomllib.loads("\n".join(x for x in lines.splitlines() if x.startswith("hooks.")))["hooks"]["UserPromptSubmit"]
+    assert codex[0]["matcher"] == "" and ran([codex[0]["hooks"][0]["command"]]) == "ran team_prompt.py\n"
+
+    agy = [h["command"] for h in json.loads((agents / "hooks.json").read_text())["agent-team"]["PreInvocation"]]  # a flat list
+    assert ran(agy, agents, TEAM_SEAT="agent1") == ""
+    assert ran(agy, agents, TEAM_SEAT="orchestrator") == "ran team_prompt.py\n"
+    assert ran(agy, agents, TEAM_SEAT="orchestrator", TEAM_RUN="") == ""
+    (run / "locks" / "orchestrator-started").touch()
+    assert ran(agy, agents, TEAM_SEAT="orchestrator") == ""
+
+    assert orchestra.write_hook_files(tmp_path, ["cursor-agent"]) == []
+    grok = (tmp_path / ".grok/hooks/agent-team.json").read_text()
+    command = json.loads(grok)["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+    assert shlex.split(command)[-1] == "team_prompt.py" and orchestra.team_wrote(grok)  # a later launch writes it again
 
 
 @pytest.mark.parametrize(("hook_", "code"), [("team_guard.py", 2), ("team_stop.py", 1)])

@@ -38,6 +38,11 @@ export default function (pi: any) {
     if (text) return { message: { customType: "agent-team", content: text, display: true } };
   });
 
+  pi.on("input", (event: any, ctx: any) => {
+    // the orchestrator's own messages, for the run's first (team_prompt.py); one an extension sent is none
+    if (process.env.TEAM_SEAT === "orchestrator" && event.source !== "extension") hook("team_prompt.py", ctx, { prompt: event.text });
+  });
+
   pi.on("tool_call", (event: any, ctx: any) => {
     const said = hook("team_guard.py", ctx, tool(event)).hookSpecificOutput;
     if (said?.permissionDecision === "deny") return { block: true, reason: said.permissionDecisionReason };

@@ -43,6 +43,7 @@ class Call:
     agy: bool = False  # Antigravity, which takes its own answers
     grok: bool = False  # Grok, which reads only a tool call's hooks for what to tell the model
     source: str = ""  # SessionStart: startup, resume, clear or compact
+    prompt: str = ""  # the message a prompt hook (team_prompt.py) is called for
 
 
 def read() -> Call | None:
@@ -78,6 +79,8 @@ def read() -> Call | None:
         agy=agy,
         grok="toolResult" in raw,  # Grok's other name for tool_response, which only Grok sends
         source=str(raw.get("source") or ""),
+        # Antigravity sends the last one with every call; pi.ts passes Pi's as `prompt`
+        prompt=str(raw.get("lastUserInput" if agy else "prompt") or ""),
     )
 
 
