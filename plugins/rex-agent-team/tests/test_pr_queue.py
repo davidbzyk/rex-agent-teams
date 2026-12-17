@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,6 +14,12 @@ for folder in ("scripts", "hooks"):
     sys.path.insert(0, str(PLUGIN / folder))
 
 import pr_queue
+import wake
+
+
+def started(log):
+    """The orchestrator's first message from its person, recorded as hooks/team_prompt.py does."""
+    log.append(pr_queue.board.event("orchestrator", "started", pr_queue.board.NO_TICKET, text="first message from its person"))
 
 
 def rows(monkeypatch, tmp_path, reads):
@@ -137,6 +145,7 @@ def test_a_row_belongs_to_the_repo_it_was_read_in(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {"id": "T1", "seat": "agent1", "owner": None})
     monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
     monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) and False)  # never lands
+    started(log)
     pr = {"number": 7, "headRefOid": "a", "state": "OPEN", "open": []}
     monkeypatch.setenv("GH_REPO", "o/Old")
     pr_queue.record(tmp_path, {}, [pr])
@@ -159,6 +168,7 @@ def test_only_a_pr_on_one_of_the_runs_tickets_is_pinged(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: mine if number == 7 else None)
     monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
     monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+    started(log)
     prs = [{"number": n, "headRefOid": "a", "state": "OPEN", "open": []} for n in (7, 8)]
     pr_queue.record(tmp_path, {}, prs)
     pr_queue.ping(tmp_path, prs)
@@ -196,6 +206,7 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
     log.append({"op": "block", "id": "T1", "human": True, "text": "the plan adds a 30-day Delete rule on the bucket: apply it?"})
     log.append({"op": "block", "id": "T3", "text": "waits on T1's migration"})
+    started(log)
     prs = [{"number": n, "headRefOid": "a", "state": "OPEN", "open": []} for n in (7, 8, 9)]
     pr_queue.record(tmp_path, {}, prs)
     pr_queue.ping(tmp_path, prs)
@@ -298,21 +309,143 @@ def test_a_pr_waiting_on_the_user_is_pinged_once_per_head(monkeypatch, tmp_path)
     monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
     monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
     monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+    started(log)
+
+    def prs_at(head, got="clean"):
+        return [{"number": n, "headRefOid": head, "state": "OPEN", "open": [], "got": got} for n in (7, 8)]
 
     def flap(head, *states):
         for got in states:
-            prs = [{"number": n, "headRefOid": head, "state": "OPEN", "open": [], "got": got} for n in (7, 8)]
-            pr_queue.record(tmp_path, {}, prs)
-            pr_queue.ping(tmp_path, prs)
+            pr_queue.record(tmp_path, {}, prs_at(head, got))
+            pr_queue.ping(tmp_path, prs_at(head, got))
 
     flap("a" * 40, "failed", "clean", "failed", "clean")
     assert sum("(T1," in s for s in sent) == 1  # waiting: told once at this head
     assert sum("(T2," in s for s in sent) == 4  # taken: told of each row
     assert len([e for e in log if e["op"] == "clear" and e["pr"] == 7]) == 4  # every row still on the board page
     tickets[7]["state"] = "taken"
-    pr_queue.ping(tmp_path, [])
-    pr_queue.ping(tmp_path, [])
+    pr_queue.ping(tmp_path, prs_at("a" * 40))  # the PRs as GitHub shows them, as main() hands them over
+    pr_queue.ping(tmp_path, prs_at("a" * 40))
     assert sum("(T1," in s for s in sent) == 2  # unparked: told once where it stands, not each row skipped while it waited
     tickets[7]["state"] = "waiting"
     flap("b" * 40, "clean")
     assert sum("(T1," in s for s in sent) == 3  # a new head is news
+
+
+def watched(monkeypatch, state="taken"):
+    """A board log and the messages sent to the orchestrator, with GitHub and the roster stubbed: every PR is
+    clear, and is on one ticket in `state`. A row is of the run "new" when written here; others are earlier runs'."""
+    log, sent = [], []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, [e for e in log if e.get("run_id") == "new"]))
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend({**e, "run_id": "new"} for e in fn(None)))
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {"id": "T1", "seat": None, "owner": "agent1", "state": state})
+    monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by="minder": sent.append(text) or True)
+    return log, sent
+
+
+def at(head):
+    return {"number": 7, "headRefOid": head, "state": "OPEN", "open": []}
+
+
+def test_pr_queue_records_clear_but_does_not_ping_before_started(monkeypatch, tmp_path):
+    log, sent = watched(monkeypatch)
+    red = {"name": "main", "target": {"oid": "f" * 40, "statusCheckRollup": {"state": "FAILURE"}}}
+    pr_queue.record(tmp_path, red, [at("a")])
+    pr_queue.ping(tmp_path, [at("a")])
+    assert [e["pr"] for e in log if e["op"] == "clear"] == [7]  # the board page is current
+    assert sent == [] and not [e for e in log if e["op"] in ("pinged", "trunk")]  # no ping, no trunk alert
+    log.append({**pr_queue.board.event("orchestrator", "started", pr_queue.board.NO_TICKET, text="first message"), "run_id": "new"})
+    pr_queue.record(tmp_path, red, [at("a")])
+    pr_queue.ping(tmp_path, [at("a")])
+    assert len(sent) == 2 and sent[0].startswith("main is failing its checks") and sent[1].startswith("Clear on GitHub at a")
+    assert [e["pr"] for e in log if e["op"] == "clear"] == [7]  # still the one row, now told
+
+
+def test_pr_queue_skips_stale_clear_row_for_closed_or_pushed_pr(monkeypatch, tmp_path):
+    log, sent = watched(monkeypatch)
+    started(log)
+    pr_queue.record(tmp_path, {}, [at("aaa")])
+    pr_queue.ping(tmp_path, [at("bbb")])  # pushed since: its checks are still running, so it has no row yet
+    pr_queue.ping(tmp_path, [])  # closed or merged
+    assert sent == []
+    pr_queue.ping(tmp_path, [at("aaa")])  # the same head: still news
+    assert len(sent) == 1 and "aaa" in sent[0]
+    pr_queue.record(tmp_path, {}, [at("bbb")])
+    pr_queue.ping(tmp_path, [at("bbb")])
+    assert len(sent) == 2 and "bbb" in sent[1]
+
+
+def test_pr_queue_carried_waiting_pr_does_not_reping_same_head(monkeypatch, tmp_path):
+    log, sent = watched(monkeypatch, state="waiting")
+    key = "k1"  # an earlier run told the orchestrator of PR 7 at head a
+    before = [
+        pr_queue.board.event("pr-queue", "clear", pr_queue.board.NO_TICKET, pr=7, head="a", state="clean", key=key, text="PR 7: left", repo="o/r"),
+        pr_queue.board.event("pr-queue", "pinged", pr_queue.board.NO_TICKET, pr=7, key=key, text="told"),
+    ]
+    log.extend({**e, "run_id": "old"} for e in before)
+    started(log)  # the new run's, on the same board
+    pr_queue.record(tmp_path, {}, [at("a")])
+    pr_queue.ping(tmp_path, [at("a")])
+    assert sent == [] and [e["pr"] for e in log if e["op"] == "clear" and e["run_id"] == "new"] == [7]  # on the page, not told
+    pr_queue.record(tmp_path, {}, [at("b")])
+    pr_queue.ping(tmp_path, [at("b")])
+    assert len(sent) == 1 and "Clear on GitHub at b" in sent[0]  # a new head is news
+
+
+def test_pr_queue_wakes_immediately_on_fifo_nudge(monkeypatch, tmp_path):
+    passes = []
+    monkeypatch.setenv("TEAM_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "EVERY", 5)
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, len(passes) >= 1))  # it ends after one pass
+    monkeypatch.setattr(pr_queue, "queue", lambda: passes.append(1) or ({}, []))
+    monkeypatch.setattr(pr_queue, "record", lambda *a: None)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a: None)
+
+    def after_the_first_pass():
+        while not passes:
+            time.sleep(0.005)
+        wake.nudge(tmp_path, "pr_queue", b"p")  # `board put --pr` does this
+
+    threading.Thread(target=after_the_first_pass, daemon=True).start()
+    began = time.monotonic()
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    assert time.monotonic() - began < pr_queue.EVERY / 2  # asleep in `wait`, it woke at the nudge, not at EVERY
+
+
+def test_pr_queue_reads_once_for_a_nudge_sent_before_its_first_read(monkeypatch, tmp_path):
+    passes, opened = [], wake.open_fifo
+
+    def nudged_as_it_opens(run, name):  # a board change between the watcher's start and its first read
+        fds = opened(run, name)
+        wake.nudge(run, name, b"p")
+        return fds
+
+    monkeypatch.setenv("TEAM_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "EVERY", 0.3)
+    monkeypatch.setattr(pr_queue.wake, "open_fifo", nudged_as_it_opens)
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, len(passes) >= 2))
+    monkeypatch.setattr(pr_queue, "queue", lambda: passes.append(time.monotonic()) or ({}, []))
+    monkeypatch.setattr(pr_queue, "record", lambda *a: None)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a: None)
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    assert passes[1] - passes[0] >= pr_queue.EVERY * 0.9  # the first read had it: the second waits its time
+
+
+def test_pr_queue_reads_each_minute_when_its_wake_pipe_cannot_be_made(monkeypatch, tmp_path):
+    passes, said = [], []
+    monkeypatch.setenv("TEAM_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "EVERY", 0.2)
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, len(passes) >= 2))
+    monkeypatch.setattr(pr_queue, "queue", lambda: passes.append(time.monotonic()) or ({}, []))
+    monkeypatch.setattr(pr_queue, "record", lambda *a: None)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    (tmp_path / "locks" / "pr_queue.wake").mkdir(parents=True)  # a folder where the pipe goes: it cannot be made
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    assert len(passes) == 2 and len(said) == 1 and "no wake pipe" in said[0]  # it read twice, and said why once
+    assert passes[1] - passes[0] >= pr_queue.EVERY * 0.9  # with no pipe to wake it, it slept the minute out
