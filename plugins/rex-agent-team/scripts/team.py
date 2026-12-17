@@ -155,6 +155,7 @@ from pathlib import Path
 from typing import Any
 
 import inbox
+import holds
 import pg
 import rexcli
 import roles
@@ -1303,7 +1304,7 @@ def cmd_assign(
             else f"`{take}`."
         )
         + f" Your scratch is $HOME/.cache/{t['id']} (this exact case)."
-        + f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+        + f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}. {holds.HOW_A_READ_COUNTS}"
     )
     args.sender, args.log, args.pr, args.when_idle, args.held = sender, None, None, False, False
     return cmd_send(roster, args, sleep)
