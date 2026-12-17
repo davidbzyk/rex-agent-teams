@@ -262,10 +262,9 @@ wind_down() {  # <vm id>: delivery and an explicit acknowledgement are different
             bash -s -- "$action" "$request" <"$here/sync/wind-down.sh" || rc=$?
         case $rc in
             0) return 0 ;;
-            10) ;;
+            10) action=check ;;  # the VM confirmed the broadcast, but is still waiting
             *) echo "lane: could not check shutdown readiness" >&2 ;;
         esac
-        action=check
         started=$SECONDS
         if ! read -t 10 -rp "Checking again in 10s. Enter to refresh, now to stop and save, q to leave running: " answer; then
             # Bash 3 on the Mac returns 1 for both EOF and a timed-out read.

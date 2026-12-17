@@ -106,13 +106,25 @@ def manual(tmp, answers, **env):
             echo "$*" >> "$HOME/checks"
             [[ ! $OFFLINE ]] || exit 255
             while [[ $1 != bash ]]; do shift; done
+            if [[ $DROP && ! -e "$HOME/dropped" ]]; then
+                touch "$HOME/dropped"
+                [[ $DROP != after ]] || "$@"
+                exit 255
+            fi
             exec "$@" ;;
         *"bash -s") cat "$HOME/tgz" ;;
     esac
     cat >/dev/null"""
-    return end(tmp, copy_of(GOOD), answers=answers, ssh=ssh, lane_env={
+    return end(tmp, copy_of(GOOD), answers=answers, ssh=ssh, flock="", lane_env={
         "TEAM_RUNS_ROOT": str(tmp / "runs"), "LANE_PLUGIN": str(tmp / "plugin"), **env,
     })
+
+
+@pytest.mark.parametrize("drop", ["before", "after"])
+def test_manual_end_reconnects_without_missing_or_repeating_the_request(tmp_path, drop):
+    deleted, run = manual(tmp_path, "y\n\nq\n", DROP=drop)
+    assert not deleted and "Waiting for: lead" in run.stdout
+    assert sorted(line.split()[3] for line in (tmp_path / "sent").read_text().splitlines()) == ["lead", "worker"]
 
 
 def test_manual_end_waits_for_real_replies_and_shows_unfinished_work(tmp_path):
