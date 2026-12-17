@@ -204,6 +204,7 @@ import roles
 import secrets_hidden
 import store
 import team
+import wake
 
 BOARD_TAB = "board"  # the tab that shows the board, never a seat
 
@@ -1078,16 +1079,16 @@ def change(
         new = build(fold(events))
         md, page = views(run, events + new)
         st.append_events(new)
-        if not st.writes_views:  # the board server draws the page from the store
-            return new
-        try:
-            write_views(run, md, page)
-        except OSError as e:  # the events are recorded; only the views are stale
-            print(
-                f"warning: recorded, but the board views were not written ({e}); "
-                "run `board.py render`, do not repeat the command",
-                file=sys.stderr,
-            )
+        if st.writes_views:  # else the board server draws the page from the store
+            try:
+                write_views(run, md, page)
+            except OSError as e:  # the events are recorded; only the views are stale
+                print(
+                    f"warning: recorded, but the board views were not written ({e}); "
+                    "run `board.py render`, do not repeat the command",
+                    file=sys.stderr,
+                )
+    wake.nudge_events(run, new)  # after the lock: what wakes reads the events and holds it for itself
     return new
 
 

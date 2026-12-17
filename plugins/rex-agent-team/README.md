@@ -393,6 +393,7 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 | `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |
 | `hooks/pr_queue.py` | watches the repo's PRs, writes each one GitHub is done with to the board, and tells the orchestrator |
 | `scripts/minder.py` | tells seats the mistakes the second AI called out, sends held messages, and tells the orchestrator about servers left running, free seats and seats whose model keeps failing |
+| `scripts/wake.py` | the one-letter nudge a writer (a board change, a held or inbox message, a seat ending its turn) sends a watcher that sleeps, over a named pipe at `<run>/locks/<name>.wake`; with no watcher listening it does nothing |
 | `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
