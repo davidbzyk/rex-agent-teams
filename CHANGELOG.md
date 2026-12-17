@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model eval can route each CLI through its own saved SE credential or a compatible Anthropic, OpenAI or Gemini endpoint.
 - The User Model eval accepts API keys or compatible login tokens per provider or agent. Simulated code review keeps using the shared proxy.
 
 - The User Model eval requires fresh handoff evidence after a repeated take, accepts unread duplicates of a delivered status and reports live connection failures. Claude judges can use a separate API key or CLI login while seats keep their proxy.
