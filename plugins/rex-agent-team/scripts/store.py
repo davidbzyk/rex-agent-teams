@@ -281,6 +281,10 @@ class PgStore:
             ticket=ticket or "",
         )
 
+    def has_run_comment(self) -> bool:
+        """Whether anyone has commented in this run; comments carried from a team's earlier runs do not count."""
+        return bool(self._rows("select 1 as x from comments where team = :'team' and run_id = :'run' limit 1"))
+
 
 def store_for(run: Path) -> FileStore | PgStore:
     cfg = run / STORE_FILE

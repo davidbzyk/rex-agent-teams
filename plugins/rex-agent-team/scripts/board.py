@@ -280,10 +280,11 @@ OP_TEXT = {
     "pinged": "orchestrator told a PR is clear",
     "down": "a seat's model keeps failing",
     "up": "a seat's model answers again",
+    "started": "orchestrator received its first message",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
-UNSHOWN = ("read", "check", "told")  # ops the activity list leaves out: one for every file or turn
+UNSHOWN = ("read", "check", "told", "started")  # ops the activity list leaves out: one for every file or turn, or once a run
 
 NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that build nothing
 F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
@@ -1625,6 +1626,9 @@ def add_comment(run: Path, seat: str, tid: str, text: str | None) -> dict[str, A
             raise BoardError("the team has ended (`board left --end` ran): the board takes no more comments")
         t = ticket(fold(read_events(run)[0]), tid)
         st.append_comment(tid, seat, body)
+    # a comment can be the run's first word (orchestrator_started), which the minder and PR queue wait for
+    wake.nudge(run, "minder", b"b")
+    wake.nudge(run, "pr_queue", b"p")
     return t
 
 
@@ -3262,6 +3266,18 @@ def tickets_now(run: Path) -> dict[str, dict[str, Any]]:
 def ours(e: dict[str, Any], run_id: str | None) -> bool:
     """Whether event `e` was recorded in run `run_id`. A file run (None) holds only its own."""
     return run_id is None or e.get("run_id") == run_id
+
+
+def orchestrator_started(run: Path, events: list[dict[str, Any]] | None = None) -> bool:
+    """Whether anyone but the run's own scripts has written to this run: the orchestrator's first
+    message (`started`, hooks/team_prompt.py), any seat's or the person's event, or on Postgres a
+    comment. A carried board's earlier runs do not count. `events` are read when not given."""
+    st = store.store_for(run)
+    if events is None:
+        events = read_events(run)[0]
+    return any(ours(e, st.run_id) and e.get("by") not in team.HELPERS for e in events) or (
+        st.pg and st.has_run_comment()
+    )
 
 
 def pr_lines(

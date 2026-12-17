@@ -15,5 +15,6 @@ add SessionStart team_start.py ""
 add PreToolUse team_guard.py '^(Bash|apply_patch|spawn_agent|mcp__codex_tui__.*)$'
 add PostToolUse team_after.py ""
 add Stop team_stop.py ""
+add UserPromptSubmit team_prompt.py ""
 export TEAM_CLI=codex
 exec "$@" "${hooks[@]}"

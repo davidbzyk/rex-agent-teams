@@ -24,7 +24,7 @@ import store
 import team
 import team_stop
 import wake
-from test_board_rules import b, run  # noqa: F401  (run is a fixture)
+from test_board_rules import ROSTER, b, run  # noqa: F401  (run is a fixture)
 
 ORCH = ("--seat", "orchestrator")
 
@@ -229,3 +229,18 @@ def test_team_stop_nudges_minder(run, watchers, monkeypatch, capsys):
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
     assert "open review threads" in stop()  # kept going: the seat is nudged for ending its turn all the same
     assert both(watchers) == ({"t"}, set())
+
+
+def test_a_comment_nudges_minder_and_pr_queue(tmp_path, pg_dsn, monkeypatch):
+    """A comment can be the run's first word (board.orchestrator_started), which both of them wait for."""
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    prun = tmp_path / "prun"
+    store.new_run(prun, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(ROSTER)
+    assert b(prun, "add", "work", "--seat", "user") == 0
+    opened = {name: wake.open_fifo(prun, name) for name in ("minder", "pr_queue")}
+    try:
+        board.add_comment(prun, "user", "T1", "start with this one")
+        assert [wake.wait(opened[name][0], 0) for name in ("minder", "pr_queue")] == [{"b"}, {"p"}]
+    finally:
+        for rfd, wfd in opened.values():
+            wake.close_fifo(rfd, wfd)
