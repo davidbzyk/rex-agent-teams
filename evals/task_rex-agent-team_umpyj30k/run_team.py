@@ -35,16 +35,28 @@ FIELDS = {
 }
 
 
+# Only opt in through the task file. An unrelated login in the parent shell
+# must never silently change which account pays for an agent.
+DIRECT = {
+    "ANTHROPIC_API_KEY": (("claude", "claude-code"), "https://api.anthropic.com", "provider"),
+    "CLAUDE_CODE_OAUTH_TOKEN": (("claude", "claude-code"), "https://api.anthropic.com", "oauth"),
+    "OPENAI_API_KEY": (("codex",), "https://api.openai.com", "provider"),
+    "GEMINI_API_KEY": (("gemini", "agy"), "https://generativelanguage.googleapis.com", "provider"),
+}
+
+
 def settings(path):
     values = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         name, sep, value = line.strip().removeprefix("export ").partition("=")
-        if sep and (name.strip() in FIELDS or re.fullmatch(r"JUDGE_ENV_[A-Za-z_][A-Za-z0-9_]*", name.strip())):
+        name = name.strip()
+        if sep and (name in FIELDS or name in DIRECT or name.startswith("TEAM_SEAT_")
+                    or re.fullmatch(r"JUDGE_ENV_[A-Za-z_][A-Za-z0-9_]*", name)):
             value = value.strip()
             if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
                 value = value[1:-1]
             if value:
-                values[name.strip()] = value
+                values[name] = value
     return values
 
 
@@ -171,14 +183,83 @@ def proxy_pair(values):
     return "", ""
 
 
+def check_endpoint(url):
+    try:
+        endpoint = urlsplit(url)
+        _ = endpoint.port
+    except ValueError:
+        sys.exit("Invalid proxy URL or port.")
+    if url and (endpoint.scheme not in ("http", "https") or not endpoint.hostname
+                or endpoint.username is not None or endpoint.query or endpoint.fragment):
+        sys.exit("Set the proxy root URL without credentials, query parameters or a fragment.")
+    host = (endpoint.hostname or "").rstrip(".")
+    try:
+        address = ipaddress.ip_address(host)
+        local = (getattr(address, "ipv4_mapped", None) or address).is_loopback
+    except ValueError:
+        local = host == "localhost" or host.endswith(".localhost")
+    if local:
+        sys.exit("Set an HTTPS proxy reachable from Docker. Loopback addresses point inside each container.")
+    if endpoint.scheme == "http":
+        sys.exit("Use HTTPS for remote CLI API proxies.")
+    return endpoint
+
+
+def seat_routes(values, shared):
+    """Resolve overrides from the live task roster, with no host key inheritance."""
+    settings = {k: v for k, v in values.items() if k in DIRECT or k.startswith("TEAM_SEAT_")}
+    if not settings:
+        return {}
+    try:
+        import tomllib
+    except ImportError:
+        sys.exit("Use Python 3.11+ to configure individual team logins.")
+    with (HERE / "task/task.toml").open("rb") as handle:
+        members = tomllib.load(handle)["metadata"]["team"]["members"]
+    routes = {}
+    used = set()
+    prefixes = set()
+    for member in members:
+        name, cli = member["name"], member["cli"]
+        prefix = "TEAM_SEAT_" + re.sub("[^A-Z0-9]", "_", name.upper()) + "_"
+        keys = {prefix + suffix for suffix in ("URL", "KEY", "AUTH")}
+        if keys.intersection(settings):
+            if prefix in prefixes:
+                sys.exit(f"Ambiguous seat prefix {prefix} in the roster.")
+            prefixes.add(prefix)
+            base = settings.get(prefix + "URL", "").rstrip("/")
+            key = settings.get(prefix + "KEY")
+            auth = settings.get(prefix + "AUTH", "provider")
+            if not base or not key or auth not in ("provider", "oauth", "bearer"):
+                sys.exit(f"Set {prefix}URL, {prefix}KEY and a valid auth mode together.")
+            check_endpoint(base)
+            used.update(keys)
+        else:
+            candidates = [k for k, (clis, _, _) in DIRECT.items() if cli in clis and k in settings]
+            if len(candidates) > 1:
+                sys.exit(f"Choose just one API key or CLI token for {cli}.")
+            if not candidates:
+                if not shared and cli != "script":
+                    sys.exit(f"No model login for {name}. Configure its seat or a shared proxy.")
+                continue
+            field = candidates[0]
+            used.add(field)
+            _, base, auth = DIRECT[field]
+            key = settings[field]
+        routes[name] = {"base": base, "key": key, "auth": auth}
+    if set(settings) - used:
+        sys.exit("A team credential setting matches no seat. Check .env against task/task.toml.")
+    return routes
+
+
 def configure(path):
     values = settings(path) if path.is_file() else {}
     url, key = proxy_pair(values)
     for name, value in values.items():
-        if name not in ("LANE_PROXY", "LANE_PROXY_KEY", "LANE_PROXY_ENV_FILE"):
+        if name not in DIRECT and not name.startswith(("LANE_PROXY", "TEAM_SEAT_")):
             os.environ.setdefault(name, value)
     os.environ.update(TEAM_MODEL_UPSTREAM=url, TEAM_MODEL_UPSTREAM_KEY=key)
-    return url, key
+    return url, key, seat_routes(values, bool(url and key))
 
 
 def check_proxy(endpoint, key):
@@ -195,6 +276,14 @@ def check_proxy(endpoint, key):
         print(f"CLI API proxy accepted the key and listed {len(models)} models. No trial started.")
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
         sys.exit("Could not read the CLI API model list. Check connectivity and the proxy URL.")
+
+
+def service_directory(contract):
+    """Read the trusted host's runtime location, never one supplied by a task."""
+    if directory := os.environ.get("TRACE_TO_SKILL_TEAM_RUNTIME"):
+        return Path(directory)
+    location = Path.home() / ".config/trace-to-skill/team-runtimes" / contract
+    return Path(location.read_text().strip()) if location.is_file() else Path()
 
 
 def main(pin, args):
@@ -218,29 +307,16 @@ With no arguments, run a live trial. See SETUP.md for configuration.""")
                "print('Team Harness is ready with Harbor', m.version('harbor'))"]
         os.execve(cmd[0], cmd, harbor_env(""))
 
-    url, key = configure(path)
-    try:
-        endpoint = urlsplit(url)
-        _ = endpoint.port
-    except ValueError:
-        sys.exit("Invalid proxy URL or port.")
-    if url and (endpoint.scheme not in ("http", "https") or not endpoint.hostname
-                or endpoint.username is not None or endpoint.query or endpoint.fragment):
-        sys.exit("Set the proxy root URL without credentials, query parameters or a fragment.")
-    host = (endpoint.hostname or "").rstrip(".")
-    try:
-        address = ipaddress.ip_address(host)
-        local = (getattr(address, "ipv4_mapped", None) or address).is_loopback
-    except ValueError:
-        local = host == "localhost" or host.endswith(".localhost")
-    if local:
-        sys.exit("Set an HTTPS proxy reachable from Docker. Loopback addresses point inside each container.")
-    if endpoint.scheme == "http":
-        sys.exit("Use HTTPS for remote CLI API proxies.")
+    url, key, routes = configure(path)
+    endpoint = check_endpoint(url)
     judge = os.environ.get("REWARDKIT_JUDGE", "")
+    for name, dest in routes.items():
+        print(f"Seat {name} uses {dest['auth']} at {urlsplit(dest['base']).hostname}", flush=True)
     if args == ["--check"]:
         if not (url and key):
             sys.exit("Set LANE_PROXY and LANE_PROXY_KEY in .env before checking the proxy.")
+        if routes:
+            print("Direct credentials and model access were not tested.")
         return check_proxy(endpoint, key)
     if not (url and key) and "--dry-run" not in args:
         sys.exit("Missing proxy URL or key. Copy .env.example to .env and configure the team.")
@@ -255,7 +331,7 @@ With no arguments, run a live trial. See SETUP.md for configuration.""")
     module = "team_harness.harbor"
     if SERVICE_CONTRACT:
         import hashlib
-        directory = Path(os.environ.get("TRACE_TO_SKILL_TEAM_RUNTIME", ""))
+        directory = service_directory(SERVICE_CONTRACT)
         if (not directory.is_absolute() or directory.is_symlink()
                 or not (directory / "tts_services.py").is_file()
                 or not (directory / "contract.md").is_file()
@@ -268,6 +344,8 @@ With no arguments, run a live trial. See SETUP.md for configuration.""")
     cmd = [*harbor, "run", "-p", str(HERE / "task"), "-o", str(jobs),
            "-e", module + ":TeamEnvironment", "-a", module + ":TeamAgent"]
     env = harbor_env(judge)
+    if routes:
+        env["TEAM_MODEL_ROUTES"] = json.dumps(routes)
     # Explicit runner settings support custom judges without inheriting other logins.
     route = {}
     for name, value in os.environ.items():

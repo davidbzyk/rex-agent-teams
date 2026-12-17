@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model eval accepts API keys or compatible login tokens per provider or agent. Simulated code review keeps using the shared proxy.
+
 - The User Model eval requires fresh handoff evidence after a repeated take, accepts unread duplicates of a delivered status and reports live connection failures. Claude judges can use a separate API key or CLI login while seats keep their proxy.
 - The User Model eval scores inbox receipts, push permission, independent review and shift handoff separately. Review credit depends on results available when a decision was made.
 
