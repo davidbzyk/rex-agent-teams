@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Review messages keep the finding and link while dropping bot images, HTML comments and collapsed prompts.
+- Seats verify authorized pushes before handing off commits. The orchestrator stages Linear files for seats using a key scoped to `uploads.linear.app` in Docker's proxy.
+- The run brief tells builders to read review-findings before their first edit.
+- The lane image puts the Postgres server binaries on `PATH`.
 - The User Model eval can route each CLI through its own saved SE credential or a compatible Anthropic, OpenAI or Gemini endpoint.
 - The User Model eval accepts API keys or compatible login tokens per provider or agent. Simulated code review keeps using the shared proxy.
 - `./lane rm` can ask all seats to hand off their work and wait for their replies and a clear board. Choose `now` to start the checked save immediately. Saves stage Git bundles in the VM’s larger temporary directory and save nested Git checkouts separately so ignored files stay out of the parent archive.

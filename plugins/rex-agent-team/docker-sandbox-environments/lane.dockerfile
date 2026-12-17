@@ -12,6 +12,8 @@ RUN mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" > /etc
 # callers (seat-basics). Pi downloads fd if it is missing.
 RUN apt-get update && apt-get install -y --no-install-recommends fd-find ripgrep build-essential perl postgresql tmux \
  && rm -rf /var/lib/apt/lists/*
+# A seat's scratch Postgres (database-work): Debian keeps the server binaries off PATH; two seats searched for them (2026-12-16).
+RUN ln -s /usr/lib/postgresql/*/bin/initdb /usr/lib/postgresql/*/bin/pg_ctl /usr/lib/postgresql/*/bin/postgres /usr/local/bin/
 
 # The CLIs, each from its own installer, as the user that runs them. Each names its version, the same
 # one se.toml's install names (tests/test_lane.py), so a team eval runs the CLIs a lane does; raise

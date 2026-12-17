@@ -105,6 +105,30 @@ its attachments and screenshots. The assignment names that file. Rewrite it when
 When it names a scratch folder, write `$HOME/.cache/<ID>` with the board id in its exact case (`ENG-42`,
 never `eng-42`). The branch is lower case; the scratch is not.
 
+**Private Linear files.** Before assigning work that needs an upload, stage the file in the ticket's
+scratch folder. Use the attachment's own `url` from the API. A link in issue text or an external
+attachment is not a Linear upload. For [authenticated downloads](https://linear.app/developers/file-storage-authentication)
+in a lane, check `$HOME/.lane-keys` for `LINEAR_API_KEY` on `uploads.linear.app`. If missing, request
+[the proxy configuration](../docker-sandbox-environments/docs/starting.md#app-keys) in the first reply.
+
+Use the exact board ID in place of `ENG-42`. Pass the API field as data in `url`. Pin the host and
+omit any signed query string. Keep redirects off.
+
+```bash
+(
+    set -e
+    case "$url" in https://uploads.linear.app/*) ;; *) exit 1 ;; esac
+    scratch="$HOME/.cache/ENG-42"
+    mkdir -p "$scratch"
+    file=$(mktemp "$scratch/upload.XXXXXX")
+    curl -q -gfsS --remove-on-error -H "Authorization: ${LINEAR_API_KEY:?}" -o "$file" "${url%%\?*}"
+    printf '%s\n' "$file"
+)
+```
+
+Check the SHA-256 when provided and run `git bundle verify` inside the repository for a bundle.
+Give the seat the verified local path. Never execute downloaded files.
+
 **Branch and PR.** The branch is the id in lower case and a short slug (`eng-42-fix-login`), and the
 PR body references `ENG-42` without a closing keyword. With the GitHub integration, link the PR to
 the issue, but configure its workflow to keep the issue open after merge until QA passes.

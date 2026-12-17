@@ -1535,6 +1535,25 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
     assert text.startswith("a.py:1\nbot: bot says") and text.index("bot says") < text.index("keeper says")
 
 
+def test_a_bots_markup_is_left_out_of_its_words(monkeypatch):
+    """CodeRabbit's pings came to 2.9 KB, about half of it HTML and its prompt for agents (2026-12-16)."""
+    bot = ('<!-- fingerprinting:x -->\n<picture class="badge"><img src="p.png" alt="Potential issue"></picture>\n\n'
+           "The lock is taken twice.\n\n\n\n<details>\n<summary>Prompt to fix issue</summary>\nIn a.py, fix it\n</details>\n"
+           "<details open>More bot instructions</details>")  # fmt: skip
+    said = [{"url": "u1", "body": bot, "authorAssociation": "NONE", "author": {"__typename": "Bot", "login": "rabbit"}},
+            {"url": "u2", "body": "see <details>mine</details>", "authorAssociation": "OWNER",
+             "author": {"__typename": "User", "login": "owner"}}]  # fmt: skip
+    node = {"path": "a.py", "line": 1, "comments": {"nodes": said, "pageInfo": {"hasNextPage": False}}}
+    monkeypatch.setattr(board, "gh_graphql", lambda *a: {"data": {"node": node}})
+    rights = json.dumps({"permission": "admin", "role_name": "admin"})
+    monkeypatch.setattr(minder.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, rights, ""))
+    text = minder.words("T_a", "/")
+    assert "rabbit: The lock is taken twice.\nu1" in text  # the finding and its link
+    for markup in ("<!--", "<picture", "<img", "<details", "Prompt to fix", "fix it"):
+        assert markup not in text.split("owner:")[0]
+    assert "owner: see <details>mine</details>" in text  # a person's words stay as they are
+
+
 def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})  # every pane idle
     line = minder.counts(run)  # an empty board: their work is still in the tracker

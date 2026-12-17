@@ -95,7 +95,12 @@ A ticket that calls a service of your app, such as Stripe's test mode, needs tha
 
 ```
 put STRIPE_SECRET_KEY "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin
+put LINEAR_API_KEY "${LINEAR_API_KEY:?set LINEAR_API_KEY on the Mac}" set-custom --env LINEAR_API_KEY --host uploads.linear.app --value-stdin
 ```
+
+For a private Linear download, supply a personal API key on the Mac and restrict its proxy entry to
+`uploads.linear.app`. The orchestrator can then [stage the file](../../docs/trackers.md) when the
+tracker tools return base64 text or hide the signature. Keep keys out of issue text and chat.
 
 Then run `./secrets --cloud`, and check with `sbx --cloud secret ls`. The next `./lane up` writes each such key's variable and hosts in `$HOME/.lane-keys`. The brief tells the team the value is a stand-in, and the orchestrator names any key the backlog needs that is missing. A running lane gets a new key only when it is made again.
 

@@ -47,8 +47,8 @@ The user comments on tickets from the live board. `board take` shows a ticket's 
 | Your ticket | Read, under `{{plugin}}/skills/` |
 | --- | --- |
 | every ticket | `everyone/seat-basics/SKILL.md`, then `everyone/context-check/SKILL.md` before Stop 1 |
-| any you build | `builder/review-findings/SKILL.md` when the PR opens |
-| `database`, or any SQL, migration, trigger, lock, index or query plan | `builder/database-work/SKILL.md` before Stop 1; name the reference you used in your plan |
+| any you build | `builder/review-findings/SKILL.md` before your first edit, commit or push (the hook holds them until you have), and again when the PR opens |
+| `database`, or any SQL, migration, trigger, lock, index or query plan | `builder/database-work/SKILL.md` before Stop 1; open the reference before you name it in your plan |
 | `research`, or a claim that needs sources | `research/research-brief/SKILL.md` |
 | `qa` | `qa/live-qa/SKILL.md`; there is no code or PR stop |
 | a hold, a clear, a move, a stop or the end | `everyone/wind-down/SKILL.md` |

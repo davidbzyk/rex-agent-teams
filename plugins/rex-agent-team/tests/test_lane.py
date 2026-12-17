@@ -1492,6 +1492,20 @@ def test_an_eval_installs_each_cli_at_the_version_a_lane_does():
     assert not re.search(r"\d+\.\d+\.\d+", agy), "agy: its installer takes no version"
 
 
+def test_the_lane_image_puts_the_postgres_server_binaries_on_path():
+    """Two seats searched /usr/lib/postgresql for initdb and pg_ctl before a scratch Postgres (2026-12-16)."""
+    lines = (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
+    links = [(i, line.split()[3:]) for i, line in enumerate(lines) if line.startswith("RUN ln -s ")]
+    linked = {Path(src).name: (i, dest) for i, args in links for src in args[:-1] for dest in args[-1:]
+              if Path(src).parent.match("/usr/lib/postgresql/*/bin")}  # fmt: skip
+    for name in ("initdb", "pg_ctl", "postgres"):
+        assert name in linked, f"lane.dockerfile does not link {name} from /usr/lib/postgresql/*/bin"
+        at, dest = linked[name]
+        assert dest.rstrip("/") in ("/usr/local/bin", "/usr/bin"), f"{name} goes to {dest}, off the image's PATH"
+        [user] = [line for line in lines[:at] if line.startswith("USER ")][-1:]
+        assert user == "USER root", f"{name} is linked as {user}, who cannot write {dest}"
+
+
 def test_grok_gets_the_plugins_commands_and_skills_but_not_its_claude_hooks(tmp_path):
     """A lane's image and an eval's se.toml both install it for Grok, then drop the hooks the launcher writes Grok itself."""
     plugin = HERE.parent
