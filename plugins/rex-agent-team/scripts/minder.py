@@ -267,7 +267,7 @@ def wake(run: Path) -> None:
             argv = [sys.executable, str(script), "--run", str(run), "send", agent.tab, "-", "--from", sender, "--held"]
             r = subprocess.run(argv, input=body, capture_output=True, text=True, check=False)
             if r.returncode not in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice
-                inbox.requeue(run, agent.tab, str(m["id"]))
+                inbox.requeue(run, agent.tab, str(m["id"]), nudge=False)  # retry on EVERY, not a self-wake spin
                 if r.returncode != 1:  # 1: a prompt opened meanwhile; asked again at the next read
                     complain(f"{agent.tab}: {(r.stderr or r.stdout).strip()}")
 
@@ -369,9 +369,10 @@ def counts(run: Path) -> str:
 
 def report(run: Path) -> None:
     """Send the counts line to the lead only when it changed since this run's last `counted` event.
-    Silent before `orchestrator_started`, and deferred while the lead pane is busy."""
+    Silent before `orchestrator_started`. Empty counts still record while the lead pane is busy so
+    deduplication re-arms; non-empty notifications wait until the lead is idle."""
     events = board.read_events(run)[0]
-    if not board.orchestrator_started(run, events) or lead_busy(run):
+    if not board.orchestrator_started(run, events):
         return
     mine = store.store_for(run).run_id
     last = next(
@@ -381,7 +382,10 @@ def report(run: Path) -> None:
     line = counts(run)
     if line == last:
         return
-    if not line or send(run, lead(run), f"Minder counts: {line}."):
+    if not line:
+        record(run, "counted", "")
+        return
+    if not lead_busy(run) and send(run, lead(run), f"Minder counts: {line}."):
         record(run, "counted", line)
 
 

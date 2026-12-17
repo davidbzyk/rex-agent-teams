@@ -185,7 +185,7 @@ def withdraw(run: Path, tab: str, mid: str) -> bool:
     return False
 
 
-def requeue(run: Path, tab: str, mid: str) -> None:
+def requeue(run: Path, tab: str, mid: str, nudge: bool = True) -> None:
     """Queue message `mid` again after `withdraw` when typing it failed, so a hook or the minder hands it over."""
     with locked(run, tab):
         for path, m in messages(run, tab):
@@ -193,7 +193,8 @@ def requeue(run: Path, tab: str, mid: str) -> None:
                 m["state"] = "queued"
                 m.pop("delivered_at", None), m.pop("read_at", None)
                 write(path, m)
-    wake.nudge(run, "minder", b"m")
+    if nudge:
+        wake.nudge(run, "minder", b"m")
 
 
 def mark_read(run: Path, tab: str) -> None:

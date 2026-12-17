@@ -2156,3 +2156,72 @@ def test_minder_releases_active_running_hold_on_m_wake_and_every_clock(run, monk
     assert minder.main(["--run", str(run)]) == 0
     assert waits == [float(minder.EVERY), float(minder.NAG)]
     assert "running" not in board.holds_now(run, board.read_events(run)[0]).get("agent2", {})
+
+
+def test_minder_wake_failed_requeue_does_not_self_nudge_into_spin(run, monkeypatch):
+    rex_roster = {
+        "run": "r",
+        "transport": "rex",
+        "session": "s",
+        "agents": {
+            "orchestrator": {"tab_title": "orchestrator", "role": "orchestrator", "block": "b0", "command": "claude"},
+            "agent2": {"tab_title": "agent2", "block": "b2", "command": "codex"},
+        },
+    }
+    (run / "agents.json").write_text(json.dumps(rex_roster))
+    mid = inbox.post(run, "agent2", "orchestrator", "take T1")
+    monkeypatch.setattr(minder.team, "pane_state", lambda term, a: "idle")
+    monkeypatch.setattr(minder.team, "draft", lambda term, a: False)
+    monkeypatch.setattr(
+        minder.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess([], 2, "", "rex send failed"),
+    )
+    monkeypatch.setattr(minder, "complain", lambda text: None)
+
+    rfd, wfd = wake.open_fifo(run, "minder")
+    try:
+        assert wake.wait(rfd, 0) == set()
+        minder.wake(run)
+        # Message stays queued for the EVERY retry clock, without self-nudging minder.wake into a tight loop.
+        assert inbox.state_of(run, "agent2", mid)["state"] == "queued"
+        assert wake.wait(rfd, 0) == set()
+        assert minder.next_wait(run, [], {}, True, 600.0) == float(minder.EVERY)
+        # External callers of inbox.requeue() (e.g. team.py) still nudge minder.
+        assert inbox.withdraw(run, "agent2", mid)
+        inbox.requeue(run, "agent2", mid)
+        assert wake.wait(rfd, 0) == {"m"}
+    finally:
+        wake.close_fifo(rfd, wfd)
+
+
+def test_minder_report_rearms_counted_on_empty_while_lead_is_busy(run, monkeypatch):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    assert b(run, "add", "ticket 1", "--class", "build", *ORCH) == 0
+    assert b(run, "add", "ticket 2", "--class", "build", *ORCH) == 0
+    sent, busy = [], [False]
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent2"})
+    monkeypatch.setattr(minder, "lead_busy", lambda r: busy[0])
+
+    # 1. Lead idle: reports agent2 free for T1/T2.
+    minder.report(run)
+    assert len(sent) == 1 and "1 free seat(s) with a ticket they may take: agent2" in sent[0][1]
+
+    # 2. Lead busy: agent2 takes T1 -> counts become "" -> empty counted records (no message sent), re-arming dedup.
+    busy[0] = True
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    minder.report(run)
+    assert len(sent) == 1
+    counted = [e for e in board.read_events(run)[0] if e["op"] == "counted"]
+    assert len(counted) == 2 and not counted[-1].get("text")
+
+    # 3. Still busy: agent2 finishes T1 -> same free-seat line returns for T2 -> deferred while busy.
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0
+    minder.report(run)
+    assert len(sent) == 1
+
+    # 4. Lead becomes idle: fresh assignment reminder for T2 is sent (not suppressed by pre-T1 counted row).
+    busy[0] = False
+    minder.report(run)
+    assert len(sent) == 2 and "1 free seat(s) with a ticket they may take: agent2" in sent[1][1]
