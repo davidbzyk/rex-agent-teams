@@ -160,6 +160,7 @@ import rexcli
 import roles
 import secrets_hidden
 import store
+import wake
 
 CLEAR = {
     "claude": "/clear",
@@ -1254,6 +1255,7 @@ def hold(run: Path, row: dict[str, Any]) -> Path:
         part.replace(path)
     except OSError as e:
         raise TeamError(f"{row['to']}: cannot hold the message: {e.strerror}")
+    wake.nudge(run, "minder", b"m")
     return path
 
 

@@ -47,6 +47,8 @@ UTC = timezone.utc  # datetime.UTC is 3.11+; hooks may run under macOS's /usr/bi
 from pathlib import Path
 from typing import Any
 
+import wake
+
 STATES = ("queued", "delivered", "read", "failed")
 POLL = float(os.environ.get("TEAM_INBOX_POLL") or 0.5)
 MAX_CONTEXT = 9000  # Claude Code caps hook context at 10,000 characters
@@ -112,6 +114,7 @@ def post(run: Path, tab: str, sender: str, body: str) -> str:
     }
     with locked(run, tab):
         write(d / f"{stamp}-{mid}.json", msg)
+    wake.nudge(run, "minder", b"m")
     return mid
 
 
@@ -190,6 +193,7 @@ def requeue(run: Path, tab: str, mid: str) -> None:
                 m["state"] = "queued"
                 m.pop("delivered_at", None), m.pop("read_at", None)
                 write(path, m)
+    wake.nudge(run, "minder", b"m")
 
 
 def mark_read(run: Path, tab: str) -> None:

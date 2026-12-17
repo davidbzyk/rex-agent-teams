@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A board change, a held or inbox message and a seat ending its turn send a one-letter nudge (`scripts/wake.py`, a named pipe at `<run>/locks/<name>.wake`) to a minder or PR queue that listens on it, and do nothing when none does; nothing listens yet, so a run behaves as before.
 - A new run is named after its lineup's team, `<mm-dd-yy>-<team>`, in place of `<mm-dd-yy>-mac` for every lineup started on this machine: a lane's board says `run 12-17-26-<lane>`, and `lineups/mac.json` still gives `-mac`.
 - A lane's save stops its usage sampler again after the VM has set its clock: `lane-usage --stop` knew the sampler by a start time that `ps` works out from the wall clock, so one 23 hours in kept writing `usage.tsv` and the Mac's copy failed its check until Docker's deadline. It goes by the sampler's command line now. `docs/starting.md` gives `sbx --cloud ttl +1h <lane>` in the order `sbx` takes it.
 - The lane docs no longer say a connected Mac puts off `LANE_TTL`: Docker stops a lane that long after it was made, busy or not. `docs/starting.md` says a shorter limit gets no wrap-up line, so the first message should give it.

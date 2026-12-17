@@ -23,6 +23,7 @@ import board
 import holds
 import pg
 import team
+import wake
 from team_after import check, messages, other_cli
 
 # seconds the PR reads may take: a gh read waits up to 60, and every CLI gives this hook 30 in all
@@ -140,6 +141,7 @@ def main() -> int:
     told = [said] if said else []
     if todo:
         told.append(keep_going_text(todo))
+    wake.nudge(Path(run), "minder", b"t")  # the minder sends what waits for this seat's turn to end
     return calls.keep_going(call, "\n\n".join(told)) if told else 0
 
 
