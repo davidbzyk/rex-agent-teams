@@ -487,10 +487,10 @@ def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_p
     assert (tmp_path / "events").read_text().startswith("saved ")  # announced now, as the first try never got that far
 
 
-def hour_left(tmp, marker=False, exec_exit=0, stream=True, started=True, expires=240):
+def hour_left(tmp, marker=None, exec_exit=0, stream=True, start_on=1, expires=240):
     """Follow a lane through four rounds, then Docker reports it deleted. Round 1: made 2 hours ago. Rounds 2 to 4: made
     23h30m ago. Its own expiry is expires minutes away. Without stream, the Mac cannot refresh its copy.
-    Return what was run in the lane and what follow printed."""
+    The team starts in round start_on (0 for never). Return what was run in the lane and what follow printed."""
     lane_in(tmp)
     now, stamp = datetime.fromisoformat("2026-01-01T00:00:00Z"), "%Y-%m-%dT%H:%M:%S.%fZ"
     for name, made in (("early", timedelta(hours=2)), ("late", timedelta(hours=23, minutes=30))):
@@ -498,10 +498,10 @@ def hour_left(tmp, marker=False, exec_exit=0, stream=True, started=True, expires
         if expires is not None:
             row["expires_at"] = (now + timedelta(minutes=expires)).strftime(stamp)
         (tmp / name).write_text(json.dumps([row]))
-    if marker:
-        (tmp / "sync" / "x.sbx_1.wrapped").touch()
-    activity = 'echo "t|1|f"' if started else 'echo "f||f"'
-    if started is None:  # local activity query fails just when the warning comes due
+    if marker is not None:
+        (tmp / "sync" / "x.sbx_1.wrapped").write_text(marker)
+    activity = f'(( {start_on} && $(wc -l < {tmp}/looks) >= {start_on} )) && echo "t|1|f" || echo "f||f"'
+    if start_on is None:  # local activity query fails just when the warning comes due
         activity = f'(( $(wc -l < {tmp}/looks) == 1 )) || exit 1; echo "t|1|f"'
     env = fake(
         tmp,
@@ -520,9 +520,16 @@ def hour_left(tmp, marker=False, exec_exit=0, stream=True, started=True, expires
 
 
 def test_follow_wrap_notifies_mac_without_waking_unstarted_orchestrator(tmp_path):
-    execs, _ = hour_left(tmp_path, started=False, expires=None)
+    execs, _ = hour_left(tmp_path, start_on=0, expires=None)
     assert not execs
     assert (tmp_path / "told").read_text().count("x has 30 minutes left and was never started; ./lane rm x ends it") == 1
+
+
+@pytest.mark.parametrize("marker", [None, "mac\n"], ids=["same follow", "restarted"])
+def test_team_starting_after_mac_warning_still_gets_one_wrap(tmp_path, marker):
+    execs, _ = hour_left(tmp_path, start_on=3, marker=marker)
+    assert (tmp_path / "told").read_text().count("was never started") == (1 if marker is None else 0)
+    assert execs.count("Wrap up now") == 1
 
 
 def test_left_respects_shorter_expires_at(tmp_path):
@@ -532,7 +539,7 @@ def test_left_respects_shorter_expires_at(tmp_path):
 
 
 def test_follow_defers_wrap_when_it_cannot_read_local_activity(tmp_path):
-    execs, _ = hour_left(tmp_path, started=None)
+    execs, _ = hour_left(tmp_path, start_on=None)
     assert not execs
     assert "was never started" not in (tmp_path / "told").read_text()
 
@@ -552,7 +559,7 @@ def test_the_orchestrator_is_told_once_to_wrap_up_an_hour_before_the_limit(tmp_p
 
 
 def test_a_follow_that_starts_again_does_not_tell_it_twice(tmp_path):
-    execs, _ = hour_left(tmp_path, marker=True)
+    execs, _ = hour_left(tmp_path, marker="")
     assert execs == ""
 
 

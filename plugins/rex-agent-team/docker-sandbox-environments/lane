@@ -234,7 +234,7 @@ tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/n
 poke() { say_to_lead "$2" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
 # follow holds one connection open to each lane, and the lane sends what changed on it (sync/stream.sh): a new ssh
 # connection every 10 seconds, each making Docker write the lane's key again, failed now and then (2026-12-15).
-# A connection from here costs money: it puts off the time Docker stops a lane, and it wakes a stopped one. So this asks
+# Connecting to a stopped lane wakes it and starts billing again, so this asks
 # Docker whether the lane is running before every connection, and connects again only once the last one has ended. While
 # Docker does not answer, it closes the board's and keeps asking. After LANE_IDLE seconds of quiet, poke once until
 # the team acts again. With an hour left, tell it to wrap up once. Before the team starts, both alerts go to the Mac.
@@ -267,12 +267,15 @@ hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up 
     up=0
 }
 follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the lane is finished, stops or is deleted
-    local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
+    local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped= mark=$here/sync/$1.$2.wrapped
     local up=0 pid= have fifo block= line r downs at text downat
     local activity started poked poked_for= idle=$here/sync/$1.$2.idle
     # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
     # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
-    if [[ -e $mark ]]; then wrapped=1; fi
+    if [[ -e $mark ]]; then
+        wrapped=team  # an older, empty marker means the orchestrator was told
+        [[ $(<"$mark") != mac ]] || wrapped=mac
+    fi
     # the minder's down rows copied from then on are told (sync: from before its first copy); a restart does not tell old ones again
     downat=${3:-$(date -u '+%F %T+00')}
     SECONDS=0
@@ -355,15 +358,17 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
         ((r != 1 || ++bad != 60)) || tell "$1 has not been copied for at least 10 minutes, and is running and billing. Still trying: see sync/$1.log"
         [[ -z $why && ( $started == t || $started == f ) ]] || continue
         # A time that cannot be read now is read again next time.
-        if ((!wrapped)) && secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
+        if [[ -z $wrapped || ( $wrapped == mac && $started == t ) ]] &&
+            secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
             if [[ $started == f ]] || wrap "$2"; then
-                wrapped=1
                 if [[ $started == f ]]; then
+                    wrapped=mac
                     tell "$1 has $((secs / 60)) minutes left and was never started; ./lane rm $1 ends it"
                 else
+                    wrapped=team
                     echo "$(date) $1 has $((secs / 60)) minutes left: told its orchestrator to wrap up"
                 fi
-                : >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
+                echo "$wrapped" >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
             else
                 wrapat=$(($(now) + 60))
                 echo "$(date) could not tell $1's orchestrator to wrap up: trying again in a minute"
