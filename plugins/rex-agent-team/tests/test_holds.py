@@ -2225,3 +2225,69 @@ def test_minder_report_rearms_counted_on_empty_while_lead_is_busy(run, monkeypat
     busy[0] = False
     minder.report(run)
     assert len(sent) == 2 and "1 free seat(s) with a ticket they may take: agent2" in sent[1][1]
+
+
+def test_minder_escalates_pre_start_down_worker_immediately_on_started_b_wake(run, monkeypatch):
+    sent, stop = [], threading.Event()
+    escalated, pre_start_checked = threading.Event(), threading.Event()
+    orch = type("A", (), {"tab": "orchestrator", "role": "orchestrator", "harness": "claude"})()
+    w1 = type("A", (), {"tab": "agent1", "role": "agent", "harness": "agy"})()
+    monkeypatch.setattr(minder, "EVERY", 60)
+    monkeypatch.setattr(minder, "NAG", 600)
+    monkeypatch.setattr(minder.team, "run_roster", lambda r: type("R", (), {"agents": [orch, w1]})())
+    monkeypatch.setattr(minder.team, "terminal", lambda roster: None)
+    monkeypatch.setattr(minder.team, "pane_state", lambda term, a: "idle")
+    monkeypatch.setattr(
+        minder.team,
+        "last_said",
+        lambda term, a: "API error: Error 503 Service Unavailable" if a.tab == "agent1" else "ok",
+    )
+    monkeypatch.setattr(minder, "ready", lambda r: set())
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+    monkeypatch.setattr(minder, "deliver", lambda r: None)
+    monkeypatch.setattr(minder, "wake", lambda r: None)
+    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, stop.is_set()))
+
+    real_down = minder.down
+
+    def spy_down(r, started=True):
+        real_down(r, started=started)
+        if not started:
+            pre_start_checked.set()
+        elif any("agent1's CLI ends on a model error" in text for _, text in sent):
+            escalated.set()
+
+    def fake_send(r, seat, text, by="minder"):
+        sent.append((seat, text))
+        return True
+
+    monkeypatch.setattr(minder, "down", spy_down)
+    monkeypatch.setattr(minder, "send", fake_send)
+
+    t = threading.Thread(target=minder.main, args=(["--run", str(run)],), daemon=True)
+    t.start()
+    try:
+        deadline = time.monotonic() + 2.0
+        while not wake.fifo_path(run, "minder").exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+        # Pre-start worker failure consumes a `t` wake without recording or sending worker `down`.
+        wake.nudge(run, "minder", b"t")
+        assert pre_start_checked.wait(0.5)
+        assert sent == []
+        assert [e for e in board.read_events(run)[0] if e["op"] == "down"] == []
+
+        # Run transitions to started via `b` wake only -> worker `down` escalates immediately (<0.5s).
+        t0 = time.monotonic()
+        board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+        assert escalated.wait(0.5), "pre-start down worker was not escalated on started `b` wake"
+        assert time.monotonic() - t0 < 0.5
+        assert [(e["op"], e.get("for_seat")) for e in board.read_events(run)[0] if e["op"] == "down"] == [
+            ("down", "agent1")
+        ]
+    finally:
+        stop.set()
+        wake.nudge(run, "minder", b"b")
+        t.join(timeout=2.0)
+        assert not t.is_alive()

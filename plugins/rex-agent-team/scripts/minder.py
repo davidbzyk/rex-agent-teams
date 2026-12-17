@@ -498,15 +498,14 @@ def main(argv: list[str] | None = None) -> int:
                         break
                     events = board.read_events(run)[0]
                     started = board.orchestrator_started(run, events)
-                    any_wake = bool(reasons)
-                    other_wake = bool(reasons - {"b", "m", "t"})
-                    if due or "t" in reasons or other_wake:  # before waking a seat: a failing model is busy while retrying
+                    woke = bool(reasons)
+                    if due or woke:  # before waking a seat: a failing model is busy while retrying
                         down(run, started=started)
-                    if first or any_wake or _held_files(run) or _has_queued_takes(run) or _has_untold(run, events):
+                    if first or woke or _held_files(run) or _has_queued_takes(run) or _has_untold(run, events):
                         tell(run)
                         deliver(run)
                         wake(run)
-                    if due or any_wake or _has_running_hold(run, events):
+                    if due or woke or _has_running_hold(run, events):
                         nag(run, send_due=due, started=started)
                     if started:
                         report(run)
