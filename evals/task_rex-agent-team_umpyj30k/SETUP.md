@@ -42,6 +42,9 @@ or variable expansion are evaluated. Keep this file and raw job logs private.
 
 ### Agent access
 
+Review the roster, commands and task code before supplying credentials. A
+workload registered under a member's name can bill the account assigned to it.
+
 Keep the shared proxy configured for simulated code review and any agents
 without overrides. Run `./start.sh --setup` before using overrides so the launcher
 can read `task/task.toml` with the pinned Python. Set credentials in the eval's
@@ -94,7 +97,7 @@ The proxy check calls
 run checks task and import wiring. The team hub handles model login, so Harbor can
 report unresolved agent authentication. Neither check starts agents, tests direct credentials or tests the judge.
 
-The [pinned Team Harness](https://github.com/standard-envs/team-harness/blob/af919c62844ed8653df6fa748003dbfa313aa3e0/src/team_harness/harbor/environment.py#L263-L264)
+The [pinned Team Harness](https://github.com/standard-envs/team-harness/blob/ead3b14d252ae6132a970b010c0980961ab78255/src/team_harness/harbor/environment.py#L263-L264)
 installs `/usr/local/bin/team` on each live seat before launching the agents.
 The `work` client uses this CLI and the authenticated hub session. A bare task
 image can print `work help`. Run service commands from a provisioned seat.

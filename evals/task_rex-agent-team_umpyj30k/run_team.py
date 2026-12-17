@@ -217,10 +217,13 @@ def seat_routes(values, shared):
     with (HERE / "task/task.toml").open("rb") as handle:
         members = tomllib.load(handle)["metadata"]["team"]["members"]
     routes = {}
-    used = set()
+    matched = set()
     prefixes = set()
     for member in members:
         name, cli = member["name"], member["cli"]
+        candidates = [k for k, (clis, _, _) in DIRECT.items() if cli in clis and k in settings]
+        # Provider defaults still match when every member has an individual override.
+        matched.update(candidates)
         prefix = "TEAM_SEAT_" + re.sub("[^A-Z0-9]", "_", name.upper()) + "_"
         keys = {prefix + suffix for suffix in ("URL", "KEY", "AUTH")}
         if keys.intersection(settings):
@@ -233,9 +236,8 @@ def seat_routes(values, shared):
             if not base or not key or auth not in ("provider", "oauth", "bearer"):
                 sys.exit(f"Set {prefix}URL, {prefix}KEY and a valid auth mode together.")
             check_endpoint(base)
-            used.update(keys)
+            matched.update(keys)
         else:
-            candidates = [k for k, (clis, _, _) in DIRECT.items() if cli in clis and k in settings]
             if len(candidates) > 1:
                 sys.exit(f"Choose just one API key or CLI token for {cli}.")
             if not candidates:
@@ -243,11 +245,10 @@ def seat_routes(values, shared):
                     sys.exit(f"No model login for {name}. Configure its seat or a shared proxy.")
                 continue
             field = candidates[0]
-            used.add(field)
             _, base, auth = DIRECT[field]
             key = settings[field]
         routes[name] = {"base": base, "key": key, "auth": auth}
-    if set(settings) - used:
+    if set(settings) - matched:
         sys.exit("A team credential setting matches no seat. Check .env against task/task.toml.")
     return routes
 

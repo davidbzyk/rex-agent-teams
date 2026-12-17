@@ -1,6 +1,8 @@
 """Exercise the launcher up to Harbor's exec boundary with disposable credentials."""
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -79,3 +81,30 @@ class RoutesTest(unittest.TestCase):
             self.assertEqual(run_team.service_directory("contract"), Path("/opt/saved service"))
             os.environ["TRACE_TO_SKILL_TEAM_RUNTIME"] = "/opt/selected"
             self.assertEqual(run_team.service_directory("contract"), Path("/opt/selected"))
+
+    def test_provider_default_can_be_overridden_for_every_matching_member(self):
+        _, env = self.launch("OPENAI_API_KEY=default-secret\nTEAM_SEAT_HELPER_1_URL=https://other.invalid\n"
+                             "TEAM_SEAT_HELPER_1_KEY=other-secret\n")
+        self.assertEqual(json.loads(env["TEAM_MODEL_ROUTES"]), {
+            "helper-1": {"base": "https://other.invalid", "key": "other-secret", "auth": "provider"},
+        })
+        self.assertNotIn("default-secret", str(env))
+
+    def test_credential_for_absent_provider_is_rejected(self):
+        with self.assertRaisesRegex(SystemExit, "matches no seat"):
+            self.launch("GEMINI_API_KEY=unused-secret\n")
+
+    def test_launcher_never_executes_python_from_linked_environment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for filename in ("start.sh", "run_team.py"):
+                shutil.copy2(Path(__file__).with_name(filename), root / filename)
+            python = root / "other/bin/python"
+            python.parent.mkdir(parents=True)
+            python.write_text("#!/bin/sh\ntouch ran-linked-python\nexit 1\n")
+            python.chmod(0o755)
+            (root / ".eval-venv").symlink_to(root / "other", target_is_directory=True)
+            result = subprocess.run([root / "start.sh", "--help"], cwd=root,
+                                    env={"PATH": os.environ["PATH"]}, capture_output=True, text=True)
+            self.assertFalse((root / "ran-linked-python").exists())
+            self.assertIn("Usage:", result.stdout)

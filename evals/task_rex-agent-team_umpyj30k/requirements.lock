@@ -109,7 +109,7 @@ storage3==2.34.1
 supabase==2.34.1
 supabase-auth==2.34.1
 supabase-functions==2.34.1
-team-harness @ git+${TEAM_HARNESS_GIT_URL}@af919c62844ed8653df6fa748003dbfa313aa3e0
+team-harness @ git+${TEAM_HARNESS_GIT_URL}@ead3b14d252ae6132a970b010c0980961ab78255
 tenacity==9.2.1
 tiktoken==0.14.0
 tinydb==4.9.0
