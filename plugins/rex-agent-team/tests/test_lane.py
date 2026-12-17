@@ -284,33 +284,39 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def quiet_lane(tmp, said_after, exec_exit=0, rounds=8, pack=None, then="[]", beats=0):
-    """Follow a running lane whose record never changes, and that says lane-done on its Nth look (0: never),
+def quiet_lane(tmp, said_after, exec_exit=0, rounds=8, pack=None, then="[]", beats=0,
+               activity=("t|1|f|run",), restart=False, broken_marker=None):
+    """Follow a running lane that says lane-done on its Nth look (0: never),
     until Docker reports it deleted (or then); a command run in the lane exits exec_exit. With beats, each connection
     then says it is still there that many times, each 10 seconds after follow last looked at the record. Return what it
     printed, what it told the user, what it ran in the lane and typed to it, and closed."""
     lane_in(tmp)
+    if broken_marker:
+        (tmp / "sync" / f"x.sbx_1.{broken_marker}").symlink_to(tmp / "missing" / "marker")
     stream, clock = 'printf "end\\t1\\t{}\\n"', tmp / "sbx_calls"
     if beats:
         stream, clock = stream + f"; for i in {{1..{beats}}}; do echo; done", tmp / "looked"
     looks, told, typed, closed, sbx_calls, execs = (tmp / n for n in ("looks", "told", "typed", "closed", "sbx_calls", "execs"))
+    # One activity result per connection. Heartbeats see the same result.
+    rows = " ".join(shlex.quote(row) for row in activity)
     saving = "false"  # saving the lane fails, or with pack, sends that .tgz
     if pack is not None:
         (tmp / "tgz").write_bytes(pack)
         saving = f"cat {tmp}/tgz"
-    run = subprocess.run(
-        [tmp / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True, text=True,
-        env=fake(
-            tmp,
-            sbx=f"[[ $* != *exec* ]] || {{ echo \"$*\" >> {execs}; exit {exec_exit}; }}; printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
-            # Each connection sends one change and drops: a round. Saving the lane is the other bash -s.
-            ssh=f'cat >/dev/null; case "$*" in *"bash -s stream") {stream} ;; *"bash -s") echo save >> {tmp}/saves; {saving} ;; esac',
-            psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *max\\(copied\\)* ]] || {{ printf x >> {tmp}/looked; echo 1; }}; [[ $q != *lane-done* ]] || '
-                 f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
-            rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
-            sleep="", createdb="", date=f'[[ $1 != +%s ]] || {{ c=$(cat {clock} 2>/dev/null); echo $((${{#c}} * 10)); exit; }}; ' + DATE,  # 10 seconds a round
-        ) | {"LANE_IDLE": "-1"},
-    )  # fmt: skip
+    env = fake(
+        tmp,
+        sbx=f"[[ $* != *exec* ]] || {{ echo \"$*\" >> {execs}; exit {exec_exit}; }}; printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
+        # Each connection sends one change and drops: a round. Saving the lane is the other bash -s.
+        ssh=f'cat >/dev/null; case "$*" in *"bash -s stream") {stream} ;; *"bash -s") echo save >> {tmp}/saves; {saving} ;; esac',
+        psql=f'q=$(cat); [[ $* != *"tbl="* ]] || echo 5; [[ $* != *"-F |"* ]] || {{ printf x >> {tmp}/looked; '
+             f'rows=({rows}); c=$(<{sbx_calls}); echo "${{rows[${{#c}}-1]:-${{rows[0]}}}}"; }}; [[ $q != *lane-done* ]] || '
+             f'{{ printf x >> {looks}; c=$(<{looks}); (({said_after} && ${{#c}} >= {said_after})) && echo late; }}; true',
+        rex=f'echo "$*" >> {typed}', osascript=f'echo "$2" >> {told}', pkill=f"echo closed >> {closed}",
+        sleep="", createdb="", date=f'[[ $1 != +%s ]] || {{ c=$(cat {clock} 2>/dev/null); echo $((${{#c}} * 10)); exit; }}; ' + DATE,  # 10 seconds a round
+    ) | {"LANE_IDLE": "-1"}  # fmt: skip
+    for _ in range(2 if restart else 1):
+        sbx_calls.write_text("")
+        run = subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True, text=True, env=env)
     ran = "".join(f.read_text() for f in (execs, typed) if f.exists())
     return run.stdout, told.read_text(), ran, closed.read_text().split()
 
@@ -328,6 +334,57 @@ def test_a_quiet_lane_gets_its_orchestrator_poked_and_keeps_its_board(tmp_path):
     assert "Its orchestrator was poked" in told
     assert closed == ["closed"]  # only once the lane is gone
     assert "is deleted: no longer copying" in out
+
+
+def test_follow_does_not_poke_unstarted_lane_even_with_carried_board(tmp_path):
+    # The old run has activity, but the new run has only helper events. Its last_active is empty.
+    _, told, ran, _ = quiet_lane(tmp_path, 0, rounds=2, activity=("f||f|run",))
+    assert not ran
+    assert told.count("has not been started") == 1
+    assert "STILL RUNNING and billing" in told
+
+
+def test_follow_pokes_once_per_quiet_spell_and_rearms_after_activity(tmp_path):
+    # No copy of the poke yet on the second connection, then the copy, then another seat acts.
+    activity = ("t|1|f|run", "t|1|f|run", "t|1|t|run", "t|2|f|run")
+    _, told, ran, _ = quiet_lane(tmp_path, 0, rounds=4, activity=activity)
+    assert ran.count("Nothing new has reached the board") == 2
+    assert told.count("Its orchestrator was poked") == 2
+
+
+def test_restarted_follow_respects_a_poke_in_the_record(tmp_path):
+    _, told, ran, _ = quiet_lane(tmp_path, 0, rounds=1, activity=("t|1|t|run",))
+    assert not ran
+    assert "was poked" not in told
+
+
+@pytest.mark.parametrize("code", [0, 3, 4])
+def test_restarted_follow_remembers_an_accepted_poke_missing_from_the_record(tmp_path, code):
+    stopped = '[{"id": "sbx_1", "status": "stopped"}]'
+    _, told, ran, _ = quiet_lane(tmp_path, 0, exec_exit=code, rounds=1, then=stopped, restart=True)
+    assert ran.count("Nothing new has reached the board") == 1
+    assert told.count("Its orchestrator was poked") == 1
+
+
+def test_follow_remembers_a_poke_when_the_receipt_cannot_be_written(tmp_path):
+    out, _, ran, _ = quiet_lane(
+        tmp_path, 0, exec_exit=4, rounds=2, beats=1, broken_marker="poked", activity=("t|1|f|run", "t|2|f|run")
+    )
+    assert "could not write" in out
+    assert ran.count("Nothing new has reached the board") == 2
+
+
+def test_follow_warns_once_when_the_idle_marker_cannot_be_written(tmp_path):
+    out, told, ran, _ = quiet_lane(tmp_path, 0, rounds=2, broken_marker="idle", activity=("f||f|run",))
+    assert "could not write" in out
+    assert told.count("has not been started") == 1
+    assert not ran
+
+
+def test_follow_rearms_for_a_different_run_with_the_same_copy_time(tmp_path):
+    _, _, ran, _ = quiet_lane(tmp_path, 0, rounds=2, activity=("t|1|f|a", "t|1|f|b"))
+    assert ran.count("Nothing new has reached the board") == 2
+    assert not (tmp_path / "sync" / "x.sbx_1.poked").exists()
 
 
 def test_a_poke_that_finds_no_orchestrator_says_so(tmp_path):
@@ -355,7 +412,7 @@ def follow_downs(tmp_path, *since):
             sbx=f"""printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 4)) && echo '[]' || echo '[{{"id": "sbx_1", "status": "running"}}]'""",
             ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n"',
             # as Postgres would answer: the rows copied after :since
-            psql=f"""q=$(cat); for a in "$@"; do [[ $a != since=* ]] || since=${{a#since=}}; done; [[ $q != *max\\(copied\\)* ]] || echo 1
+            psql=f"""q=$(cat); for a in "$@"; do [[ $a != since=* ]] || since=${{a#since=}}; done; [[ $* != *"-F |"* ]] || echo 't|1|f|run'
                 [[ $q != *"'minder'"*"'down'"*"copied > :'since'"* ]] || while IFS=$'\\t' read -r at text; do
                     [[ $at > $since ]] && printf '%s\\t%s\\n' "$at" "$text"; done < {tmp_path}/downs; true""",
             osascript=f'echo "$2" >> {told}', rex="", pkill="", sleep="", createdb="",
@@ -462,31 +519,80 @@ def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_p
     assert (tmp_path / "events").read_text().startswith("saved ")  # announced now, as the first try never got that far
 
 
-def hour_left(tmp, marker=False, exec_exit=0, stream=True):
+def hour_left(tmp, marker=None, exec_exit=0, stream=True, start_on=1, expires=240, refresh=None, omit_once=False):
     """Follow a lane through four rounds, then Docker reports it deleted. Round 1: made 2 hours ago. Rounds 2 to 4: made
-    23h30m ago, so 30 minutes from Docker's 24 hours, though its own time limit, kept off by the Mac's connection, is
-    4 hours away. Without stream, the Mac cannot reach the lane's record. Return what was run in the lane, and what
-    follow printed."""
+    23h30m ago. Its own expiry is expires minutes away. Without stream, the Mac cannot refresh its copy.
+    The team starts in round start_on (0 for never). Return what was run in the lane and what follow printed."""
     lane_in(tmp)
-    now, stamp = datetime.now(timezone.utc), "%Y-%m-%dT%H:%M:%S.%fZ"
+    now, stamp = datetime.fromisoformat("2026-01-01T00:00:00Z"), "%Y-%m-%dT%H:%M:%S.%fZ"
     for name, made in (("early", timedelta(hours=2)), ("late", timedelta(hours=23, minutes=30))):
-        row = {"id": "sbx_1", "status": "running", "created_at": (now - made).strftime(stamp), "expires_at": (now + timedelta(hours=4)).strftime(stamp)}
+        row = {"id": "sbx_1", "status": "running", "created_at": (now - made).strftime(stamp), "expires_at": None}
+        if expires is not None:
+            row["expires_at"] = (now + timedelta(minutes=expires)).strftime(stamp)
+        if name == "late" and refresh:
+            row.update(refresh)
         (tmp / name).write_text(json.dumps([row]))
-    if marker:
-        (tmp / "sync" / "x.sbx_1.wrapped").touch()
+    if marker is not None:
+        (tmp / "sync" / "x.sbx_1.wrapped").write_text(marker)
+    activity = f'(( {start_on} && $(wc -l < {tmp}/looks) >= {start_on} )) && echo "t|1|f|run" || echo "f||f|run"'
+    if start_on is None:  # local activity query fails just when the warning comes due
+        activity = f'(( $(wc -l < {tmp}/looks) == 1 )) || exit 1; echo "t|1|f|run"'
     env = fake(
         tmp,
         sbx=f"""case "$*" in
             *"ls --json"*) echo x >> {tmp}/looks; n=$(wc -l < {tmp}/looks)
-                if ((n == 1)); then cat {tmp}/early; elif ((n <= 4)); then cat {tmp}/late; else echo '[]'; fi ;;
+                if ((n == 1)); then cat {tmp}/early
+                elif ((n == 2 && {int(omit_once)})); then echo '[]'
+                elif ((n <= 4)); then cat {tmp}/late; else echo '[]'; fi ;;
             *exec*) echo "$*" >> {tmp}/execs; exit {exec_exit} ;;
         esac""",
-        psql='q=$(cat); [[ $q != *max\\(copied\\)* ]] || echo 1; true',
-        ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n"' if stream else "exit 255",
-        rex="", osascript="", pkill="", sleep="", createdb="",
+        jq=f'exec {shutil.which("jq")} "${{@:1:$#-1}}" "def now: {int(now.timestamp())}; ${{!#}}"',
+        psql=f'q=$(cat); [[ $* != *"-F |"* ]] || {{ {activity}; }}; true',
+        ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n\\n"' if stream else "exit 255",
+        rex="", osascript=f'echo "$2" >> {tmp}/told', pkill="", sleep="", createdb="",
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, text=True)
     return (tmp / "execs").read_text() if (tmp / "execs").exists() else "", run.stdout
+
+
+def test_follow_wrap_notifies_mac_without_waking_unstarted_orchestrator(tmp_path):
+    execs, _ = hour_left(tmp_path, start_on=0, expires=None)
+    assert not execs
+    assert (tmp_path / "told").read_text().count("x has 30 minutes left and was never started; ./lane rm x ends it") == 1
+
+
+@pytest.mark.parametrize("marker", [None, "mac\n"], ids=["same follow", "restarted"])
+def test_team_starting_after_mac_warning_still_gets_one_wrap(tmp_path, marker):
+    execs, _ = hour_left(tmp_path, start_on=3, marker=marker)
+    assert (tmp_path / "told").read_text().count("was never started") == (1 if marker is None else 0)
+    assert execs.count("Wrap up now") == 1
+
+
+def test_left_respects_shorter_expires_at(tmp_path):
+    execs, out = hour_left(tmp_path, expires=15)
+    assert execs.count("Wrap up now") == 1
+    assert "15 minutes left: told its orchestrator" in out
+
+
+@pytest.mark.parametrize("refresh", [
+    {"created_at": "2025-12-31T22:00:00Z", "expires_at": "2026-01-01T04:00:00Z"},
+    {"status": "stopped"},
+], ids=["extended", "stopped"])
+def test_follow_rechecks_docker_before_wrap_on_an_open_stream(tmp_path, refresh):
+    execs, _ = hour_left(tmp_path, expires=15, refresh=refresh)
+    assert not execs
+    assert "was never started" not in (tmp_path / "told").read_text()
+
+
+def test_follow_retries_a_wrap_refresh_that_omits_the_running_lane(tmp_path):
+    execs, _ = hour_left(tmp_path, expires=15, omit_once=True)
+    assert execs.count("Wrap up now") == 1
+
+
+def test_follow_defers_wrap_when_it_cannot_read_local_activity(tmp_path):
+    execs, _ = hour_left(tmp_path, start_on=None)
+    assert not execs
+    assert "was never started" not in (tmp_path / "told").read_text()
 
 
 def test_the_orchestrator_is_told_to_wrap_up_while_its_record_cannot_be_copied(tmp_path):
@@ -504,7 +610,7 @@ def test_the_orchestrator_is_told_once_to_wrap_up_an_hour_before_the_limit(tmp_p
 
 
 def test_a_follow_that_starts_again_does_not_tell_it_twice(tmp_path):
-    execs, _ = hour_left(tmp_path, marker=True)
+    execs, _ = hour_left(tmp_path, marker="")
     assert execs == ""
 
 

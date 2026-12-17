@@ -64,7 +64,13 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 
 ## How long it lasts
 
-Docker stops a lane `LANE_TTL` after it was made (default 23 hours 50 minutes, the longest it allows), busy or not, and ends it 24 hours after its creation whatever happens. Your Mac being connected does not put either off. `LANE_TTL=2h ./lane up ...` sets a shorter limit, `sbx --cloud ttl <lane>` shows when it stops, and `sbx --cloud ttl +1h <lane>` gives a running lane more time. An hour before the 24 hours are up, your Mac types one line to the orchestrator: wrap up now, finish or park each open ticket, push, write the handoff, and run `lane-done`. A busy orchestrator gets it when it is idle. A record of it in `sync/` keeps a restart of the copying from sending it twice. A shorter `LANE_TTL` gets no such line, so give the orchestrator its limit in your first message. A lane with nothing new in its record for 20 minutes (`LANE_IDLE`, in seconds) has nobody working: your Mac sends a nudge to its orchestrator the way the minder's own messages go (`team send --when-idle`), so it reaches any CLI, and waits while a permission or sign-in prompt is open, and shows you a notification, and does it again every 20 minutes it stays quiet.
+Docker stops a lane `LANE_TTL` after it was made (default 23 hours 50 minutes, the longest it allows), busy or not, and ends it 24 hours after its creation whatever happens. Your Mac being connected does not put either off. `LANE_TTL=2h ./lane up ...` sets a shorter limit, `sbx --cloud ttl <lane>` shows when it stops, and `sbx --cloud ttl +1h <lane>` gives a running lane more time.
+
+With an hour left before Docker’s reported expiry or the 24-hour limit, whichever comes first, the Mac checks that the lane is still running and the deadline still applies. It asks the orchestrator once to finish or park open tickets, push, write the handoff and run `lane-done`. If you start the team during that last hour, it gets the warning when it starts. A marker in `sync/` records who received the warning so a restart does not repeat it.
+
+After 20 minutes of quiet (`LANE_IDLE`, in seconds), the Mac notifies you and nudges the orchestrator via `team send --when-idle`. A receipt in `sync/` keeps a restart from sending the nudge again while it waits for the message to appear in the record. New activity starts another quiet spell.
+
+Both warnings go to you alone until the newest run has a board event or comment from someone other than `minder`, `checker`, `pr-queue` or `board`. Activity from these helpers and the history of earlier runs do not reset the idle clock.
 
 A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex window left open on it may do that. So to stop paying, [end it](ending.md).
 

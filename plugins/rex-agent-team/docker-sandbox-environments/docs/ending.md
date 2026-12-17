@@ -10,11 +10,11 @@
 
 **If any check fails, the lane stays up**, still billing, and the Mac shows a notification, once. `sync/<lane>.log` says why. The Mac tries again every 5 minutes while it can reach the lane and read its record, which every save copies (a try that fell due while it could not waits until it can), and keeps no copy that failed; `./lane rm <lane>` tries at once. A lane saved before a step after it failed (Docker would not delete it) is not copied again: the next try, or `./lane rm <lane>`, goes straight to deleting it. A lane that stops before the next try is not tried again: the notification says so, and `./lane rm <lane>` saves and deletes it.
 
-The Mac has to be awake, and copying the lane's record. `./lane up` starts that, and `./lane sync <lane>` starts it again after a Mac restart. It keeps copying while the lane runs, however quiet, so a late `lane-done` is still seen; a lane quiet for 20 minutes gets its orchestrator nudged and you notified. That copy is also what the next lane of the same name starts from: a board's report cards last only as long as the Mac's database `lanes` does.
+The Mac has to be awake, and copying the lane's record. `./lane up` starts that, and `./lane sync <lane>` starts it again after a Mac restart. It keeps copying while the lane runs, however quiet, so a late `lane-done` is still seen. After 20 minutes of quiet, the Mac notifies you once and nudges the orchestrator if the team has started. That copy is also what the next lane of the same name starts from: a board's report cards last only as long as the Mac's database `lanes` does.
 
 A `lane-done` that the Mac missed still counts: the lane ends when the copying starts again, even if you have since given the team more work.
 
-A lane still running an hour before Docker's 24-hour limit gets one line from your Mac, once, telling its orchestrator to wrap up and run `lane-done`.
+With an hour left before [the lane’s deadline](starting.md#how-long-it-lasts), your Mac asks the team once to wrap up and run `lane-done`. If the team has yet to start, the Mac notifies you instead.
 
 ## Ending one yourself
 

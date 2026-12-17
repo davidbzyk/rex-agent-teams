@@ -12,8 +12,8 @@
 #   ./lane ls                        the lanes running, and lanes.csv: each one's Rex and ssh addresses and board
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
 # Once, before the first lane: sbx login; sbx --cloud setup ssh; ./secrets; ./build; ./lane upload
-# A lane stops LANE_TTL after it is made (default 23h50m, the longest Docker allows), busy or not; its disk is kept. An hour before Docker's
-# 24 hours are up, its orchestrator is told to wrap up. Every LANE_ setting is in .env.example.
+# A lane stops LANE_TTL after it is made (default 23h50m, the longest Docker allows), busy or not. With an hour left,
+# a started team is told to wrap up. Otherwise the Mac notifies you. Every LANE_ setting is in .env.example.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
@@ -234,18 +234,15 @@ tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/n
 poke() { say_to_lead "$2" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
 # follow holds one connection open to each lane, and the lane sends what changed on it (sync/stream.sh): a new ssh
 # connection every 10 seconds, each making Docker write the lane's key again, failed now and then (2026-12-15).
-# A connection from here costs money: it puts off the time Docker stops a lane, and it wakes a stopped one. So this asks
+# Connecting to a stopped lane wakes it and starts billing again, so this asks
 # Docker whether the lane is running before every connection, and connects again only once the last one has ended. While
-# Docker does not answer, it closes the board's and keeps asking. A running lane with nothing new in its record for
-# 20 minutes (LANE_IDLE seconds) has nobody working: this pokes its orchestrator and tells you, and does so again every
-# 20 minutes it stays quiet.
-# Docker ends a lane 24 hours after it was made, whatever LANE_TTL says. With an hour left, this tells its orchestrator
-# once to wrap up. Docker's list of lanes, which this reads before each connection, says when it was made. Its expires_at
-# is LANE_TTL's end, which gets no such line. A marker in sync/ keeps a
-# restarted follow from telling it twice.
+# Docker does not answer, it closes the board's and keeps asking. After LANE_IDLE seconds of quiet, poke once until
+# the team acts again. With an hour left, tell it to wrap up once. Before the team starts, both alerts go to the Mac.
 wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
-left() {  # <Docker's list of lanes> <vm id>: seconds until that lane's 24 hours are up
-    jq -er --arg v "$2" '.[] | select(.id == $v) | .created_at | sub("\\.[0-9]+Z$"; "Z") | fromdate + 86400 - now | floor' <<<"$1"
+left() {  # <Docker's list of lanes> <vm id>: seconds until its TTL or Docker's 24 hours, whichever comes first
+    jq -er --arg v "$2" 'def seconds: sub("\\.[0-9]+Z$"; "Z") | fromdate;
+        .[] | select(.id == $v) | [(.created_at | seconds + 86400), (.expires_at // empty | seconds)]
+        | min - now | floor' <<<"$1"
 }
 wrap() { say_to_lead "$1" "$wrapnote"; }
 say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the minder would; held if it is busy, which is what --when-idle asks
@@ -270,11 +267,15 @@ hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up 
     up=0
 }
 follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the lane is finished, stops or is deleted
-    local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped=0 mark=$here/sync/$1.$2.wrapped
+    local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped= mark=$here/sync/$1.$2.wrapped
     local up=0 pid= have fifo block= line r downs at text downat
+    local activity started poked run fresh warned= idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
     # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
     # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
-    if [[ -e $mark ]]; then wrapped=1; fi
+    if [[ -e $mark ]]; then
+        wrapped=team  # an older, empty marker means the orchestrator was told
+        [[ $(<"$mark") != mac ]] || wrapped=mac
+    fi
     # the minder's down rows copied from then on are told (sync: from before its first copy); a restart does not tell old ones again
     downat=${3:-$(date -u '+%F %T+00')}
     SECONDS=0
@@ -316,10 +317,21 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
         if ((r == 1)); then  # the connection ended, never started, or what came on it could not be saved
             ((!up)) || hang_up
             sleep 10
-        elif new=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(copied) from record where vm = :'vm' and coalesce(row->'body'->>'by', row->'body'->>'from', row->>'seat', '') not in ('minder', 'checker', 'pr-queue')") &&
-            said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
-            bad=0
+        fi
+        # The Mac's record can still say who needs the wrap warning while the connection is down.
+        if activity=$(psql -XqAt -F '|' -v ON_ERROR_STOP=1 -v vm="$2" -d "$db" <"$here/sync/activity.sql"); then
+            IFS='|' read -r started new poked run <<<"$activity"
+            new="$run|$new"
             [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
+            if [[ -f $receipt ]]; then
+                if [[ $(<"$receipt") == "$last" ]]; then poked=t; else rm -f -- "$receipt"; fi
+            fi
+            [[ $started != t || ! -e $idle ]] || rm -f -- "$idle"
+        else
+            started= r=1
+        fi
+        if ((r == 0)) && said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
+            bad=0
             # A seat whose model keeps failing, as the lane's minder records it: a lane whose orchestrator is down may
             # still look busy, and nobody on it can say so (2026-12-15). tell puts the text in an AppleScript string.
             if downs=$(psql -XqAt -F $'\t' -v vm="$2" -v since="$downat" -d "$db" <"$here/sync/downs.sql"); then
@@ -347,31 +359,56 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             r=1  # this Mac's own copy of the record could not be read
         fi
         ((r != 1 || ++bad != 60)) || tell "$1 has not been copied for at least 10 minutes, and is running and billing. Still trying: see sync/$1.log"
+        [[ -z $why && ( $started == t || $started == f ) ]] || continue
         # A time that cannot be read now is read again next time.
-        if [[ -z $why ]] && ((!wrapped)) && secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
-            if wrap "$2"; then
-                wrapped=1
-                echo "$(date) $1 has $((secs / 60)) minutes left: told its orchestrator to wrap up"
-                : >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
+        if [[ -z $wrapped || ( $wrapped == mac && $started == t ) ]] &&
+            secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
+            # A healthy stream can outlive the original TTL. Check for an extension before warning.
+            # A partial list during a refresh cannot establish that a connected VM was deleted.
+            fresh=$(sbx --cloud ls --json) && state=$(jq -er --arg v "$2" '.[] | select(.id == $v).status' <<<"$fresh") || continue
+            [[ -n $state ]] || continue
+            [[ $state == running ]] || { why="is $state"; continue; }
+            vms=$fresh
+            secs=$(left "$vms" "$2") && ((secs <= 3600)) || continue
+            if [[ $started == f ]] || wrap "$2"; then
+                if [[ $started == f ]]; then
+                    wrapped=mac
+                    tell "$1 has $((secs / 60)) minutes left and was never started; ./lane rm $1 ends it"
+                else
+                    wrapped=team
+                    echo "$(date) $1 has $((secs / 60)) minutes left: told its orchestrator to wrap up"
+                fi
+                echo "$wrapped" >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
             else
                 wrapat=$(($(now) + 60))
                 echo "$(date) could not tell $1's orchestrator to wrap up: trying again in a minute"
             fi
         fi
-        if [[ -z $why ]] && ((SECONDS > ${LANE_IDLE:-1200})); then
+        if ((SECONDS > ${LANE_IDLE:-1200})); then
+            if [[ $started == f ]]; then
+                [[ $warned != mac && ! -e $idle ]] || continue
+                warned=mac
+                tell "$1 has not been started for $((SECONDS / 60)) minutes and is STILL RUNNING and billing"
+                : >"$idle" || echo "$(date) could not write $idle"
+                continue
+            fi
+            [[ $poked == f && $warned != "$last" ]] || continue
             echo "$(date) $1 has had nothing new for $SECONDS seconds: poking its orchestrator"
             if poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, or every open ticket waits on the user or a release, write the handoff and run lane-done (wind-down, step 7). If not, say on the board what each seat is doing, and get the stuck ones going."; then
+                warned=$last  # remember the send even if the receipt cannot be written
+                # A held or unlogged send can outlive follow without a messages row.
+                echo "$last" >"$receipt" || echo "$(date) could not write $receipt"
                 tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator was poked"
             else
                 echo "$(date) could not reach $1's orchestrator"
                 tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator could NOT be reached"
+                SECONDS=0
             fi
-            SECONDS=0
         fi
     done
     ((!up)) || hang_up
     unboard "$2"
-    [[ $why != *deleted ]] || rm -f -- "$mark"  # a stopped lane may start again, and has been told
+    [[ $why != *deleted ]] || rm -f -- "$mark" "$idle" "$receipt"  # a stopped lane may start again, and has been told
     # A lane that stops before a failed save is tried again is still there to save, by hand (2026-12-15).
     [[ $why == *deleted || $retry == 0 ]] || why+=", and its save failed: ./lane rm $1 saves and deletes it"
     [[ $why != "is deleted" ]] || revoke "$2"  # by Docker, at its 24 hours
