@@ -26,7 +26,8 @@ up:
   - picks the run folder: --run NAME (refused while the session is open for another run, whose seats
     work and get their messages there); else the run under --runs-root whose agents.json names the
     live session (by its id, which Rex never reuses, else by its label, the newest); else the
-    first free <mm-dd-yy>-mac, <mm-dd-yy>-mac-a, ... under --runs-root;
+    first free <mm-dd-yy>-<team>, <mm-dd-yy>-<team>-a, ... under --runs-root, <team> being the
+    lineup's `lineup` name (a lane's is the lane's own name), else its file's stem;
   - writes lineup.json (the lineup as launched; a different one is kept as lineup.<utc>.json), the
     team-run templates that are missing (an existing file is kept) and the board, so the board
     tab has a page to open. Each command is typed as the lineup writes it, so ~ and $VAR expand;
@@ -382,7 +383,7 @@ def pick_run(
     taken: set[str] | frozenset[str] = frozenset(),
     server: str | None = None,
 ) -> Path:
-    """`tag` ends a new run's name: `mac` here, the host's name for seats on another machine, so
+    """`tag` ends a new run's name: the lineup's team here, the host's name for seats on another machine, so
     two machines filing runs into one synced folder never pick the same name. `session` is the
     live Rex session ({session_id, label}). With `dsn` (a store lineup) its run is the team's
     Postgres run that names it (store.run_for_session: by id, else by label), else a file run that
@@ -1151,7 +1152,7 @@ def cmd_up(args: argparse.Namespace) -> int:
     session = find_session(label)
     dsn, team_name = opts["store"], opts["team"]
     taken = store.run_ids(dsn) if dsn else frozenset()
-    run = pick_run(root, args.run, session, dsn=dsn, team_name=team_name, taken=taken)
+    run = pick_run(root, args.run, session, team_name, dsn=dsn, team_name=team_name, taken=taken)
     fresh = bool(dsn) and not run.exists()  # a new run of a store lineup: a Postgres run
     if fresh and run.name in taken:
         raise OrchestraError(f"run {run.name} is already in the database; pass another --run")
