@@ -232,7 +232,7 @@ def test_team_stop_nudges_minder(run, watchers, monkeypatch, capsys):
 
 
 def test_a_comment_nudges_minder_and_pr_queue(tmp_path, pg_dsn, monkeypatch):
-    """A comment can be the run's first word (board.orchestrator_started), which both of them wait for."""
+    """A comment can be the run's first word (board.orchestrator_started): both of them hear of it."""
     monkeypatch.setenv("BOARD_LIVE", "0")
     prun = tmp_path / "prun"
     store.new_run(prun, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(ROSTER)

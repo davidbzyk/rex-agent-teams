@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """team_prompt: the agent-team plugin's hook on a message a seat is given: UserPromptSubmit in Claude
 Code, Codex and Grok, PreInvocation in Antigravity, input in Pi (pi.ts). In the orchestrator's seat
-it records the run's first message from its person as a `started` event, which the run's watchers
-wait for before they write to the orchestrator (board.orchestrator_started); a line the run's scripts
-typed (`[from minder] ...`) is not one. Anywhere else, and once the run folder's
-locks/orchestrator-started is there, it does nothing. It prints nothing and stands in no message's way."""
+it records the run's first message from its person as a `started` event, which
+board.orchestrator_started reads; a line the run's scripts typed (`[from minder] ...`) is not one.
+Anywhere else, and once the run folder's locks/orchestrator-started is there, it does nothing. It
+prints nothing and stands in no message's way."""
 
 from __future__ import annotations
 

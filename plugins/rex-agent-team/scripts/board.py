@@ -1626,7 +1626,7 @@ def add_comment(run: Path, seat: str, tid: str, text: str | None) -> dict[str, A
             raise BoardError("the team has ended (`board left --end` ran): the board takes no more comments")
         t = ticket(fold(read_events(run)[0]), tid)
         st.append_comment(tid, seat, body)
-    # a comment can be the run's first word (orchestrator_started), which the minder and PR queue wait for
+    # a comment can be the run's first word (orchestrator_started): a listening minder or PR queue hears of it
     wake.nudge(run, "minder", b"b")
     wake.nudge(run, "pr_queue", b"p")
     return t
