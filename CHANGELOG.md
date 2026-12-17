@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Agent teams prepare locked pnpm worktrees before tests, distinguish seat CLIs from leftover servers, mask session cookies in warnings and flag stale runs at review handoff. Assignments explain direct skill reads. Seat guidance covers deferred reviews, safe QA reports, evidence for fixes and causes, and visibility tests.
+
 - The User Model eval accepts API keys or compatible login tokens per provider or agent. Simulated code review keeps using the shared proxy.
 
 - The User Model eval requires fresh handoff evidence after a repeated take, accepts unread duplicates of a delivered status and reports live connection failures. Claude judges can use a separate API key or CLI login while seats keep their proxy.
