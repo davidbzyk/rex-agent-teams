@@ -71,6 +71,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 3. **The minder's line.** Arrives on change (after your first message, deferred while you are mid-turn, and not repeated while unchanged): free seats, idle seats with nothing on the board at their rung, quiet tickets and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
+   On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
+   Verify free space with `df -Pk /` and check affected logs and writes before resuming one job at a time.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. While the machine has room, never leave a free seat idle while a
@@ -152,8 +154,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   plan that touches many files is split too). Name what will be checked after release, and ask the user now for any
   sign-in, account or test data QA will need.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
-  diff. Approve, and the seat opens the PR. Read a Stop 2 diff one file at a time
-  (`git -C <worktree> diff origin/main... -- <file>`), each read short enough that your CLI does not truncate
+  diff. Check the recorded run scope, revision and edits against the proposed head. At that same head,
+  compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
+  Compare visible ranges with each full diff’s line count and read any gaps before approval. Restart if the head changes.
+  Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), each read short enough that your CLI does not truncate
   it. A 'truncated output' warning means that part is unread. Save each file's diff to `$HOME/.cache/<ID>/<n>.diff`
   and read it with `sed -n` in slices of at most 200 lines. Name the line ranges you read in the approval ('read
   1-200, 201-388 of 388'). 'In full' or 'uncut' is written only when those ranges cover every line. A review
@@ -193,8 +197,9 @@ failed or none passed (out of quota, most often), holds nothing up. When `board 
 If every bot declined, review the whole diff yourself before merging. Follow the repo's merge rules.
 With no checks, allow five minutes for a review to start. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. A check run
 (a build or a review) or bot still unfinished after an hour gives a `stalled` line that names each: if one is
-stuck, re-run that check or re-request that bot's review once, and if a review bot cannot review, use
-`board ready <pr> --without <bot>`. Only a
+stuck, re-run that check or re-request that bot's review once. Escalate quota or paused reviews to the
+integration owner at the first notice, before merge. Request review again after recovery. Report declined
+reviews and explicit `--without` exclusions by name, even when ready passes. Only a
 PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.

@@ -4,7 +4,7 @@ You are in a cloud VM that is deleted when the run ends, and its whole disk goes
 
 - Push unfinished work to its branch as you go.
 - A handoff says what a script, plan or log found, not where the file is: nobody can open it later. Keep no worktree for later.
-- **The disk is 30 GB, and one worktree with its packages takes about 2 GB.** When your PR merges, remove its worktree from the root checkout (`git worktree remove <path>`). When you hand a ticket on, leave its worktree: `board take` sends the next seat there. Either way, delete your `$HOME/.cache/<ticket>` scratch by its typed path, never through a variable (the guard allows only that and git worktrees), and stop any server it ran, in the same turn.
+- **The disk is 30 GB, and one worktree with its packages takes about 2 GB.** After merge, the creator stops its servers, removes the clean worktree from the root checkout (`git worktree remove <path>`) and confirms removal to the lead. Use `board scratch-rm <ID>` for finished scratch. Preserve unmerged, handed-over or dirty work and required run output. Tell the lead who owns any remaining cleanup.
 - Run `lane-ready` in a new worktree right after `git worktree add`, before its first test.
 - Point `COVERAGE_FILE` at your scratch (`export COVERAGE_FILE=$HOME/.cache/<ticket>/.coverage`), so the worktree stays clean for the local review.
 - Never pull, merge or check out in the shared root checkout: read main as `git show origin/main:<path>` or from your own worktree.

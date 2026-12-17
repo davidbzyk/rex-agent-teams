@@ -73,11 +73,18 @@ GitHub needs no setting: `./secrets` uses your `gh` sign-in. Nor does Linear's s
 
 **Python:** the team's own scripts need 3.14, which Docker's image has. If your repo has a `uv.lock`, its code runs on the version it asks for, which `uv` installs.
 
+### Lane disk space
+
+Every 15 seconds the lane checks free space on `/`. Below 3 GiB it warns the lead once, retrying failed
+delivery. A reading of at least 3 GiB resets the warning. Defer heavy jobs while owners remove clean merged
+worktrees and finished scratch (`board scratch-rm <ID>`). Confirm cleanup and check `df -Pk /` before resuming.
+
 ### The repo's pre-push hook
 
 A lane clones the repo and runs `lane-ready` so the hook has what it needs for a seat's first push. Run `lane-ready` in each new worktree to prepare its own dependencies. Run `lane-ready --check` to report what is still missing offline, without installing tools or running checkout setup scripts. The command exits 1 if preparation is incomplete. The run's `setup_check` runs it, after `lane-mcp --check` (which names each CLI whose seats have no tracker tools) on a lane with an MCP gateway.
 
 - `lane-ready` prepares Node from `.nvmrc` (an exact version, a major or an alias such as `lts/*`), mise from `mise.toml` and Python packages in each worktree's `.venv` from `uv.lock`. It configures Git's relative `.githooks` path when the checkout provides a pre-push hook and Git resolves hooks elsewhere.
+- The image includes `file`, `fd-find` and `ripgrep`. Rex shells add mise shims last on PATH so already installed project tools are available without replacing earlier commands or running an installer at shell startup.
 - The lane image ships Bun. To require an exact release, use `x.y.z` in the root `.bun-version` or `bun@x.y.z` in a tracked `package.json`'s `packageManager`. All Bun pins in one checkout must agree. `lane-ready` reuses a matching Bun on PATH or installs the pinned release into the lane user's `~/.local` prefix. Run it again when switching to a checkout with a different pin.
 - Older checkouts that pin pnpm in `packageManager` still get Corepack's pnpm shim and their pinned releases. A single pnpm version becomes Corepack's default so `pnpm --dir web` works from the root. For an unpinned pnpm tool, bootstrap uses the pnpm on PATH or enables Corepack's default if the command is missing. pnpm's offline verification can refresh its ignored verification timestamp.
 - A tracked `setup.sh` beside `package.json` and `bun.lock` or `pnpm-lock.yaml` prepares a tool. If both locks exist, an explicit pnpm pin selects pnpm. Otherwise the Bun lock selects Bun. Setup runs with bash when the first line names it, via the script itself when executable, and via `sh` otherwise. The commands run by `lane-ready` have the lane's token, key, secret, password and credential variables removed. `LANE_SETUP` and `lane-setup` run afterward with them.

@@ -150,6 +150,9 @@ In its orchestrator tab, name the lineup when you start the work: `/rex-issue-la
 
 ### Cloud lane
 
+Rex shells look for installed mise tools last on PATH. The image includes `file`. Below 3 GiB free,
+the lane warns the lead once per shortage. Owners confirm cleanup of merged worktrees and finished scratch.
+
 One repo and the whole team in a VM in Docker's cloud, watched from the Mac's Rex app. After its [one-time setup](docker-sandbox-environments/README.md#set-up-once-per-mac), from `plugins/rex-agent-team/docker-sandbox-environments` in your clone:
 
 ```
@@ -322,6 +325,9 @@ The hook reads commands and edit tools: a file changed by a shell command is not
 
 ### Assigning, handing off and reopening
 
+`team send` masks recognized secrets in the message before holding, storing, logging or delivering it,
+including delivery to Claude.
+
 Seats run the board and the messages as `bin/board` and `bin/team`, which find a Python that is new enough whatever CLI runs them.
 
 - `team assign <seat> <ticket>` checks that the seat may take the ticket, shows the ticket's class and rung, clears the seat, and sends one message with the brief, the ticket and the skills for its role (`skills/roles.toml`). It also delivers a ticket `board reassign` gave the seat, telling it the ticket is already its own. The message names the ticket's scratch, `$HOME/.cache/<ID>`, in the board id's exact case. `team send ... --log "<event>"` sends a message and logs it. `team send` does not refuse a busy seat: a Claude seat gets an inbox message, and so does a busy Codex, Antigravity, Grok, Cursor or Pi seat over Rex, whose `team_after.py` hook hands it over with its next tool result and whose `team_stop.py` hook holds its turn until it has read it, secrets hidden; the output says `delivered`, or `queued: it takes it at its next tool call`. An idle one on those CLIs gets the line typed (an Antigravity seat once its draft is gone), and the minder types a message still queued for one that went idle. Over tmux or cmux a busy Pi seat is refused, or held with `--when-idle`. `--when-idle` and `--force` are still accepted: `--when-idle` holds a message only for a seat with an open prompt (a typed line would answer it), or a busy Pi seat outside Rex, and the minder sends it once the prompt is gone or Pi is idle. `inbox.py post` refuses only a seat whose CLI has none of these hooks. A Claude, Antigravity, Codex, Grok, Cursor or Pi seat whose prompt holds a draft, idle or busy, is never typed over, `--force` or not: a line that would be typed is held and the minder sends it once the prompt is empty. An inbox message is not held for a draft.
@@ -345,6 +351,11 @@ A ticket's grade is measured from its merged PR (`board.py outcome`), then judge
 Seats read their skills by path, whatever their CLI. The skills are sorted by who reads them: `skills/everyone`, `skills/builder`, `skills/qa`, `skills/research` and `skills/orchestrator`. `skills/roles.toml` says which ones each role and step class reads, and `board take` names a ticket's. `skills/everyone/noslop` is read on demand, not at start: it checks or rewrites prose for AI writing tells (adapted from compound-engineering's `ce-noslop`, MIT, its license beside it).
 
 ## The board and comments
+
+`board ran` prints the checkout revision and whether it had edits, or identifies scratch and flags a
+missing registered worktree. A successful `ran --bg` message points to that scope in the log.
+`board ready` names declined and explicitly excluded reviewers. With exclusions and no pending reviews,
+it says so without counting the exclusions as completed reviews. The readiness rules stay the same.
 
 | Setup | Board | Who can read it | Comments |
 |---|---|---|---|

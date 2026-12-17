@@ -71,6 +71,8 @@ if grep -qxF "$bare" "$persist"; then
     { [[ -z $kept ]] || printf '%s\n' "$kept"; } > "$persist"
 fi
 grep -qxF "$src" "$persist" || printf '%s\n' "$src" >> "$persist"
+shims='case ":$PATH:" in *":$HOME/.local/share/mise/shims:"*) ;; *) export PATH="$PATH:$HOME/.local/share/mise/shims" ;; esac'
+grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
 # Linear and whatever else the lane was created with, for every seat's CLI.
 [[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the

@@ -1749,7 +1749,16 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
         return [e]
 
     change(run, build)
-    print(f"{t['id']}: {text}", file=sys.stderr)
+    if e.get("scratch"):
+        scope = "scratch (registered worktree missing, no commit)" if t["worktree"] else "scratch (no commit)"
+    else:
+        scope = f"worktree at {e['head']}" if e.get("head") else "worktree with unknown head"
+        if e.get("dirty"):
+            scope += " with uncommitted edits"
+        elif e.get("head"):
+            scope = "clean " + scope
+    print(secrets_hidden.hide(f"{t['id']}: scope: {scope}"), file=sys.stderr)
+    print(secrets_hidden.hide(f"{t['id']}: {text}"), file=sys.stderr)
     return 0 if code == 0 else 1
 
 
@@ -1802,8 +1811,8 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str |
         how = ":"
     else:
         cmd = shlex.join([sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv])
-        said = shlex.quote(f"{tid}: the real run ") + '"$how"' + shlex.quote(f" — log {log}")
-        how = "how=passed; [[ $code == 0 ]] || how='did not pass, or was not recorded: the log says which'"
+        said = shlex.quote(f"{tid}: the real run ") + '"$how"' + shlex.quote(secrets_hidden.hide(f" log {log}"))
+        how = "how='passed, see scope in'; [[ $code == 0 ]] || how='did not pass, or was not recorded: the log says which —'"
     line = f"{cmd} >{shlex.quote(str(log))} 2>&1; code=$?; {how}; {shlex.join(send)} {said}"
     try:
         subprocess.Popen(
@@ -1815,7 +1824,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str |
         )
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
-    print(f"{tid}: running in the background; log {log}. End your turn: a message says when it ends.")
+    print(secrets_hidden.hide(f"{tid}: running in the background; log {log}. End your turn: a message says when it ends."))
     return 0
 
 
@@ -3194,11 +3203,12 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     base_ref = p.get("baseRefName") or "its base"
     merges = str(p.get("mergeable") or "UNKNOWN")
     print(f"  unresolved review threads: {unresolved}")
-    print(f"  reviews at the head: {'; '.join(pending) or 'every review bot finished'}")
+    summary = "no reviews pending (with exclusions)" if declined or args.without else "every review bot finished"
+    print(secrets_hidden.hide(f"  reviews at the head: {'; '.join(pending) or summary}"))
     if declined:
-        print(f"  did not review: {'; '.join(f'{k}: {v}' for k, v in declined.items())}")
+        print(secrets_hidden.hide(f"  did not review: {'; '.join(f'{k}: {v}' for k, v in declined.items())}"))
     for bot in args.without:  # its open threads still count above
-        print(f"  not waited on: {bot}, {newest_line(p, bot)}")
+        print(secrets_hidden.hide(f"  not waited on: {bot}, {newest_line(p, bot)}"))
     print(f"  merges into {base_ref}: {merges.lower()}")
     approval = str(p.get("reviewDecision") or "none required").lower()
     print(f"  approval: {approval}")
@@ -3230,7 +3240,7 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     here = str(r.get("nameWithOwner") or "").lower()  # the repo gh read: PR numbers repeat across repos
     passed = was_ready(read_events(run)[0], str(args.pr), p["headRefOid"], here)
     if nots:
-        why = f"PR {args.pr} is not ready: {'; '.join(nots)}"
+        why = secrets_hidden.hide(f"PR {args.pr} is not ready: {'; '.join(nots)}")
         if passed:  # it passed at this head before: the merge it allowed is taken back
             e = event(by, "unready", NO_TICKET, pr=args.pr, head=p["headRefOid"], repo=here, text=why)
             change(run, lambda _: [e])

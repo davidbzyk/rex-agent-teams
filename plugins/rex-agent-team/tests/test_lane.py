@@ -1370,7 +1370,7 @@ def test_the_usage_sampler_writes_the_vms_readings_and_the_kills_since_it_starte
     root = usage_root(tmp_path)
     # Three more processes are killed for memory after the first line, and the second line is the last.
     sleep = f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept; echo "oom_kill 5" > {root}/proc/vmstat'
-    env = fake(tmp_path, sleep=sleep) | {"LANE_ROOT": str(root)}
+    env = fake(tmp_path, sleep=sleep, df="exit 1") | {"LANE_ROOT": str(root)}
     run = subprocess.run([HERE / "bin" / "lane-usage"], env=env, capture_output=True, text=True, timeout=5)
     head, *rows = (tmp_path / ".local/state/rex-agent-team/usage.tsv").read_text().splitlines()
     assert head.split("\t")[1:] == ["load1", "cpus", "mem_available_mib", "mem_total_mib", "swap_used_mib", "oom_kills", "mem_wait_avg10"]
@@ -1395,11 +1395,44 @@ def test_the_usage_sampler_tells_the_orchestrator_once_when_processes_are_killed
         f'n=$(cat {tmp_path}/n 2>/dev/null || echo 0); echo $((n + 1)) > {tmp_path}/n; ((n < 2)) || kill $PPID; '
         f'echo "oom_kill $((n ? 7 : 5))" > {root}/proc/vmstat'
     )
-    env = fake(tmp_path, sleep=sleep) | {"LANE_ROOT": str(root)}
+    env = fake(tmp_path, sleep=sleep, df="exit 1") | {"LANE_ROOT": str(root)}
     subprocess.run([HERE / "bin" / "lane-usage"], env=env, capture_output=True, text=True, timeout=5)
     (sent,) = (tmp_path / "sent").read_text().splitlines()
     assert sent.startswith(f"--run|{run_dir}|send|orchestrator|VM killed 3 process(es) for memory (total 3, 2048 MiB free")
     assert sent.endswith("|--from|minder|--when-idle|")
+
+
+@pytest.mark.parametrize("accepted", [0, 3, 4])
+def test_disk_warning_retries_until_delivered_and_rearms_only_on_recovery(tmp_path, accepted):
+    root = usage_root(tmp_path)
+    team = root / "opt/lane/plugin/bin/team"
+    team.parent.mkdir(parents=True)
+    team.write_text(f"""#!/bin/bash
+echo "$(cat "$HOME/n") $*" >> "$HOME/sent"
+[[ $5 == *disk* && $(cat "$HOME/n") == 2 ]] && exit 1
+exit {accepted}
+""")
+    team.chmod(0o755)
+    (tmp_path / "n").write_text("0")
+    df = """[[ $LC_ALL == C && $* == '-Pk /' ]] || exit 1
+free=(1 bad 3145727 0 1 bad 4000000 1 3145728 2)
+n=$(cat "$HOME/n")
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+echo "root 5000000 1 ${free[n]} 99% /"
+(( n != 6 ))"""
+    sleep = """n=$(($(cat "$HOME/n") + 1))
+echo "$n" > "$HOME/n"
+if (( n == 1 )); then mkdir "$HOME/runs/r1"; touch "$HOME/runs/r1/lineup.json"; fi
+if (( n == 2 )); then echo "oom_kill 5" > "$LANE_ROOT/proc/vmstat"; fi
+(( n < 10 )) || kill "$PPID" """
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    env = fake(tmp_path, df=df, sleep=sleep) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}
+    subprocess.run([HERE / "bin/lane-usage"], env=env, timeout=5)
+    sent = (tmp_path / "sent").read_text().splitlines()
+    assert len(sent) == 4 and all(f"--run {runs}/r1 send orchestrator " in m and m.endswith("--from minder --when-idle") for m in sent)
+    assert [m.split()[0] for m in sent if "disk" in m.split("orchestrator ")[1]] == ["2", "3", "9"]
+    assert any(m.startswith("2 ") and "VM killed 3" in m for m in sent)
 
 
 def test_one_usage_sampler_runs_and_the_save_stops_it_and_nothing_else(tmp_path):
@@ -2215,12 +2248,33 @@ def put_in_shells(persist):
     assert run.returncode == 0, run.stderr
 
 
+def test_persistent_shell_finds_installed_shims_last_once(tmp_path):
+    persist = tmp_path / "persistent.sh"
+    persist.touch()
+    put_in_shells(persist)
+    shims = tmp_path / ".local/share/mise/shims"
+    shims.mkdir(parents=True)
+    for name in ("installed", "existing"):
+        (shims / name).symlink_to(shutil.which("true"))
+    env = fake(tmp_path, existing="echo first", mise='touch "$HOME/invoked"')
+    script = '. "$1"; . "$1"; existing; command -v installed; echo "$PATH"'
+    run = subprocess.run(["bash", "-ec", script, "_", persist], env=env, capture_output=True, text=True)
+    assert run.stdout.splitlines() == ["first", str(shims / "installed"), f"{env['PATH']}:{shims}"]
+    assert not (tmp_path / "invoked").exists()
+
+
+def test_lane_image_supplies_file():
+    packages = (HERE / "lane.dockerfile").read_text().split("apt-get install ", 1)[1].split("&&", 1)[0]
+    assert "file" in packages.split()
+
+
 def test_a_shell_whose_home_has_no_lane_env_still_starts(tmp_path):
     """A repo's test that starts a shell with its own HOME failed the pre-push hook in every lane (2026-12-13)."""
     persist = tmp_path / "persistent.sh"
     persist.touch()
     put_in_shells(persist)
-    (line,) = persist.read_text().splitlines()
+    line = persist.read_text().strip()
+    assert len(line.splitlines()) == 2
     (tmp_path / "empty").mkdir()
     run = subprocess.run(["bash", "-c", line], env={"HOME": str(tmp_path / "empty")}, capture_output=True, text=True)
     assert (run.returncode, run.stderr) == (0, "")

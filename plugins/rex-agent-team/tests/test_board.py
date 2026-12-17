@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -2130,24 +2131,29 @@ def test_a_real_run_records_the_commit_it_started_on(run, tmp_path):
     assert tickets(run)["T1"]["ran"]["dirty"]  # it ran an edit no commit holds
 
 
-def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_the_seat(run, tmp_path, monkeypatch, capsys):
-    b(run, "add", "one", "--worktree", str(tmp_path), "--seat", "user")
+@pytest.mark.parametrize("order", [p for p in permutations("rsvb") if p.index("v") < p.index("b")])
+def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_the_seat(run, tmp_path, monkeypatch, capsys, order):
+    args = {"r": ["--run", str(run)], "s": ["--seat", "agent1"], "v": ["ran"], "b": ["--bg"]}
+    options = [a for k in order for a in args[k]]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache/T1").mkdir(parents=True)
+    b(run, "add", "one", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
     sent = tmp_path / "sent.json"
     stub = tmp_path / "team_stub.py"
     stub.write_text(f"import json, sys\nopen({str(sent)!r}, 'w').write(json.dumps(sys.argv[1:]))\n")
     started, real = [], subprocess.Popen
 
-    class Foreground:  # runs the detached line now, with the send stubbed
-        def __init__(self, argv, **kw):
-            started.append(kw.get("start_new_session"))
-            line = argv[2].replace(str(SCRIPTS / "team.py"), str(stub))
-            real(["bash", "-c", line]).wait()
+    def detached(argv, **kw):
+        assert kw["start_new_session"]
+        line = argv[2].replace(str(SCRIPTS / "team.py"), str(stub))
+        started.append(real(["bash", "-c", line], **kw))
+        return started[-1]
 
-    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+    monkeypatch.setattr(board.subprocess, "Popen", detached)
     capsys.readouterr()
-    assert b(run, "--seat", "agent1", "ran", "--bg", "T1", "exit 3") == 0
-    assert started == [True]
+    assert board.main([*options, "T1", "exit 3"]) == 0
+    assert len(started) == 1 and started[0].wait(timeout=5) == 0
     log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
     assert Path(log).parent == run / "ran"
     assert tickets(run)["T1"]["last"]["text"] == "ran `exit 3`: exit 3"
@@ -2155,6 +2161,15 @@ def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_th
     assert args[args.index("send") + 1] == "agent1" and "--when-idle" in args
     assert args[-1] == f"T1: the real run did not pass, or was not recorded: the log says which — log {log}"
     assert Path(log).read_text().splitlines()[-1] == "T1: ran `exit 3`: exit 3"
+    assert "scope: scratch (no commit)" in Path(log).read_text()
+    key = "sk-ant-" + "a1" * 20
+    assert board.main([*options, "T1", "--", f"true {key}"]) == 0
+    assert len(started) == 2 and started[1].wait(timeout=5) == 0
+    log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
+    output = Path(log).read_text()
+    assert "scope: scratch (no commit)" in output and "ran `true [secret hidden]`: exit 0" in output
+    assert key not in output + sent.read_text()
+    assert json.loads(sent.read_text())[-1] == f"T1: the real run passed, see scope in log {log}"
 
 
 def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run, tmp_path, monkeypatch, capsys):

@@ -27,7 +27,7 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 Your work comes from the board, one ticket at a time.
 
 - `board take` claims the next ready ticket (or `board take <id>` for the one the orchestrator names). It prints the spec, branch, worktree, earlier notes, the last handoff, where the rulings are and the skills to read. If a worktree is named, someone started this: read its `git status` and `git log origin/main..` before anything else.
-- `board note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist, so whoever takes it over can find your work. `--pr` moves the ticket to review.
+- `board note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch` and `--pr` as soon as they exist. Before the first real run, inside the intended checkout, check that `git rev-parse --show-toplevel` succeeds and prints its root. Then run `board note <id> "checkout" --worktree "$(git rev-parse --show-toplevel)"`. `--pr` moves the ticket to review.
 - `board put <id> --pr <n>` when the PR is up and its checks are green; then `board take` the next one. `board put <id> --done` when there is no PR; a QA ticket closes only on pass.
 - `board ran <id> <command>` runs what you changed for real, in your worktree, and records it. Unit tests are not a real run. A PR's ticket is not ready or done without one; if nothing in it can run, ask the orchestrator.
 - **Held?** A rule you broke stops you: your skills unread, your own PR unfinished, no real run, a server left up, or the orchestrator stopping you. The refusal says what to fix. Fix that, and carry on where you were; don't look for a way around it.
@@ -84,7 +84,7 @@ Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a
 
 Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "plan sent"`, then wait for "approved". Write no code before it.
 
-**Stop 2, before the PR.** Write the output of `git diff --stat origin/main`, the planned size beside the actual one, and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body references `ENG-42` without a closing keyword; the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
+**Stop 2, before the PR.** Give the recorded scope and revision of the real run, including any edits. Write the output of `git diff --stat origin/main`, the planned size beside the actual one, and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body references `ENG-42` without a closing keyword; the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
 
 ## While you build
 

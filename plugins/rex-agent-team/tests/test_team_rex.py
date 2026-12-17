@@ -4,6 +4,7 @@ test's sleep stands in for the seat's inbox hook taking a message while send wai
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import stat
@@ -318,7 +319,8 @@ def test_a_busy_seat_on_another_cli_gets_an_inbox_message_not_a_typed_line(env, 
     [msg] = inbox.listing(env.run, seat)
     assert msg["id"][:8] in out and msg["state"] == "queued"
     assert msg["body"] == "[from agent9] hello [secret hidden]"  # the file holds no secret
-    assert json.loads((env.run / "messages.jsonl").read_text().splitlines()[-1])["to"] == seat
+    entry = json.loads((env.run / "messages.jsonl").read_text().splitlines()[-1])
+    assert entry["to"] == seat and entry["text"] == "hello [secret hidden]"
 
 
 def test_a_seat_that_goes_idle_before_its_hooks_take_the_message_gets_it_typed(env, capsys):
@@ -539,8 +541,8 @@ def test_an_idle_agy_seat_is_still_typed_to(env, order):
     with_agy(env)
     (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
     (env.state / "starts").write_text("block:0000-agy1")
-    assert ht.main(order(str(env.run), "agy1", "hello"), sleep=lambda s: None) == 0
-    assert [c[-1] for c in typed(env)][-2:] == ["[from agent9] hello", "enter"]
+    assert ht.main(order(str(env.run), "agy1", f"hello {KEY_LIKE}"), sleep=lambda s: None) == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from agent9] hello [secret hidden]", "enter"]
     assert inbox.listing(env.run, "agy1") == []
 
 
@@ -549,7 +551,9 @@ def test_a_blocked_agy_pane_is_held_with_when_idle_not_posted(env, capsys, order
     with_agy(env)
     (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
     status(env, "block:0000-agy1", "blocked")
-    assert ht.main(order(str(env.run), "agy1", "hello"), sleep=lambda s: None) == 0
+    assert ht.main(order(str(env.run), "agy1", f"hello {KEY_LIKE}"), sleep=lambda s: None) == 0
+    held, = (env.run / ht.WHEN_IDLE / "agy1").glob("*.json")
+    assert json.loads(held.read_text())["text"] == "hello [secret hidden]"
     assert "held for agy1, blocked" in capsys.readouterr().out
     assert typed(env) == [] and inbox.listing(env.run, "agy1") == []
 
@@ -557,15 +561,34 @@ def test_a_blocked_agy_pane_is_held_with_when_idle_not_posted(env, capsys, order
 # ---------------------------------------------------------------------------------- send --log
 
 
+@pytest.mark.parametrize("order", ORDERS)
+def test_claude_receives_masked_disk_warning_from_minder(env, order, monkeypatch, capsys):
+    status(env, B["orch"], "working")
+    argv = order(str(env.run), "orchestrator", "-")
+    argv[argv.index("agent9")] = "minder"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"Low disk space {KEY_LIKE}\n"))
+    assert ht.main(argv, sleep=lambda s: None) == 0
+    msg, = inbox.listing(env.run, "orchestrator")
+    assert msg["body"] == "[from minder] Low disk space [secret hidden]"
+    assert json.loads((env.run / "messages.jsonl").read_text())["text"] == "Low disk space [secret hidden]"
+    monkeypatch.setenv("TEST_TOKEN", KEY_LIKE + "\x1b")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(KEY_LIKE + "\x1b"))
+    assert ht.main(argv) != 0
+    assert "control character" in capsys.readouterr().err
+    assert len(inbox.listing(env.run, "orchestrator")) == 1
+
+
 def test_send_log_sends_and_logs_under_the_senders_name(env, capsys):
     (env.run / "logbook.md").write_text("")
     status(env, B["orch"], "working")
     long = "and the diff " * 40
-    argv = ("send", "orchestrator", f"plan ready\nT1 {long}", "--from", "opus1", "--log", "plan sent")
+    argv = ("send", "orchestrator", f"plan ready\nT1 {long}{KEY_LIKE}", "--from", "opus1", "--log", "plan sent")
     assert team(env, *argv, "--pr", "7") == 0
     assert len(inbox.claim(env.run, "orchestrator")) == 1
+    file, = (env.run / "msgs").glob("*.md")
+    assert file.read_text() == f"plan ready\nT1 {long}[secret hidden]\n"
     assert (env.run / "logbook.md").read_text().endswith(
-        f"| opus1 · PR 7 | plan sent | plan ready T1 {long.strip()} |\n"
+        f"| opus1 · PR 7 | plan sent | plan ready T1 {long}[secret hidden] |\n"
     )
 
 
