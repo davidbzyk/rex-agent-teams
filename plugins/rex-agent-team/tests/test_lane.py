@@ -1216,6 +1216,25 @@ def test_one_usage_sampler_runs_and_the_save_stops_it_and_nothing_else(tmp_path)
     assert "nohup lane-usage " in (HERE / "bin" / "lane-start").read_text()
 
 
+def test_the_save_stops_the_usage_sampler_after_the_vms_clock_is_set_again(tmp_path):
+    """ps works out a start time from the wall clock: once the VM set its clock, a sampler 23 hours in kept writing
+    through the save's checksums, and the Mac's copy failed its check twice."""
+    root = usage_root(tmp_path)
+    # Every start time ps gives after the clock is set is another one.
+    ps = f'[[ -e {tmp_path}/clock-set && $* == *lstart* ]] && {{ echo "Thu Jan  1 00:00:00 2026"; exit; }}; exec /bin/ps "$@"'
+    env = fake(tmp_path, sleep="exec /bin/sleep 0.05", ps=ps) | {"LANE_ROOT": str(root)}
+    usage = tmp_path / ".local/state/rex-agent-team/usage.tsv"
+    sampler = subprocess.Popen([HERE / "bin" / "lane-usage"], env=env)
+    try:
+        while len(usage.read_text().splitlines() if usage.exists() else []) < 3:
+            assert sampler.poll() is None, "the sampler is not running"
+        (tmp_path / "clock-set").touch()
+        assert subprocess.run([HERE / "bin" / "lane-usage", "--stop"], env=env, timeout=5).returncode == 0
+        sampler.wait(timeout=2)
+    finally:
+        sampler.kill()
+
+
 def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
     """Claude Code and Pi from the image's settings, Antigravity from a variable lane-start hands on."""
     assert json.loads((HERE / "home/.claude/settings.json").read_text())["autoCompactWindow"] == 400_000

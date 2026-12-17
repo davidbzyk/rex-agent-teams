@@ -7,18 +7,19 @@
 set -uo pipefail
 root=${LANE_ROOT-}  # the tests' own /proc and /dev/shm
 out=~/.local/state/rex-agent-team/usage.tsv
-# Its id and when that process started, in memory that a stopped VM loses. A process that took the id over after this
-# one died started later, so it is never the one stopped. (Ids are handed out in turn, so one reused in the same second
-# would need every id to be used up in that second; and a sampler's id is not reused while it runs, up to the kill.)
+# Its id and its command line, in memory that a stopped VM loses. A process that took the id over after this one died
+# runs another command, so it is never the one stopped; and a sampler's id is not reused while it runs, up to the kill.
+# Not when it started: ps works that out from the wall clock, and a sampler outlived the save once the VM set its
+# clock again, 23 hours into a lane (2026-12-17).
 pid=$root/dev/shm/lane-usage.pid
-began() { local t; t=$(ps -p "$1" -o lstart= 2>/dev/null) && echo $t; }  # unquoted: ps pads it with spaces
+runs() { ps -p "$1" -o args= 2>/dev/null; }
 if [[ ${1-} == --stop ]]; then
-    if [[ -s $pid ]] && read -r id at <"$pid" && [[ $(began "$id") == "$at" ]]; then kill "$id"; fi
+    if [[ -s $pid ]] && read -r id cmd <"$pid" && [[ $(runs "$id") == "$cmd" ]]; then kill "$id"; fi
     rm -f "$pid"
     exit 0
 fi
 # Made only if it is not there, in one step: of two started at once, one runs.
-(set -o noclobber; echo "$$ $(began $$)" >"$pid") 2>/dev/null || exit 0
+(set -o noclobber; echo "$$ $(runs $$)" >"$pid") 2>/dev/null || exit 0
 mkdir -p "${out%/*}"
 proc=$root/proc
 cpus=$(getconf _NPROCESSORS_ONLN)

@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A lane's save stops its usage sampler again after the VM has set its clock: `lane-usage --stop` knew the sampler by a start time that `ps` works out from the wall clock, so one 23 hours in kept writing `usage.tsv` and the Mac's copy failed its check until Docker's deadline. It goes by the sampler's command line now. `docs/starting.md` gives `sbx --cloud ttl +1h <lane>` in the order `sbx` takes it.
 - The lane docs no longer say a connected Mac puts off `LANE_TTL`: Docker stops a lane that long after it was made, busy or not. `docs/starting.md` says a shorter limit gets no wrap-up line, so the first message should give it.
 - `./lane up` writes `$HOME/.lane-keys` in the lane: each key Docker's proxy holds, by its variable and hosts, never its value. The lane brief says such a value is a stand-in to use as the key, and the orchestrator names in its first reply any key the backlog needs that is missing. `docs/starting.md` has how to add one (App keys).
 - `hard` and `database` work need HIGH, not XHIGH (the team template's `team.toml`, `docs/tiering.md` and the skills), so Astra and the HIGH seats take it; `review` stays on XHIGH.
