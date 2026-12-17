@@ -66,7 +66,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
    asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
    user's words on the ticket as they came.
-3. **The minder's line.** Free seats, idle seats with nothing on the board at their rung, quiet tickets and held messages, when any count is above zero. Act
+3. **The minder's line.** Arrives on change (after your first message, deferred while you are mid-turn, and not repeated while unchanged): free seats, idle seats with nothing on the board at their rung, quiet tickets and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.

@@ -516,6 +516,7 @@ GROK_HOOKS = (
             ],
             "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_line("team_after.py"), "timeout": 30}]}],
             "Stop": [{"hooks": [{"type": "command", "command": hook_line("team_stop.py"), "timeout": 30}]}],
+            "StopFailure": [{"hooks": [{"type": "command", "command": hook_line("team_stop_failure.py"), "timeout": 5}]}],
             "UserPromptSubmit": [{"hooks": [{"type": "command", "command": hook_line("team_prompt.py"), "timeout": 30}]}],
         }
     },

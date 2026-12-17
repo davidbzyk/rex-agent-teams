@@ -463,7 +463,7 @@ def test_every_seat_starts_with_the_teams_hooks_and_its_files_stay_out_of_git(en
     assert str(hooks / "antigravity") in typed["lane3"].split("--settings ", 1)[1]  # and trusted
     assert f"; pi -e {hooks}/pi.ts " in typed["lane4"]  # Pi, its extension, before its arguments
     written = json.loads((env["work"] / ".grok/hooks/agent-team.json").read_text())["hooks"]  # Grok
-    assert sorted(written) == ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]
+    assert sorted(written) == ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "StopFailure", "UserPromptSubmit"]
     assert "team_guard.py" in written["PreToolUse"][0]["hooks"][0]["command"]
     assert not (env["work"] / ".agents").exists()
     status = ["git", "-C", str(env["work"]), "status", "--porcelain"]

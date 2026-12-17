@@ -10,7 +10,10 @@
       {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" wait", "async": true, "asyncRewake": true, "timeout": 86400},
       {"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_stop.py", "timeout": 30}
     ]}],
-    "StopFailure": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" wait", "async": true, "asyncRewake": true, "timeout": 86400}]}],
+    "StopFailure": [{"hooks": [
+      {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" wait", "async": true, "asyncRewake": true, "timeout": 86400},
+      {"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_stop_failure.py", "timeout": 5}
+    ]}],
     "UserPromptSubmit": [{"hooks": [
       {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" drain", "timeout": 5},
       {"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_prompt.py", "timeout": 30}
