@@ -215,43 +215,48 @@ def check_endpoint(url):
     return endpoint
 
 
-def provider_route(cli, settings, matched):
+def checked_route(cli, base, key, auth):
+    check_endpoint(base)
+    if key.startswith("ge-sk-") or urlsplit(base).hostname.rstrip(".") == "gateway.standardenvs.com":
+        if (cli in ("gemini", "script") or (cli == "claude" and auth != "oauth")
+                or not re.fullmatch(re.escape(SE_ROOT) + "/k/[a-z0-9_]+", base)):
+            sys.exit(f"Use the SE saved-key URL and matching login for {cli}.")
+    return {"base": base, "key": key, "auth": auth}
+
+
+def provider_route(cli, settings, matched, *, overridden):
     """Resolve one CLI's defaults. Only a saved name can select the shared SE key."""
-    cli = ALIASES.get(cli, cli)
     saved = "SE_SAVED_KEY_" + re.sub("[^A-Z0-9]", "_", cli.upper())
     url_field, default, logins = PROVIDERS.get(cli, ("", "", {}))
     choices = [field for field in (*logins, saved) if field in settings]
+    # Recognize shadowed defaults but only validate them for seats that use them.
+    matched.update(choices)
+    matched.add(url_field)
+    if saved in choices:
+        matched.add("SE_API_KEY")
+    if overridden:
+        return None
     url = settings.get(url_field, "").rstrip("/")
     if not choices and url_field not in settings:
         return None
     if len(choices) != 1:
         sys.exit(f"Choose just one API key or CLI token for {cli}, paired with its endpoint.")
     field = choices[0]
-    matched.add(field)
     if field == saved:
         if cli in ("gemini", "script") or url_field in settings:
             sys.exit(f"Use a compatible native endpoint for {cli} instead of a saved SE route.")
         name = settings[field]
         if not re.fullmatch("[a-z0-9_]+", name) or "SE_API_KEY" not in settings:
             sys.exit(f"Set SE_API_KEY and a valid saved credential name for {cli}.")
-        matched.add("SE_API_KEY")
         return {"base": f"{SE_ROOT}/k/{name}", "key": settings["SE_API_KEY"], "auth": "oauth"}
     if field == "ANTHROPIC_AUTH_TOKEN" and not url:
         sys.exit("Pair ANTHROPIC_AUTH_TOKEN with ANTHROPIC_BASE_URL.")
     if url_field in settings:
-        matched.add(url_field)
-        if not url or field == "CLAUDE_CODE_OAUTH_TOKEN":
-            sys.exit(f"Check {url_field}. Use a separate gateway token for custom endpoints.")
-        check_endpoint(url)
         if cli == "codex":
             url = url.removesuffix("/v1")
-    base = url or default
-    key = settings[field]
-    if key.startswith("ge-sk-") or urlsplit(base).hostname == "gateway.standardenvs.com":
-        if (cli == "gemini" or field not in ("ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY")
-                or not re.fullmatch(re.escape(SE_ROOT) + "/k/[a-z0-9_]+", base)):
-            sys.exit(f"Use the SE saved-key URL and matching login for {cli}.")
-    return {"base": base, "key": key, "auth": logins[field]}
+        if not url or field == "CLAUDE_CODE_OAUTH_TOKEN":
+            sys.exit(f"Check {url_field}. Use a separate gateway token for custom endpoints.")
+    return checked_route(cli, url or default, settings[field], logins[field])
 
 
 def seat_routes(values, shared):
@@ -270,10 +275,12 @@ def seat_routes(values, shared):
     prefixes = set()
     for member in members:
         name, cli = member["name"], member["cli"]
-        default = provider_route(cli, settings, matched)
+        cli = ALIASES.get(cli, cli)
         prefix = "TEAM_SEAT_" + re.sub("[^A-Z0-9]", "_", name.upper()) + "_"
         keys = {prefix + suffix for suffix in ("URL", "KEY", "AUTH")}
-        if keys.intersection(settings):
+        overridden = bool(keys.intersection(settings))
+        default = provider_route(cli, settings, matched, overridden=overridden)
+        if overridden:
             if prefix in prefixes:
                 sys.exit(f"Ambiguous seat prefix {prefix} in the roster.")
             prefixes.add(prefix)
@@ -282,9 +289,8 @@ def seat_routes(values, shared):
             auth = settings.get(prefix + "AUTH", "provider")
             if not base or not key or auth not in ("provider", "oauth", "bearer"):
                 sys.exit(f"Set {prefix}URL, {prefix}KEY and a valid auth mode together.")
-            check_endpoint(base)
             matched.update(keys)
-            routes[name] = {"base": base, "key": key, "auth": auth}
+            routes[name] = checked_route(cli, base, key, auth)
         elif default:
             routes[name] = default
         elif not shared and cli != "script":

@@ -130,10 +130,22 @@ class RoutesTest(unittest.TestCase):
         self.assertNotIn("ANTHROPIC_AUTH_TOKEN", env)
 
     def test_invalid_gateway_settings_do_not_switch_accounts(self):
-        for setting in ("SE_SAVED_KEY_CLAUDE=a", "SE_API_KEY=se-secret\nSE_SAVED_KEY_CODEX=../other",
+        for setting in ("OPENAI_BASE_URL=/v1\nOPENAI_API_KEY=sample",
+                        "SE_SAVED_KEY_CLAUDE=a", "SE_API_KEY=se-secret\nSE_SAVED_KEY_CODEX=../other",
                         "ANTHROPIC_AUTH_TOKEN=se-secret", "OPENAI_BASE_URL=https://team.invalid/v1",
                         "SE_API_KEY=se-secret\nSE_SAVED_KEY_CODEX=a\nOPENAI_API_KEY=other-secret",
                         "OPENAI_API_KEY=ge-sk-fake-secret\nOPENAI_BASE_URL=https://other.invalid"):
             with self.subTest(name=setting.partition("=")[0]), self.assertRaises(SystemExit) as caught:
                 self.launch(setting+"\n")
             self.assertNotIn("secret", str(caught.exception))
+
+    def test_unused_login_conflicts_do_not_block_a_complete_override(self):
+        _, env = self.launch("ANTHROPIC_API_KEY=unused-secret\nSE_SAVED_KEY_CLAUDE=example\n"
+                             "SE_API_KEY=unused-secret\nTEAM_SEAT_LEAD_URL=https://other.invalid\n"
+                             "TEAM_SEAT_LEAD_KEY=other-secret\n")
+        self.assertEqual(json.loads(env["TEAM_MODEL_ROUTES"])["lead"]["key"], "other-secret")
+        self.assertNotIn("unused-secret", str(env))
+
+    def test_seat_overrides_cannot_send_se_keys_elsewhere(self):
+        with self.assertRaisesRegex(SystemExit, "SE saved-key"):
+            self.launch("TEAM_SEAT_LEAD_URL=https://other.invalid\nTEAM_SEAT_LEAD_KEY=ge-sk-example\n")
