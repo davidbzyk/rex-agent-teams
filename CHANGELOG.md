@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The orchestrator gives idle seats QA or check work instead of offering to wind them down, and the minder's idle line says so.
+- `push_check` means every check the pre-push hook runs, and `board take` names the hook when it is empty.
+- A team assignment says that a loop over skill files is not a counted read.
+- `lane-repo` points `origin` at a renamed repo's current name.
 - A new run is named after its lineup's team, `<mm-dd-yy>-<team>`, in place of `<mm-dd-yy>-mac` for every lineup started on this machine: a lane's board says `run 12-17-26-<lane>`, and `lineups/mac.json` still gives `-mac`.
 - A lane's save stops its usage sampler again after the VM has set its clock: `lane-usage --stop` knew the sampler by a start time that `ps` works out from the wall clock, so one 23 hours in kept writing `usage.tsv` and the Mac's copy failed its check until Docker's deadline. It goes by the sampler's command line now. `docs/starting.md` gives `sbx --cloud ttl +1h <lane>` in the order `sbx` takes it.
 - The lane docs no longer say a connected Mac puts off `LANE_TTL`: Docker stops a lane that long after it was made, busy or not. `docs/starting.md` says a shorter limit gets no wrap-up line, so the first message should give it.
