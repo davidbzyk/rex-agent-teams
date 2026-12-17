@@ -1,0 +1,20 @@
+{
+  "id": "491d24ce-c9d3-43e5-b645-5eb65103556d",
+  "schema_version": 1,
+  "started_at": "2026-12-17T03:48:26.898899",
+  "updated_at": "2026-12-17T04:02:29.601781",
+  "finished_at": "2026-12-17T04:02:29.601781",
+  "n_total_trials": 1,
+  "stats": {
+    "n_completed_trials": 1,
+    "n_errored_trials": 0,
+    "n_running_trials": 0,
+    "n_pending_trials": 0,
+    "n_cancelled_trials": 0,
+    "n_retries": 0,
+    "n_input_tokens": 6945647,
+    "n_cache_tokens": 6549874,
+    "n_output_tokens": 56621,
+    "cost_usd": 3.6765223999999996
+  }
+}

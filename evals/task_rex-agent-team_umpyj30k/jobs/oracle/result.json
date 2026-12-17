@@ -1,0 +1,16 @@
+{
+  "id": "9c602c5b-5d85-4543-a880-7124822f1f71",
+  "schema_version": 1,
+  "started_at": "2026-12-17T03:45:24.218430",
+  "updated_at": "2026-12-17T03:46:30.820236",
+  "finished_at": "2026-12-17T03:46:30.820236",
+  "n_total_trials": 1,
+  "stats": {
+    "n_completed_trials": 1,
+    "n_errored_trials": 0,
+    "n_running_trials": 0,
+    "n_pending_trials": 0,
+    "n_cancelled_trials": 0,
+    "n_retries": 0
+  }
+}

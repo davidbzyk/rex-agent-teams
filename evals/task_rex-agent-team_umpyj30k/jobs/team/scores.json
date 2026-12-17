@@ -1,0 +1,9 @@
+{
+  "final": {
+    "branches": 1.0,
+    "coordination": 0.3167,
+    "handoff": 0.3333,
+    "quality": 0.5469,
+    "verification": 0.6
+  }
+}

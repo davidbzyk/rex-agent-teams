@@ -1,0 +1,90 @@
+{
+  "stop_utc": "2026-12-17T08:56:48.179329+00:00",
+  "seats": {
+    "orchestrator": {
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "launch_utc": "2026-12-17T08:49:15.970386+00:00",
+      "exit_utc": "2026-12-17T08:56:47.115275+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent1": {
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "launch_utc": "2026-12-17T08:49:40.077099+00:00",
+      "exit_utc": "2026-12-17T08:56:12.838467+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent2": {
+      "cli": "claude",
+      "model": "claude-sonnet-5-5",
+      "launch_utc": "2026-12-17T08:49:37.051913+00:00",
+      "exit_utc": "2026-12-17T08:52:45.397168+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent3": {
+      "cli": "claude",
+      "model": "claude-haiku-5-5",
+      "launch_utc": "2026-12-17T08:49:37.066521+00:00",
+      "exit_utc": "2026-12-17T08:52:46.822814+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent4": {
+      "cli": "codex",
+      "model": "gpt-6.3-astra",
+      "launch_utc": "2026-12-17T08:49:40.040799+00:00",
+      "exit_utc": "2026-12-17T08:56:06.721887+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent5": {
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "launch_utc": "2026-12-17T08:49:37.018390+00:00",
+      "exit_utc": "2026-12-17T08:56:12.107595+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent6": {
+      "cli": "codex",
+      "model": "gpt-6-luna",
+      "launch_utc": "2026-12-17T08:49:37.026704+00:00",
+      "exit_utc": "2026-12-17T08:56:06.025867+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent7": {
+      "cli": "agy",
+      "model": "gemini-4-hydrogen-high",
+      "launch_utc": "2026-12-17T08:49:37.320052+00:00",
+      "exit_utc": "2026-12-17T08:56:40.916527+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent9": {
+      "cli": "agy",
+      "model": "gemini-4-neon-xhigh",
+      "launch_utc": "2026-12-17T08:49:40.308599+00:00",
+      "exit": null,
+      "stop_checked": true
+    },
+    "agent8": {
+      "cli": "cursor-agent",
+      "model": "grok-4.7-high",
+      "launch_utc": "2026-12-17T08:49:37.263330+00:00",
+      "exit": null,
+      "stop_checked": true
+    },
+    "agent10": {
+      "cli": "pi",
+      "model": "deepseek-flash",
+      "launch_utc": "2026-12-17T08:49:40.171969+00:00",
+      "exit": null,
+      "stop_checked": true
+    }
+  }
+}

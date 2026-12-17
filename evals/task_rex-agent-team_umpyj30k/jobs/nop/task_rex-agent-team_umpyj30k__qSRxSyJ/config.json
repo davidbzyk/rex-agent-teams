@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "job_id": "e9dd9ab8-e58b-4da9-8ba3-568e1b18e70e",
+  "trial_name": "task_rex-agent-team_umpyj30k__qSRxSyJ",
+  "timeout_multiplier": 1.0,
+  "task": {
+    "path": "task"
+  },
+  "trials_dir": "jobs/nop",
+  "agent": {
+    "name": "nop",
+    "import_path": null,
+    "model_name": null
+  },
+  "environment": {
+    "type": null,
+    "import_path": "team_harness.harbor:TeamEnvironment"
+  }
+}

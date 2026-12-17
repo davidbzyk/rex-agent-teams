@@ -1,0 +1,844 @@
+{
+  "schema_version": "ATIF-v1.7",
+  "session_id": "01a28331-5d8a-7200-933c-9e9716e2d6ef",
+  "agent": {
+    "name": "codex",
+    "version": "0.178.0",
+    "model_name": "gpt-6.3-astra"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "source": "system",
+      "timestamp": "2026-12-17T08:49:40.279Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 2,
+      "source": "system",
+      "timestamp": "2026-12-17T08:49:40.279Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 3,
+      "source": "system",
+      "timestamp": "2026-12-17T08:49:40.279Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 4,
+      "source": "system",
+      "timestamp": "2026-12-17T08:49:40.279Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 5,
+      "source": "user",
+      "timestamp": "2026-12-17T08:49:40.280Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 6,
+      "source": "user",
+      "timestamp": "2026-12-17T08:49:40.554Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 7,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:49:42.812Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "[content withheld]",
+      "metrics": {
+        "prompt_tokens": 9645,
+        "completion_tokens": 95,
+        "cost_usd": 0.08095999999999999
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_f87ed47f589e46f0a08f68667fa228f0",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_f87ed47f589e46f0a08f68667fa228f0",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 8,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:49:46.729Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 13165,
+        "completion_tokens": 32,
+        "cached_tokens": 9642,
+        "cost_usd": 0.0333208
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_173cdcab26b04417960fcc956890e24b",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_173cdcab26b04417960fcc956890e24b",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 9,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:49:51.259Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "[content withheld]",
+      "metrics": {
+        "prompt_tokens": 13423,
+        "completion_tokens": 113,
+        "cached_tokens": 13162,
+        "cost_usd": 0.0118728
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_fa76d015698b49ce8841e2308a8627a8",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_fa76d015698b49ce8841e2308a8627a8",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 10,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:50:01.462Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 13908,
+        "completion_tokens": 86,
+        "cached_tokens": 13420,
+        "cost_usd": 0.012712
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_877f31a412e54778ba97aca6be5b96ce",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_877f31a412e54778ba97aca6be5b96ce",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 11,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:50:07.247Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "[content withheld]",
+      "metrics": {
+        "prompt_tokens": 23918,
+        "completion_tokens": 123,
+        "cached_tokens": 13905,
+        "cost_usd": 0.090586
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_cb1e5f64133542afb0c00c56699ea0fd",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_cb1e5f64133542afb0c00c56699ea0fd",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 12,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:50:11.463Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 25154,
+        "completion_tokens": 74,
+        "cached_tokens": 23915,
+        "cost_usd": 0.022438
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_67548ae0612a4091b8fe3e49741fb6a9",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_67548ae0612a4091b8fe3e49741fb6a9",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 13,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:50:15.780Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 28480,
+        "completion_tokens": 120,
+        "cached_tokens": 25151,
+        "cost_usd": 0.0414924
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_9b4c5509f2574d19a40810a898a41fd5",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_9b4c5509f2574d19a40810a898a41fd5",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 14,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:50:20.934Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 29503,
+        "completion_tokens": 100,
+        "cached_tokens": 28477,
+        "cost_usd": 0.0235988
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_fe852b6380444e5ea83ac7a4fed52d98",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_fe852b6380444e5ea83ac7a4fed52d98",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 15,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:50:26.548Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 30550,
+        "completion_tokens": 94,
+        "cached_tokens": 29500,
+        "cost_usd": 0.02396
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_b42065ace1a74b0d8e34bb3e33dd4f1d",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_b42065ace1a74b0d8e34bb3e33dd4f1d",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 16,
+      "source": "system",
+      "timestamp": "2026-12-17T08:50:57.572Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 17,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:51:05.576Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 30691,
+        "completion_tokens": 25,
+        "cached_tokens": 30547,
+        "cost_usd": 0.0143708
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_b73ad008e1c34323b196f914b4b1483c",
+          "function_name": "wait",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_b73ad008e1c34323b196f914b4b1483c",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 18,
+      "source": "system",
+      "timestamp": "2026-12-17T08:51:27.132Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 19,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:51:31.664Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "[content withheld]",
+      "metrics": {
+        "prompt_tokens": 30753,
+        "completion_tokens": 79,
+        "cached_tokens": 30669,
+        "cost_usd": 0.016099600000000002
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_feda724633a2485289594b840f6562d4",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_feda724633a2485289594b840f6562d4",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 20,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:51:50.432Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 30935,
+        "completion_tokens": 62,
+        "cached_tokens": 30737,
+        "cost_usd": 0.0163588
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_e331cda5127843f197a9bad0d8c82b10",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_e331cda5127843f197a9bad0d8c82b10",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 21,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:51:53.458Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 33472,
+        "completion_tokens": 23,
+        "cached_tokens": 30932,
+        "cost_usd": 0.03361279999999999
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_468009a2a97f47c5bca7b30de00f39b5",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_468009a2a97f47c5bca7b30de00f39b5",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 22,
+      "source": "system",
+      "timestamp": "2026-12-17T08:52:24.474Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 23,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:52:29.267Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 33542,
+        "completion_tokens": 25,
+        "cached_tokens": 33469,
+        "cost_usd": 0.014971599999999998
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_023b330007764a598b369d6622ca800b",
+          "function_name": "wait",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_023b330007764a598b369d6622ca800b",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 24,
+      "source": "system",
+      "timestamp": "2026-12-17T08:52:54.049Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 25,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:53:03.630Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 33604,
+        "completion_tokens": 23,
+        "cached_tokens": 33520,
+        "cost_usd": 0.015000000000000001
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_a6c69e7bbe414e4f92b33b826826850c",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_a6c69e7bbe414e4f92b33b826826850c",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 26,
+      "source": "system",
+      "timestamp": "2026-12-17T08:53:34.646Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 27,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:53:37.107Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 33674,
+        "completion_tokens": 25,
+        "cached_tokens": 33588,
+        "cost_usd": 0.0151232
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_0e6cede92a9d48028e21b5ea6d35389b",
+          "function_name": "wait",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_0e6cede92a9d48028e21b5ea6d35389b",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 28,
+      "source": "system",
+      "timestamp": "2026-12-17T08:54:04.207Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 29,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:54:06.397Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 33736,
+        "completion_tokens": 23,
+        "cached_tokens": 33652,
+        "cost_usd": 0.015052800000000002
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_cd1206dde29d42bd991dc95f843e3dda",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_cd1206dde29d42bd991dc95f843e3dda",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 30,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:54:38.642Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "[content withheld]",
+      "metrics": {
+        "prompt_tokens": 33948,
+        "completion_tokens": 83,
+        "cached_tokens": 33720,
+        "cost_usd": 0.018632
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_d52e784e6e2743e180252b917233ba16",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_d52e784e6e2743e180252b917233ba16",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 31,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:54:44.478Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 34139,
+        "completion_tokens": 80,
+        "cached_tokens": 33945,
+        "cost_usd": 0.01833
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_ba919e8dfc014b47aa30dfe07ae05132",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_ba919e8dfc014b47aa30dfe07ae05132",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 32,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:54:47.578Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 34694,
+        "completion_tokens": 17,
+        "cached_tokens": 34136,
+        "cost_usd": 0.0187984
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_229baf234a63427db6168c9f14323f35",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_229baf234a63427db6168c9f14323f35",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 33,
+      "source": "system",
+      "timestamp": "2026-12-17T08:55:18.587Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 34,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:55:21.495Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 34758,
+        "completion_tokens": 25,
+        "cached_tokens": 34691,
+        "cost_usd": 0.0154124
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_b8733ffb1f40469db3fbacb3cc30d473",
+          "function_name": "wait",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_b8733ffb1f40469db3fbacb3cc30d473",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 35,
+      "source": "system",
+      "timestamp": "2026-12-17T08:55:36.024Z",
+      "message": "[content withheld]"
+    },
+    {
+      "step_id": 36,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:55:40.436Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 34920,
+        "completion_tokens": 114,
+        "cached_tokens": 34736,
+        "cost_usd": 0.0199264
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_9f6065f6410c4307b958e6bbc267943b",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_9f6065f6410c4307b958e6bbc267943b",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 37,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:55:46.415Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 44551,
+        "completion_tokens": 81,
+        "cached_tokens": 34904,
+        "cost_usd": 0.0943776
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_ffece4f8e6904ec096e32982fe64431b",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_ffece4f8e6904ec096e32982fe64431b",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 38,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:55:54.448Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 48445,
+        "completion_tokens": 260,
+        "cached_tokens": 44548,
+        "cost_usd": 0.0593952
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_b6bbac143b1746328d6301a5d5cd0af5",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_b6bbac143b1746328d6301a5d5cd0af5",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 39,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:56:01.397Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 48765,
+        "completion_tokens": 156,
+        "cached_tokens": 48442,
+        "cost_usd": 0.028200799999999998
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "call_ef948cc7aba24d15ad77bcea4337559f",
+          "function_name": "exec",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_ef948cc7aba24d15ad77bcea4337559f",
+            "content": "[content withheld]"
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 40,
+      "source": "agent",
+      "timestamp": "2026-12-17T08:56:06.355Z",
+      "model_name": "gpt-6.3-astra",
+      "llm_call_count": 1,
+      "message": "[content withheld]",
+      "metrics": {
+        "prompt_tokens": 48986,
+        "completion_tokens": 85,
+        "cached_tokens": 48762,
+        "cost_usd": 0.024696799999999998
+      }
+    }
+  ],
+  "extra": {
+    "seat": "agent4",
+    "content_withheld": true
+  },
+  "final_metrics": {
+    "total_prompt_tokens": 811359,
+    "total_completion_tokens": 2023,
+    "total_cached_tokens": 762170,
+    "total_cost_usd": 0.7792999999999998,
+    "total_steps": 40
+  }
+}

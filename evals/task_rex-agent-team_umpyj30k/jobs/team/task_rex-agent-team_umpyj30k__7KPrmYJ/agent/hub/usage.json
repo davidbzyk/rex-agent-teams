@@ -1,0 +1,141 @@
+{
+  "agents": {
+    "agent1": {
+      "requests": 23,
+      "usd": 0.472026,
+      "unpriced": 0,
+      "tokens": {
+        "input": 46,
+        "output": 6415,
+        "cache_read": 677268,
+        "cache_write": 0,
+        "cache_write_1h": 26011
+      }
+    },
+    "agent10": {
+      "requests": 12,
+      "usd": 0,
+      "unpriced": 12,
+      "tokens": {
+        "input": 5332,
+        "output": 1275,
+        "cache_read": 82432,
+        "cache_write": 0,
+        "cache_write_1h": 0
+      }
+    },
+    "agent2": {
+      "requests": 5,
+      "usd": 0.050027,
+      "unpriced": 0,
+      "tokens": {
+        "input": 10,
+        "output": 361,
+        "cache_read": 93929,
+        "cache_write": 0,
+        "cache_write_1h": 9251
+      }
+    },
+    "agent3": {
+      "requests": 8,
+      "usd": 0.004327,
+      "unpriced": 0,
+      "tokens": {
+        "input": 16,
+        "output": 795,
+        "cache_read": 167122,
+        "cache_write": 0,
+        "cache_write_1h": 11283
+      }
+    },
+    "agent4": {
+      "requests": 26,
+      "usd": 0,
+      "unpriced": 26,
+      "tokens": {
+        "input": 49189,
+        "output": 2023,
+        "cache_read": 762170,
+        "cache_write": 0,
+        "cache_write_1h": 0
+      }
+    },
+    "agent5": {
+      "requests": 29,
+      "usd": 0,
+      "unpriced": 29,
+      "tokens": {
+        "input": 10740,
+        "output": 1509,
+        "cache_read": 472482,
+        "cache_write": 0,
+        "cache_write_1h": 0
+      }
+    },
+    "agent6": {
+      "requests": 16,
+      "usd": 0.003878,
+      "unpriced": 0,
+      "tokens": {
+        "input": 14606,
+        "output": 885,
+        "cache_read": 197498,
+        "cache_write": 0,
+        "cache_write_1h": 0
+      }
+    },
+    "agent7": {
+      "requests": 14,
+      "usd": 0,
+      "unpriced": 14,
+      "tokens": {
+        "input": 45156,
+        "output": 2768,
+        "cache_read": 228304,
+        "cache_write": 0,
+        "cache_write_1h": 0
+      }
+    },
+    "agent8": {
+      "requests": 30,
+      "usd": 0.0,
+      "unpriced": 29,
+      "tokens": {
+        "input": 51452,
+        "output": 2174,
+        "cache_read": 734976,
+        "cache_write": 0,
+        "cache_write_1h": 0
+      }
+    },
+    "agent9": {
+      "requests": 30,
+      "usd": 0,
+      "unpriced": 30,
+      "tokens": {
+        "input": 182292,
+        "output": 34214,
+        "cache_read": 3221424,
+        "cache_write": 0,
+        "cache_write_1h": 0
+      }
+    },
+    "orchestrator": {
+      "requests": 25,
+      "usd": 0.676139,
+      "unpriced": 0,
+      "tokens": {
+        "input": 50,
+        "output": 7651,
+        "cache_read": 729677,
+        "cache_write": 0,
+        "cache_write_1h": 47123
+      }
+    }
+  },
+  "total": {
+    "requests": 218,
+    "usd": 1.206397,
+    "unpriced": 140
+  }
+}
