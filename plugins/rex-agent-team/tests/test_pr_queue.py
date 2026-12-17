@@ -434,3 +434,18 @@ def test_pr_queue_reads_once_for_a_nudge_sent_before_its_first_read(monkeypatch,
     monkeypatch.setattr(pr_queue, "ping", lambda *a: None)
     assert pr_queue.main(["--run", str(tmp_path)]) == 0
     assert passes[1] - passes[0] >= pr_queue.EVERY * 0.9  # the first read had it: the second waits its time
+
+
+def test_pr_queue_reads_each_minute_when_its_wake_pipe_cannot_be_made(monkeypatch, tmp_path):
+    passes, said = [], []
+    monkeypatch.setenv("TEAM_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "EVERY", 0.2)
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, len(passes) >= 2))
+    monkeypatch.setattr(pr_queue, "queue", lambda: passes.append(time.monotonic()) or ({}, []))
+    monkeypatch.setattr(pr_queue, "record", lambda *a: None)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    (tmp_path / "locks" / "pr_queue.wake").mkdir(parents=True)  # a folder where the pipe goes: it cannot be made
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    assert len(passes) == 2 and len(said) == 1 and "no wake pipe" in said[0]  # it read twice, and said why once
+    assert passes[1] - passes[0] >= pr_queue.EVERY * 0.9  # with no pipe to wake it, it slept the minute out

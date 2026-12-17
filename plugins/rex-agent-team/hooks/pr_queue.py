@@ -3,9 +3,10 @@
 
   pr_queue.py --run RUN_DIR [--repo OWNER/NAME] [--once]
 
-Every minute, and at once when a board change on a PR or the run's start nudges it (wake.py), it reads the
-repo's open PRs from GitHub in one query. The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo
-the run was started in. No model runs, and nothing is decided by one:
+Every minute, and at once when a board change on a PR or the run's start nudges it (wake.py; where its pipe
+cannot be made it says so and reads each minute only), it reads the repo's open PRs from GitHub in one query.
+The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo the run was started in. No model runs, and
+nothing is decided by one:
 
   1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
@@ -36,6 +37,7 @@ import fcntl
 import os
 import re
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -251,10 +253,15 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             print(f"{run.name}: its PR queue is already watched")
             return 0
-        rfd, wfd = wake.open_fifo(run, "pr_queue")
+        try:
+            rfd, wfd = wake.open_fifo(run, "pr_queue")
+        except OSError as e:  # no pipe can be made here: it reads each minute, as it did before there was one
+            minder.complain(f"pr_queue: no wake pipe, reading every {EVERY}s: {e}")
+            rfd = wfd = None
         try:
             while run.is_dir():
-                wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
+                if rfd is not None:
+                    wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
                 try:
                     if board.live_reading(run)[1]:
                         break
@@ -266,9 +273,13 @@ def main(argv: list[str] | None = None) -> int:
                     minder.complain(f"pr_queue: {e}")
                 if args.once:
                     break
-                wake.wait(rfd, EVERY)  # a board change on a PR or the run's start wakes it at once
+                if rfd is None:
+                    time.sleep(EVERY)
+                else:
+                    wake.wait(rfd, EVERY)  # a board change on a PR or the run's start wakes it at once
         finally:
-            wake.close_fifo(rfd, wfd)
+            if rfd is not None:
+                wake.close_fifo(rfd, wfd)
     return 0
 
 
