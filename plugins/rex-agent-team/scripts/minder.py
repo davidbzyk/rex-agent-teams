@@ -367,13 +367,14 @@ def counts(run: Path) -> str:
     return "; ".join(p for p in parts if p)
 
 
-def report(run: Path) -> None:
+def report(run: Path) -> bool:
     """Send the counts line to the lead only when it changed since this run's last `counted` event.
     Silent before `orchestrator_started`. Empty counts still record while the lead pane is busy so
-    deduplication re-arms; non-empty notifications wait until the lead is idle."""
+    deduplication re-arms; non-empty notifications wait until the lead is idle. True while a changed
+    line waits to go: the lead's own turn-end nudge comes before its pane reads idle."""
     events = board.read_events(run)[0]
     if not board.orchestrator_started(run, events):
-        return
+        return False
     mine = store.store_for(run).run_id
     last = next(
         (str(e.get("text") or "") for e in reversed(events) if e["op"] == "counted" and board.ours(e, mine)),
@@ -381,12 +382,14 @@ def report(run: Path) -> None:
     )
     line = counts(run)
     if line == last:
-        return
+        return False
     if not line:
         record(run, "counted", "")
-        return
+        return False
     if not lead_busy(run) and send(run, lead(run), f"Minder counts: {line}."):
         record(run, "counted", line)
+        return False
+    return True
 
 
 def _held_files(run: Path) -> list[Path]:
@@ -430,12 +433,14 @@ def next_wait(
     started: bool,
     nag_in: float,
     now: datetime | None = None,
+    waiting: bool = False,
 ) -> float:
-    """Seconds the minder may sleep before its next clock check, computed fresh from the record."""
+    """Seconds the minder may sleep before its next clock check, computed fresh from the record;
+    `waiting`: a counts line `report` could not send yet."""
     at = now or datetime.now(UTC)
     deadlines: list[float] = [max(1.0, nag_in)]
     held = _held_files(run)
-    if held or _has_queued_takes(run) or _has_untold(run, events) or _has_running_hold(run, events):
+    if waiting or held or _has_queued_takes(run) or _has_untold(run, events) or _has_running_hold(run, events):
         deadlines.append(float(EVERY))
     if started:
         q_sec = board.quiet_min() * 60.0
@@ -507,15 +512,14 @@ def main(argv: list[str] | None = None) -> int:
                         wake(run)
                     if due or woke or _has_running_hold(run, events):
                         nag(run, send_due=due, started=started)
-                    if started:
-                        report(run)
+                    waiting = report(run) if started else False
                     if due:
                         nagged = time.monotonic()
                     events = board.read_events(run)[0]
                     tickets = board.fold(events)
                     started = board.orchestrator_started(run, events)
                     nag_in = NAG - (time.monotonic() - nagged)
-                    timeout = next_wait(run, events, tickets, started, nag_in, datetime.now(UTC))
+                    timeout = next_wait(run, events, tickets, started, nag_in, datetime.now(UTC), waiting)
                 except (board.BoardError, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
                     complain(str(e))
                 first = False

@@ -1858,6 +1858,27 @@ def test_minder_report_defers_while_orchestrator_is_busy(run, monkeypatch):
     assert minder.lead_busy(run) is False
 
 
+def test_minder_retries_a_count_held_back_by_a_busy_lead_within_a_minute(run, monkeypatch):
+    # the lead's own turn-end nudge arrives while its pane still reads busy: the line must not wait for NAG
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
+    monkeypatch.setattr(minder, "counts", lambda r: "1 free seat(s) with a ticket they may take: agent1; assign them")
+    busy = {"lead": True}
+    monkeypatch.setattr(minder, "lead_busy", lambda r: busy["lead"])
+    at = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+
+    waiting = minder.report(run)
+    assert waiting is True and sent == []
+    assert minder.next_wait(run, [], {}, True, 600.0, at, waiting) == float(minder.EVERY)
+
+    busy["lead"] = False
+    waiting = minder.report(run)
+    assert waiting is False and len(sent) == 1
+    assert minder.next_wait(run, [], {}, True, 600.0, at, waiting) == 600.0
+    assert minder.report(run) is False and len(sent) == 1  # the same line is not sent again
+
+
 def test_minder_main_wakes_immediately_on_fifo_event(run, monkeypatch):
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     sent, delivered, stop = [], [], threading.Event()
