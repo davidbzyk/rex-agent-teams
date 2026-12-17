@@ -8,7 +8,7 @@
 #                                    other auth-<name> saved in local/
 #   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
-#   ./lane rm <lane>                 end it: save its logs and record on this Mac, check them, delete it (asks first)
+#   ./lane rm <lane>                 ask every seat to wind down, then save, check and delete (now skips the wait)
 #   ./lane ls                        the lanes running, and lanes.csv: each one's Rex and ssh addresses and board
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
 # Once, before the first lane: sbx login; sbx --cloud setup ssh; ./secrets; ./build; ./lane upload
@@ -130,6 +130,15 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
 }
 # How a lane ends: its orchestrator runs lane-done, follow sees that in the record, and this saves the lane and deletes it.
 saved=${LANE_SAVED:-$HOME/.local/share/rex-lanes}
+# A save tried again after its copy was kept only deletes the lane: that save stopped the team, so nothing is
+# left to copy, and a second copy would be a second run of it (2026-12-15).
+kept() {  # <lane> <vm id>: set dir to the folder of this VM’s checked save
+    local f
+    for f in "$saved/$1"/*/run.json; do
+        [[ ! -f $f || $(jq -r .vm "$f") != "$2" ]] || { dir=${f%/run.json}; return 0; }
+    done
+    return 1
+}
 end() (  # <lane> <vm id>: copy its record and session logs here, check both against the lane, and only then delete it
     keep() {
         echo "lane: $lane was NOT deleted: $1" >&2
@@ -139,16 +148,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     }
     lane=$1 vm=$2 part=
     umask 077
-    # A save tried again after its copy was kept only deletes the lane: that save stopped the team, so nothing is
-    # left to copy, and a second copy would be a second run of it (2026-12-15).
-    kept() {  # a run of this VM saved already: its folder in dir
-        local f
-        for f in "$saved/$lane"/*/run.json; do
-            [[ ! -f $f || $(jq -r .vm "$f") != "$vm" ]] || { dir=${f%/run.json}; return 0; }
-        done
-        return 1
-    }
-    if kept; then
+    if kept "$lane" "$vm"; then
         cd "$dir" || keep "could not open $dir"
         echo "$lane is saved already, in $dir"
     else
@@ -197,7 +197,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
             sleep 0.1
         done
         trap 'rmdir "$lock"' EXIT
-        if kept; then  # by the other, while this one was copying
+        if kept "$lane" "$vm"; then  # by the other, while this one was copying
             cd "$dir" || keep "could not open $dir"
             rm -rf -- "$part"
             echo "$lane is saved already, in $dir"
@@ -252,6 +252,33 @@ say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the mi
         run=${run%%$'"'"'\n'"'"'*} && [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
         exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$2" || r=$?
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
+}
+wind_down() {  # <vm id>: delivery and an explicit acknowledgement are different things
+    local request action=send answer rc started
+    request=$(openssl rand -hex 16)
+    while true; do
+        rc=0
+        ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1@sbx_cloud" \
+            bash -s -- "$action" "$request" <"$here/sync/wind-down.sh" || rc=$?
+        case $rc in
+            0) return 0 ;;
+            10) ;;
+            *) echo "lane: could not check shutdown readiness" >&2 ;;
+        esac
+        action=check
+        started=$SECONDS
+        if ! read -t 10 -rp "Checking again in 10s. Enter to refresh, now to stop and save, q to leave running: " answer; then
+            # Bash 3 on the Mac returns 1 for both EOF and a timed-out read.
+            [[ -t 0 ]] && ((SECONDS - started >= 10)) || return 1
+            echo >&2
+            continue
+        fi
+        case $answer in
+            now) return 0 ;;
+            "") ;;
+            *) return 1 ;;
+        esac
+    done
 }
 now() { date +%s; }
 seen() { psql -XqAt -v ON_ERROR_STOP=1 -v vm="$1" -d "$db" <<<"select coalesce(max(seen), 0) from lane where vm = :'vm'"; }  # <vm id>: the next :have
@@ -538,8 +565,12 @@ case "${1-}" in
     rm)
         [[ $# == 2 ]] || usage
         vm=$(id "$2")
-        read -rp "Stop the team in $2, save its logs here and delete it? (y/N) " yes
-        [[ $yes == [yY]* ]] || exit 1
+        read -rp "Save and delete $2? [y = ask every seat to wind down, now = stop immediately, N = cancel] " yes
+        case $yes in
+            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$vm" ;;
+            now) ;;
+            *) exit 1 ;;
+        esac
         # Saving it wakes a stopped lane, so that comes after the question.
         if ! end "$2" "$vm"; then
             read -rp "Delete $2 anyway, and lose whatever was not saved? (y/N) " yes

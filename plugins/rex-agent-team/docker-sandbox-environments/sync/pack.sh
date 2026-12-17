@@ -6,7 +6,7 @@
 #   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
 #   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
 #   commits/       start.json and end.json: where the repo stood when the lane started and ended (lane-commits)
-# No login files. Nothing is written to the disk, which may be full.
+# No login files. Keep the retryable pane captures in shared memory and the archive staging area in /tmp.
 set -euo pipefail
 main() {
 exec 3>&1 >&2
@@ -72,7 +72,15 @@ done
 
 export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
 # Every answer from git is assigned before it is tested: inside [[ ]] its failure would read as "nothing to save".
-rm -rf "$keep/unpushed"
+# On 2026-12-17 one Git bundle alone was 261 MiB. /dev/shm had only 64 MiB.
+# Keep the original panes and session for retries, but release the large files after each attempt.
+stage=$(mktemp -d /tmp/lane-save.XXXXXXXX)
+trap 'rm -r -- "$stage"' EXIT
+mkdir "$stage/lane-saved"
+for item in panes session; do
+    [[ ! -e $keep/$item ]] || cp -R "$keep/$item" "$stage/lane-saved/"
+done
+keep=$stage/lane-saved
 for repo in ~/workspace/*/; do
     [[ -d $repo/.git ]] || continue
     out=$keep/unpushed/$(basename "$repo")
@@ -87,7 +95,8 @@ for repo in ~/workspace/*/; do
     ours=(--exclude='refs/remotes/*' --all ${main:+--not "$main"})
     new=$(git -C "$repo" rev-list -n 1 "${ours[@]}")
     [[ -z $new ]] || git -C "$repo" bundle create -q "$out/commits.bundle" "${ours[@]}"
-    git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do
+    git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' > "$stage/trees"
+    while IFS= read -r tree; do
         [[ -d $tree ]] || continue
         # Work inside a submodule is not saved, so a lane that has any is kept.
         new=$(git -C "$tree" submodule foreach -q --recursive 'git status --porcelain && git rev-list -n 1 --all --not --remotes')
@@ -98,12 +107,17 @@ for repo in ~/workspace/*/; do
         mkdir -p "$(dirname "$name")"
         base=$(git -C "$tree" rev-parse -q --verify HEAD || git hash-object -t tree /dev/null)  # or it has no commits yet
         git -C "$tree" diff --binary "$base" > "$name.patch"
-        git -C "$tree" ls-files -oz --exclude-standard | tar -C "$tree" --null -T - -cf "$name.new-files.tar"
-    done
+        # Git lists a nested checkout as one untracked directory. Save a registered one in
+        # its own pass below, without recursively copying its build outputs and ignored files.
+        git -C "$tree" ls-files -oz --exclude-standard | while IFS= read -r -d '' file; do
+            if [[ $file == */ ]] && grep -Fxq -- "$tree/${file%/}" "$stage/trees"; then continue; fi
+            printf '%s\0' "$file"
+        done | tar -C "$tree" --null -T - -cf "$name.new-files.tar"
+    done < "$stage/trees"
 done
 
 # Where the repo started and ended (lane-commits), for run.json: an end lane-done did not take is read now.
-rm -rf "$keep/commits" && mkdir -p "$keep/commits"
+mkdir -p "$keep/commits"
 [[ ! -f ~/.lane-commits/start.json ]] || cp ~/.lane-commits/start.json "$keep/commits/"
 if [[ -f ~/.lane-commits/end.json ]]; then
     cp ~/.lane-commits/end.json "$keep/commits/"
@@ -119,19 +133,19 @@ union all select 'messages', count(*) from messages union all select 'logbook', 
 union all select 'comments', count(*) from comments;
 SQL
 
-# Paths under the home folder and under /dev/shm, which the Mac unpacks into one folder.
+# Paths under the home folder and the staging directory, which the Mac unpacks into one folder.
 home=() && for d in .claude/projects .codex/sessions .pi/agent/sessions .grok/sessions .grok/agent-host/projects \
     .grok/agent-host/sessions .gemini/antigravity-cli/{conversations,brain,implicit} .local/state/rex-agent-team; do
     [[ ! -d $d ]] || home+=("$d")
 done
 : "${home[0]:?nothing to save}"
-find "${home[@]}" -type f ! -name antigravity-oauth-token ! -name auth.json ! -name .credentials.json -print0 > /dev/shm/lane-home
-cd /dev/shm
+find "${home[@]}" -type f ! -name antigravity-oauth-token ! -name auth.json ! -name .credentials.json -print0 > "$stage/lane-home"
+cd "$stage"
 find lane-saved -type f ! -name files.sha256 -print0 > lane-shm
-(cd ~ && xargs -0r sha256sum < /dev/shm/lane-home) > lane-saved/files.sha256
+(cd ~ && xargs -0r sha256sum < "$stage/lane-home") > lane-saved/files.sha256
 xargs -0r sha256sum < lane-shm >> lane-saved/files.sha256
 printf 'lane-saved/files.sha256\0' >> lane-shm
 # tar's 1 is "a file changed as I read it", which the checksums catch.
-tar -cz --null -C ~ -T /dev/shm/lane-home -C /dev/shm -T /dev/shm/lane-shm >&3 || [[ $? == 1 ]]
+tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm" >&3 || [[ $? == 1 ]]
 }
 main </dev/null
