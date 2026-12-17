@@ -284,12 +284,15 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
     assert "is deleted" in said[1]
 
 
-def quiet_lane(tmp, said_after, exec_exit=0, rounds=8, pack=None, then="[]", beats=0, activity=("t|1|f|run",), restart=False):
+def quiet_lane(tmp, said_after, exec_exit=0, rounds=8, pack=None, then="[]", beats=0,
+               activity=("t|1|f|run",), restart=False, broken_marker=None):
     """Follow a running lane that says lane-done on its Nth look (0: never),
     until Docker reports it deleted (or then); a command run in the lane exits exec_exit. With beats, each connection
     then says it is still there that many times, each 10 seconds after follow last looked at the record. Return what it
     printed, what it told the user, what it ran in the lane and typed to it, and closed."""
     lane_in(tmp)
+    if broken_marker:
+        (tmp / "sync" / f"x.sbx_1.{broken_marker}").symlink_to(tmp / "missing" / "marker")
     stream, clock = 'printf "end\\t1\\t{}\\n"', tmp / "sbx_calls"
     if beats:
         stream, clock = stream + f"; for i in {{1..{beats}}}; do echo; done", tmp / "looked"
@@ -361,6 +364,21 @@ def test_restarted_follow_remembers_an_accepted_poke_missing_from_the_record(tmp
     _, told, ran, _ = quiet_lane(tmp_path, 0, exec_exit=code, rounds=1, then=stopped, restart=True)
     assert ran.count("Nothing new has reached the board") == 1
     assert told.count("Its orchestrator was poked") == 1
+
+
+def test_follow_remembers_a_poke_when_the_receipt_cannot_be_written(tmp_path):
+    out, _, ran, _ = quiet_lane(
+        tmp_path, 0, exec_exit=4, rounds=2, beats=1, broken_marker="poked", activity=("t|1|f|run", "t|2|f|run")
+    )
+    assert "could not write" in out
+    assert ran.count("Nothing new has reached the board") == 2
+
+
+def test_follow_warns_once_when_the_idle_marker_cannot_be_written(tmp_path):
+    out, told, ran, _ = quiet_lane(tmp_path, 0, rounds=2, broken_marker="idle", activity=("f||f|run",))
+    assert "could not write" in out
+    assert told.count("has not been started") == 1
+    assert not ran
 
 
 def test_follow_rearms_for_a_different_run_with_the_same_copy_time(tmp_path):
@@ -501,7 +519,7 @@ def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_p
     assert (tmp_path / "events").read_text().startswith("saved ")  # announced now, as the first try never got that far
 
 
-def hour_left(tmp, marker=None, exec_exit=0, stream=True, start_on=1, expires=240, refresh=None):
+def hour_left(tmp, marker=None, exec_exit=0, stream=True, start_on=1, expires=240, refresh=None, omit_once=False):
     """Follow a lane through four rounds, then Docker reports it deleted. Round 1: made 2 hours ago. Rounds 2 to 4: made
     23h30m ago. Its own expiry is expires minutes away. Without stream, the Mac cannot refresh its copy.
     The team starts in round start_on (0 for never). Return what was run in the lane and what follow printed."""
@@ -523,7 +541,9 @@ def hour_left(tmp, marker=None, exec_exit=0, stream=True, start_on=1, expires=24
         tmp,
         sbx=f"""case "$*" in
             *"ls --json"*) echo x >> {tmp}/looks; n=$(wc -l < {tmp}/looks)
-                if ((n == 1)); then cat {tmp}/early; elif ((n <= 4)); then cat {tmp}/late; else echo '[]'; fi ;;
+                if ((n == 1)); then cat {tmp}/early
+                elif ((n == 2 && {int(omit_once)})); then echo '[]'
+                elif ((n <= 4)); then cat {tmp}/late; else echo '[]'; fi ;;
             *exec*) echo "$*" >> {tmp}/execs; exit {exec_exit} ;;
         esac""",
         jq=f'exec {shutil.which("jq")} "${{@:1:$#-1}}" "def now: {int(now.timestamp())}; ${{!#}}"',
@@ -562,6 +582,11 @@ def test_follow_rechecks_docker_before_wrap_on_an_open_stream(tmp_path, refresh)
     execs, _ = hour_left(tmp_path, expires=15, refresh=refresh)
     assert not execs
     assert "was never started" not in (tmp_path / "told").read_text()
+
+
+def test_follow_retries_a_wrap_refresh_that_omits_the_running_lane(tmp_path):
+    execs, _ = hour_left(tmp_path, expires=15, omit_once=True)
+    assert execs.count("Wrap up now") == 1
 
 
 def test_follow_defers_wrap_when_it_cannot_read_local_activity(tmp_path):

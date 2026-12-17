@@ -1,4 +1,5 @@
 -- A carried board arrives with fresh copy times. As in downs.sql, count only this VM's newest run.
+-- A helper can write an event or comment in that run before its first team action.
 with current_rows as (
     select tbl, copied, row->>'run_id' as run_id, row->'body' as body,
            case tbl when 'messages' then row->'body'->>'utc'
@@ -17,7 +18,8 @@ with current_rows as (
     select *, case when pg_input_is_valid(stamp, 'timestamptz') then stamp::timestamptz end as source_time
     from current_rows
 ), activity as (
-    -- mac.sql gives a batch one copy time. Within it a poke must be provably later than the work.
+    -- mac.sql gives a batch one copy time. Events and messages have separate sequences and second precision.
+    -- Treat ties as fresh work so a poke cannot hide a later action in the same second.
     select count(*) filter (where active and tbl in ('events', 'comments')) > 0 as started,
            max(array[copied, coalesce(source_time, 'infinity')]) filter (where active) as last_active,
            max(array[copied, coalesce(source_time, '-infinity')]) filter (where tbl = 'messages'

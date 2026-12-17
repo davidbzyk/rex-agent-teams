@@ -269,7 +269,7 @@ hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up 
 follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the lane is finished, stops or is deleted
     local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped= mark=$here/sync/$1.$2.wrapped
     local up=0 pid= have fifo block= line r downs at text downat
-    local activity started poked run fresh idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
+    local activity started poked run fresh warned= idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
     # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
     # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
     if [[ -e $mark ]]; then
@@ -364,8 +364,10 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
         if [[ -z $wrapped || ( $wrapped == mac && $started == t ) ]] &&
             secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
             # A healthy stream can outlive the original TTL. Check for an extension before warning.
-            fresh=$(sbx --cloud ls --json) && state=$(jq -r --arg v "$2" '.[] | select(.id == $v).status' <<<"$fresh") || continue
-            [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
+            # A partial list during a refresh cannot establish that a connected VM was deleted.
+            fresh=$(sbx --cloud ls --json) && state=$(jq -er --arg v "$2" '.[] | select(.id == $v).status' <<<"$fresh") || continue
+            [[ -n $state ]] || continue
+            [[ $state == running ]] || { why="is $state"; continue; }
             vms=$fresh
             secs=$(left "$vms" "$2") && ((secs <= 3600)) || continue
             if [[ $started == f ]] || wrap "$2"; then
@@ -384,14 +386,16 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
         fi
         if ((SECONDS > ${LANE_IDLE:-1200})); then
             if [[ $started == f ]]; then
-                [[ ! -e $idle ]] || continue
+                [[ $warned != mac && ! -e $idle ]] || continue
+                warned=mac
                 tell "$1 has not been started for $((SECONDS / 60)) minutes and is STILL RUNNING and billing"
                 : >"$idle" || echo "$(date) could not write $idle"
                 continue
             fi
-            [[ $poked == f ]] || continue
+            [[ $poked == f && $warned != "$last" ]] || continue
             echo "$(date) $1 has had nothing new for $SECONDS seconds: poking its orchestrator"
             if poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, or every open ticket waits on the user or a release, write the handoff and run lane-done (wind-down, step 7). If not, say on the board what each seat is doing, and get the stuck ones going."; then
+                warned=$last  # remember the send even if the receipt cannot be written
                 # A held or unlogged send can outlive follow without a messages row.
                 echo "$last" >"$receipt" || echo "$(date) could not write $receipt"
                 tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator was poked"
