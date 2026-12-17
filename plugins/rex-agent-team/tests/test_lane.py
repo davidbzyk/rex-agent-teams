@@ -93,7 +93,11 @@ def manual(tmp, answers, **env):
     for name, body in {
         "team": """case "$3" in
             roster) echo '[{"tab":"lead"},{"tab":"worker"}]' ;;
-            send) echo "$*" >> "$HOME/sent"; [[ $4 != lead ]] || exit 1 ;;
+            send) echo "$*" >> "$HOME/sent"
+                if [[ $4 == lead && ! -e $HOME/attempted ]]; then
+                    touch "$HOME/attempted"
+                    exit "${LEAD_STATUS:-0}"
+                fi ;;
             *) exit 2 ;;
         esac""",
         "board": """[[ $3 == left ]] || exit 2; [[ -n $CLEAR ]] || { echo 'T67 taken'; exit 1; }""",
@@ -125,6 +129,14 @@ def test_manual_end_reconnects_without_missing_or_repeating_the_request(tmp_path
     deleted, run = manual(tmp_path, "y\n\nq\n", DROP=drop)
     assert not deleted and "Waiting for: lead" in run.stdout
     assert sorted(line.split()[3] for line in (tmp_path / "sent").read_text().splitlines()) == ["lead", "worker"]
+
+
+@pytest.mark.parametrize("status,attempts", [(1, 2), (2, 2), (3, 1), (4, 1)])
+def test_manual_end_retries_only_undelivered_seats(tmp_path, status, attempts):
+    deleted, run = manual(tmp_path, "y\n\n\nq\n", LEAD_STATUS=str(status))
+    assert not deleted and "Waiting for: lead" in run.stdout
+    recipients = [line.split()[3] for line in (tmp_path / "sent").read_text().splitlines()]
+    assert sorted(recipients) == ["lead"] * attempts + ["worker"]
 
 
 def test_manual_end_waits_for_real_replies_and_shows_unfinished_work(tmp_path):
@@ -2357,7 +2369,7 @@ def test_manual_acknowledgement_belongs_to_this_request_and_run(tmp_path, pg_dsn
     run.mkdir(parents=True)
     (run / "lineup.json").write_text("{}")
     (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn}))
-    env = fake(tmp_path, team="""echo '[{"tab":"agent1"}]'""", board="") | {
+    env = fake(tmp_path, flock="", team="""echo '[{"tab":"agent1"}]'""", board="") | {
         "TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(tmp_path),
     }
 
@@ -2365,7 +2377,7 @@ def test_manual_acknowledgement_belongs_to_this_request_and_run(tmp_path, pg_dsn
         subprocess.run(["psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-d", pg_dsn, "-c", statement], check=True)
 
     def check():
-        return subprocess.run(["bash", HERE / "sync/wind-down.sh", "check", "new"], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", HERE / "sync/wind-down.sh", "new"], env=env, capture_output=True, text=True)
 
     sql("insert into runs (team, id, scratch) values ('x', 'current', 'a'), ('x', 'past', 'b');"
         "insert into logbook (team, run_id, seat, event, detail) values "

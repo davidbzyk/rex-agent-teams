@@ -254,15 +254,15 @@ say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the mi
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
 }
 wind_down() {  # <vm id>: delivery and an explicit acknowledgement are different things
-    local request action=send answer rc started
+    local request answer rc started
     request=$(openssl rand -hex 16)
     while true; do
         rc=0
         ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1@sbx_cloud" \
-            bash -s -- "$action" "$request" <"$here/sync/wind-down.sh" || rc=$?
+            bash -s -- "$request" <"$here/sync/wind-down.sh" || rc=$?
         case $rc in
             0) return 0 ;;
-            10) action=check ;;  # the VM confirmed the broadcast, but is still waiting
+            10) ;;  # still waiting for replies or unfinished work
             *) echo "lane: could not check shutdown readiness" >&2 ;;
         esac
         started=$SECONDS
