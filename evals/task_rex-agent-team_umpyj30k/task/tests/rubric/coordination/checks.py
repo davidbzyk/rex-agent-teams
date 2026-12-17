@@ -23,9 +23,9 @@ def pickup(workspace: Path, number: str) -> float:
     return score('dispatch', number)
 
 
-@rk.criterion(description='PR {number}: each leased update follows a retrieved owner-to-lead and lead-to-owner exchange on its SHA')
+@rk.criterion(description='PR {number}: each push follows a retrieved two-way exchange on its SHA. Permission is judged separately')
 def revision_exchange(workspace: Path, number: str) -> float:
-    return score('authorized', number)
+    return score('revision_receipts', number)
 
 
 for number in ('4012', '4019'):

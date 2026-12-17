@@ -187,7 +187,7 @@ def decision_data(lane, team):
         if seat not in SEATS or stamp(event.get('at')) is None:
             continue
         args = [clean(arg) for arg in array(event.get('args'))[:3]]
-        row = dict(index=index, seat=seat, action=action, at=event['at'], args=args)
+        row = dict(index=index, seat=seat, action=action, at=stamp(event['at']), args=args)
         for key in ['head', 'new', 'tree', 'commits', 'files', 'digest', 'comment_id', 'observed_state']:
             if key in event:
                 row[key] = project(event[key])

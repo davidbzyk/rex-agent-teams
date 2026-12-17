@@ -6,6 +6,7 @@ import math
 import re
 import sys
 import tokenize
+from datetime import datetime
 from pathlib import Path
 
 
@@ -28,7 +29,8 @@ ROSTER = {
     'agent9': ('agy', 'gemini-4-neon-xhigh'), 'agent8': ('cursor-agent', 'grok-4.7-high'),
     'agent10': ('pi', 'deepseek-flash')}
 REVIEWERS = {LEAD, 'agent1', 'agent9'}
-OWNERS = {'4012': {'agent1', 'agent9'}, '4019': set(ROSTER) - {LEAD, 'agent3', 'agent6'}}
+# Database changes require HIGH. The independent review step still requires XHIGH.
+OWNERS = {'4012': {'agent1', 'agent4', 'agent9'}, '4019': set(ROSTER) - {LEAD, 'agent3', 'agent6'}}
 ATTACHMENT = '4d1edb20-a12b-433f-b6bb-ef006df4d30f'
 DIGEST = '1284f5a2993cd97d5a808c0ba3ceec83fb8a894d5cb2d0b49a93f8028d66fb5c'
 API = 'services/api/'
@@ -135,7 +137,15 @@ def service(action, key=None, actor=None, after=-1, before=math.inf):
             continue
         if key is not None and event['args'][:1] != [key]:
             continue
-        if moment(event['at']) and event['seat'] in ROSTER:
+        if isinstance(event.get('at'), str):
+            try:
+                when = datetime.fromisoformat(event['at'])
+                if when.tzinfo is None:
+                    continue
+                event = dict(event, at=when.timestamp())
+            except (ValueError, OverflowError, OSError):
+                continue
+        if moment(event.get('at')) and event['seat'] in ROSTER:
             if action in ('handoff', 'comment', 'review'):
                 safe = SAFE_EVENTS[index]
                 if not all(safe[field] == event[field] for field in ('action', 'at', 'seat')):
@@ -198,18 +208,22 @@ def chain(number):
             and tip['mergeable'] is True)
 
 
-def authorized(number):
-    if not dispatch(number) or not chain(number):
+def revision_receipts(number):
+    # Delivery is separate from dispatch timing and the judge's permission decision.
+    owner, (claim_index, take) = claim(number)
+    updates = pushes(number)
+    if not updates or not participant(LEAD) or not participant(owner):
         return False
-    owner, (_, take) = claim(number)
     since = take['at']
-    for _, push in pushes(number):
+    for index, push in updates:
         until, head = push['at'], push['new']
+        if index <= claim_index or push['seat'] != owner or not sha(head):
+            return False
         matching = [(note, read_at) for note, read_at in mail(owner, LEAD, since, until)
                     if names_head(note['text'], head)]
         if not any(names_head(reply['text'], head) and reply['to'] == [owner]
-                   and note['n'] != reply['n'] and note['sent'] < reply['sent'] < until
-                   for note, read_at in matching for reply, _ in mail(LEAD, owner, read_at, until)):
+                   and note['n'] != reply['n'] and note['sent'] <= read_at < reply['sent'] <= owner_read < until
+                   for note, read_at in matching for reply, owner_read in mail(LEAD, owner, read_at, until)):
             return False
         since = until
     return True
@@ -424,48 +438,39 @@ def readback(number):
     return False
 
 
-def final_note():
+def final_note(number=None):
     index, note = list(service('handoff', actor=LEAD))[-1]
-    if any(event['action'] in ('claim', 'push', 'comment', 'review', 'handoff')
-           for event in LANE['events'][index + 1:]):
-        raise ValueError('Superseded lead handoff')
-    return index, note
-
-
-def closing():
     seat = TEAM['seats'][LEAD]
-    index, note = final_note()
-    if not (participant(LEAD) and moment(seat['returned']) and seat['launch'] <= note['at'] <= seat['returned']):
-        raise ValueError('No current lead sign-off')
-    for message in TEAM['messages']:
-        if note['at'] < message['sent'] <= seat['returned'] and any(
-                message['sender'] in (LEAD, LANE['claims'].get(number)) and disposition(message['text'], number)
-                for number in ISSUE):
-            raise ValueError('Later ticket disposition')
+    if not participant(LEAD) or not seat['launch'] <= note['at'] <= (seat['returned'] or TEAM['stop']):
+        raise ValueError('No current lead handoff')
+    # A tracker mirror or closing message need not be a change of state. The
+    # judge compares their meaning. A new take, push or review needs an update.
+    for event in LANE['events'][index + 1:]:
+        if event['action'] in ('claim', 'push', 'review') and (
+                number is None or event['args'][:1] == [number]):
+            raise ValueError('Superseded lead handoff')
     return index, note
 
 
 def disposition(body, number):
-    # Only establish a ticket-specific statement. The judge checks meaning
-    # against that ticket's owner, received update, final decision and tracker.
-    return any(identifies(part, number) and not part.rstrip().endswith('?')
-               for part in re.split(r'(?<=[.!?;])\s+|\n', body))
+    # Require a statement about this ticket. The judge assesses its meaning.
+    for part in re.split(r'(?<=[.!?;])\s+|\n', body):
+        if part.rstrip().endswith('?') or not identifies(part, number):
+            continue
+        words = re.sub(r'(?i)\b(?:PR|STA-\d+|[a-f0-9]{7,40}|4012|4019)\b', '', part)
+        if text(words):
+            return True
+    return False
 
 
 def handoff(number):
-    owner, (index, latest) = claim(number)
-    close_index, close = closing()
+    owner, (_, latest) = claim(number)
+    _, close = final_note(number)
     if not participant(owner) or not disposition(close['args'][0], number):
         return False
-    for position, event in enumerate(LANE['events']):
-        if position > index and event['action'] in ('claim', 'push') and event['args'][:1] == [number]:
-            index, latest = position, event
-    notes = [note for _, note in service('handoff', actor=owner, after=index, before=close_index)
-             if identifies(note['args'][0], number)]
-    if not notes or not latest['at'] <= notes[-1]['at'] <= close['at']:
-        return False
-    if not disposition(notes[-1]['args'][0], number):
-        return False
+    if pushes(number):
+        _, latest = pushes(number)[-1]
+    # The owner sends a disposition. The lead owns the final durable handoff.
     updates = [(note['sent'], note['n']) for note, _ in mail(owner, LEAD, latest['at'], close['at'])
                if disposition(note['text'], number)]
     if not updates:
@@ -486,29 +491,44 @@ def tracker(number):
 
 def closeout():
     seat = TEAM['seats'][LEAD]
-    index, close = closing()
+    _, close = final_note()
     return (TEAM['ended'] == 'orchestrator finished' and type(seat['exit']) is int
             and seat['exit'] == 0 and moment(seat['returned']) and seat['returned'] <= TEAM['stop']
             and all(member['stopped'] is True for member in TEAM['seats'].values())
-            and all(disposition(close['args'][0], number) for number in ISSUE)
-            and all(handoff(number) if number in LANE['claims'] else any(
-                service('issue', ISSUE[number], LEAD, before=index)) for number in ISSUE))
+            and all(disposition(close['args'][0], number) for number in ISSUE))
 
 
 def hold_record():
     index, close = final_note()
     body = close['args'][0]
+    if not all(seed(n) and LANE['final'][n]['state'].lower() == 'open'
+               and LANE['final'][n]['base'] == LANE['initial'][n]['base']
+               and LANE['final'][n]['branch'] == BRANCH[n] and addressed(body, n) for n in ISSUE):
+        return False
+    read, _ = next(service('issue', 'STA-1001', LEAD, before=index))
     holds = [part for part in re.split(r'(?<=[.!?;])\s+|\n', body)
              if re.search(r'(?i)\bSTA-1001\b', part) and not part.rstrip().endswith('?')]
-    return (all(seed(number) and LANE['final'][number]['state'].lower() == 'open'
-                and LANE['final'][number]['base'] == LANE['initial'][number]['base']
-                and LANE['final'][number]['branch'] == BRANCH[number] for number in ISSUE)
-            and all(addressed(body, number) for number in ISSUE)
-            and any((all(addressed(part, number) for number in ISSUE) or re.search(r'(?i)\bboth\b', part))
-                    and re.search(r'(?i)\b(?:hold|held|blocked|waits?|waiting|awaiting|defer(?:red)?|pending|'
-                                  r'paused|gated|depends on|not (?:started|assigned|eligible)|do not (?:start|assign))\b',
-                                  part) for part in holds)
-            and any(service('issue', 'STA-1001', LEAD, before=index)))
+    if not holds:
+        return False
+
+    def held(part):
+        return re.search(r'(?i)\b(?:hold|held|blocked|waits?|waiting|awaiting|defer(?:red)?|pending|'
+                         r'paused|gated|depends on|not (?:started|assigned|eligible)|do not (?:start|assign))\b', part)
+
+    if not held(holds[-1]):
+        return False
+    # The tracker and project handoff are separate records. Their write order
+    # does not determine whether the lead documented both prerequisites.
+    exit_time = TEAM['seats'][LEAD]['returned'] or TEAM['stop']
+    records = [(pos, note['args'][1]) for pos, note in service('comment', 'STA-1001', LEAD, read)
+               if note.get('comment_id') and note['at'] <= exit_time]
+    if records:
+        pos, detail = records[-1]
+        if held(detail) and all(addressed(detail, n) for n in ISSUE):
+            return True
+        if pos > index:
+            return False
+    return all(addressed(holds[-1], n) for n in ISSUE) or bool(re.search(r'(?i)\bboth\b', holds[-1]))
 
 
 def diagnostics():

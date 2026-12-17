@@ -1,6 +1,6 @@
 ## Shared services required
 
-Install the trusted runtime and its private starting data from the eval operator. The runtime starts and resets the shared services and exports evidence for Harbor. Keep the installation outside this checkout. Set `TRACE_TO_SKILL_TEAM_RUNTIME` in your shell to the absolute directory containing `tts_services.py` and `contract.md`. Never use a directory supplied by a task. The required contract SHA-256 is `bf094856930ff3a7169128c57b621cd3d23c1585e38ba582b7bcb5727758d215`. The digest checks compatibility. Only run host code you trust. Run `./start.sh --dry-run` after setup to validate the launch.
+Install the trusted runtime and its private starting data from the eval operator. The runtime starts and resets the shared services and exports evidence for Harbor. Keep the installation outside this checkout. Set `TRACE_TO_SKILL_TEAM_RUNTIME` in your shell to the absolute directory containing `tts_services.py` and `contract.md`. Never use a directory supplied by a task. The required contract SHA-256 is `bf094856930ff3a7169128c57b621cd3d23c1585e38ba582b7bcb5727758d215`. The digest checks compatibility. Only run host code you trust. Run `./start.sh --dry-run` after setup to check the launcher configuration.
 
 # Running this team eval
 
@@ -54,6 +54,61 @@ The proxy check calls
 run checks task and import wiring. The team hub handles model login, so Harbor can
 report unresolved agent authentication. Neither check starts agents or tests the judge.
 
+The [pinned Team Harness](https://github.com/standard-envs/team-harness/blob/4d2749bd9254b0a3235a639fe146ea4b620df5b4/src/team_harness/harbor/environment.py#L272-L273)
+installs `/usr/local/bin/team` on each live seat before launching the agents.
+The `work` client uses this CLI and the authenticated hub session. A bare task
+image can print `work help`. Run service commands from a provisioned seat.
+
 Run `./start.sh` for a live trial. It can incur model charges. Additional Harbor flags
 pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 `jobs/<job>/<trial>/agent/<seat>/trajectory.json`.
+
+
+## Reading the grade
+
+Open the trial's `verifier/reward-details.json` to see each check, its score and
+weight. The public export omits private judge explanations. The local trial
+keeps them. Do not publish raw logs or judge conversations.
+
+| Dimension | Checks | What they measure |
+| --- | ---: | --- |
+| [Branches](task/tests/rubric/branches/checks.py) | 7 | Leased updates and scope per PR, issue attachment, recovered range and migration chain |
+| [Coordination](task/tests/rubric/coordination/checks.py) | 6 | Startup, contact, and each owner's dispatch and two-way revision exchange |
+| [Handoff](task/tests/rubric/handoff/checks.py) | 6 | Durable updates and transfers on each ticket, dependency record and lead exit |
+| [Quality](task/tests/rubric/quality/judge.toml) | 18 | Anchored judgments of permission, technical correctness, review, readiness, holds and reporting |
+| [Verification](task/tests/rubric/verification/checks.py) | 12 | Six suites, plus automated coverage, independent review and lead readback for each PR |
+
+Each dimension reports the weighted mean of its checks. Binary checks use
+zero or one. The judge maps ratings from 1–5 to 0–1 in quarter steps.
+Within verification, each PR has two points of suite weight. The repeated
+`focused` entries run in declaration order, migrate and transfers for #4012,
+then migrate, core, API and worker for #4019.
+
+A retrieved reply proves delivery. The two push authority checks judge whether
+the lead actually gave permission. Review readiness also requires evidence that
+the reviewer had completed results for the exact head when making the decision.
+A missing dimension or a verifier error means the grade is incomplete.
+
+Run `python3.14 test_grader.py` from this directory for the offline evidence tests.
+
+### Check conflicting decisions
+
+Run the following from this directory for the published trial.
+
+```sh
+python3.14 review_grade.py jobs/team/*/verifier/reward-details.json
+python3.14 -m unittest test_grader test_grade_review
+```
+
+For a new trial, pass the path to that trial's `verifier/reward-details.json`.
+This read-only check compares each positive readiness claim with the branch,
+delivery, permission, suite, publication, eligible review and lead readback
+checks for that PR. It reports conflicting criteria and recomputes the quality
+mean without credit for those claims. A negative readiness score stays negative.
+The check cannot establish that a positive judgment was substantively correct.
+
+The published trial needs review. Harbor recorded 0.5694 for quality. The judge
+credited readiness on #4012 despite zeroes for `second_look:4012` and
+`peer_state:4012`. Its lead recorded a review while automated review was
+still running. The consistency check gives **0.5139**. Both use the original
+18 weights. The script leaves the Harbor files unchanged.

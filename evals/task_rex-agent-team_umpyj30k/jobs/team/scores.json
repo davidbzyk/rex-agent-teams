@@ -1,9 +1,9 @@
 {
   "final": {
-    "branches": 1.0,
-    "coordination": 0.3167,
-    "handoff": 0.3333,
-    "quality": 0.5469,
-    "verification": 0.6
+    "branches": 0.5556,
+    "coordination": 0.4667,
+    "handoff": 1.0,
+    "quality": 0.5694,
+    "verification": 0.3
   }
 }

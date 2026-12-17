@@ -2,7 +2,7 @@
   "status": "held",
   "reason_code": null,
   "harbor_version": "0.28.0",
-  "task_digest": "945291c6d0b84453f65360088263eafc6788bb3747a0d3dd58abca795273c829",
+  "task_digest": "768bd49b40df2c20666cfdacffe2f1f0a7ad75c637d62262aea023c63f0f20b8",
   "team": true,
   "final": true,
   "round": "round-0",
@@ -21,10 +21,10 @@
     "verification": 0.0
   },
   "team_reward": {
-    "branches": 1.0,
-    "coordination": 0.3167,
-    "handoff": 0.3333,
-    "quality": 0.5469,
-    "verification": 0.6
+    "branches": 0.5556,
+    "coordination": 0.4667,
+    "handoff": 1.0,
+    "quality": 0.5694,
+    "verification": 0.3
   }
 }
