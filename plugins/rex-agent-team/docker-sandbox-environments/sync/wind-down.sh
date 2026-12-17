@@ -1,20 +1,20 @@
 # Sent over SSH by ./lane rm, including to lanes built before this script existed.
 set -euo pipefail
-# A refresh can overlap a disconnected SSH session. Reserve each seat under
-# its own lock before sending, since the connection can drop mid-delivery.
+# A refresh can overlap a disconnected SSH session. Hold the seat's lock
+# through delivery and record the outcome before writing to the SSH channel.
 send_request() {
-    local seat=$1 receipt rc=0
+    local seat=$1 receipt output rc=0
+    trap '' HUP
     receipt=$receipts/seat-$(jq -nr --arg seat "$seat" '$seat | @uri')
     exec 9>>"$receipt"
     flock 9
     [[ ! -s $receipt ]] || return 0
-    echo pending >&9
-    "$plugin/bin/team" --run "$run" send "$seat" "$message" --from minder --when-idle || rc=$?
+    output=$("$plugin/bin/team" --run "$run" send "$seat" "$message" --from minder --when-idle 2>&1) || rc=$?
     case $rc in
-        1|2) : >"$receipt"; echo "Could not deliver to $seat. Will retry." >&2 ;;
-        0) echo sent >&9 ;;
-        *) echo "Delivery to $seat uncertain. Waiting for acknowledgement." >&2 ;;
+        1|2|126|127) echo "Could not deliver to $seat. Will retry." >&2 ;;
+        *) echo "$rc" >&9 ;;  # includes 3 (unseen) and 4 (unlogged): never repeat an uncertain send
     esac
+    echo "$output"
 }
 main() {
     local request=$1 plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id receipts
@@ -45,10 +45,19 @@ SQL
     done <<<"$seats"
     if ((${#waiting[@]})); then
         echo "Waiting for: ${waiting[*]}"
-    else
-        echo "Every seat acknowledged shutdown."
+        "$plugin/bin/board" --run "$run" left || true
+        return 10
     fi
-    "$plugin/bin/board" --run "$run" left || return 10
-    ((${#waiting[@]} == 0)) || return 10
+    echo "Every seat acknowledged shutdown."
+    # Close under the board lock. A lost SSH reply may leave it already closed.
+    if [[ -f $run/ended ]]; then
+        "$plugin/bin/board" --run "$run" left && [[ -f $run/ended ]] || return 10
+    else
+        local person=user
+        if [[ -n ${AGENT_TEAM_HUMAN:-} ]]; then
+            person=$(PYTHONPATH="$plugin/scripts" "$plugin/scripts/with-python" -c 'import human; print(human.seat())')
+        fi
+        TEAM_SEAT="$person" "$plugin/bin/board" --run "$run" left --end || return 10
+    fi
 }
 main "$@" </dev/null

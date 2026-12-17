@@ -100,7 +100,12 @@ def manual(tmp, answers, **env):
                 fi ;;
             *) exit 2 ;;
         esac""",
-        "board": """[[ $3 == left ]] || exit 2; [[ -n $CLEAR ]] || { echo 'T67 taken'; exit 1; }""",
+        "board": """[[ $3 == left ]] || exit 2
+            [[ -n $CLEAR ]] || { echo 'T67 taken'; exit 1; }
+            if [[ $4 == --end ]]; then
+                [[ $TEAM_SEAT == user && ! -f "$2/ended" && ! $NEW_WORK ]] || exit 1
+                touch "$2/ended"
+            fi""",
     }.items():
         cmd = tmp / "plugin/bin" / name
         cmd.write_text("#!/bin/bash\n" + body)
@@ -112,7 +117,12 @@ def manual(tmp, answers, **env):
             while [[ $1 != bash ]]; do shift; done
             if [[ $DROP && ! -e "$HOME/dropped" ]]; then
                 touch "$HOME/dropped"
-                [[ $DROP != after ]] || "$@"
+                if [[ $DROP == presend ]]; then
+                    # Stop the remote sender just before the first team send can run.
+                    BASH_ENV="$HOME/interrupt" "$@"
+                elif [[ $DROP == after ]]; then
+                    "$@"
+                fi
                 exit 255
             fi
             exec "$@" ;;
@@ -124,9 +134,15 @@ def manual(tmp, answers, **env):
     })
 
 
-@pytest.mark.parametrize("drop", ["before", "after"])
+@pytest.mark.parametrize("drop", ["before", "presend", "after"])
 def test_manual_end_reconnects_without_missing_or_repeating_the_request(tmp_path, drop):
+    (tmp_path / "interrupt").write_text("""
+set -T
+trap 'if [[ $BASH_COMMAND == *"/bin/team"*" send "* ]]; then echo stopped >> "$HOME/stops"; exit 1; fi' DEBUG
+""")
     deleted, run = manual(tmp_path, "y\n\nq\n", DROP=drop)
+    if drop == "presend":
+        assert (tmp_path / "stops").exists()
     assert not deleted and "Waiting for: lead" in run.stdout
     assert sorted(line.split()[3] for line in (tmp_path / "sent").read_text().splitlines()) == ["lead", "worker"]
 
@@ -152,6 +168,16 @@ def test_manual_end_waits_for_real_replies_and_shows_unfinished_work(tmp_path):
     assert all('log "$TEAM_SEAT" shutdown-ready ' + checks[0].split()[-1] in line for line in sent)
 
 
+def test_manual_end_closes_board_even_if_ssh_loses_the_reply(tmp_path):
+    deleted, run = manual(tmp_path, "y\n\n", CLEAR="1", ALL_READY="1", DROP="after")
+    assert deleted and (tmp_path / "runs/this-run/ended").exists(), run.stderr
+
+
+def test_manual_end_refuses_work_started_during_the_final_check(tmp_path):
+    deleted, _ = manual(tmp_path, "y\nq\n", CLEAR="1", ALL_READY="1", NEW_WORK="1")
+    assert not deleted and not (tmp_path / "saved").exists()
+
+
 @pytest.mark.parametrize("answers,env,delete", [
     ("y\nnow\n", {}, True), ("y\n", {"CLEAR": "1", "ALL_READY": "1"}, True),
     ("y\n", {"CLEAR": "1"}, False), ("y\n", {"ALL_READY": "1"}, False),
@@ -160,6 +186,7 @@ def test_manual_end_waits_for_real_replies_and_shows_unfinished_work(tmp_path):
 def test_manual_end_needs_clear_board_and_every_seat_or_explicit_now(tmp_path, answers, env, delete):
     deleted, run = manual(tmp_path, answers, **env)
     assert bool(deleted) == delete, run.stderr
+    assert (tmp_path / "runs/this-run/ended").exists() == bool(env.get("ALL_READY") and env.get("CLEAR"))
     if delete:
         assert next((tmp_path / "saved/x").glob("*/run.json")).is_file()
     else:
