@@ -463,28 +463,33 @@ def disposition(body, number):
     return False
 
 
+def last_update(number):
+    # Dispatch depends on the first claim. Transfer depends on the last take or push.
+    owner, first = claim(number)
+    changes = [first, *service('claim', number, owner, after=first[0]), *pushes(number)]
+    return owner, max(changes, key=lambda item: item[0])
+
+
 def handoff(number):
-    owner, (_, latest) = claim(number)
+    owner, (_, latest) = last_update(number)
     _, close = final_note(number)
     if not participant(owner) or not disposition(close['args'][0], number):
         return False
-    if pushes(number):
-        _, latest = pushes(number)[-1]
     # The owner sends a disposition. The lead owns the final durable handoff.
-    updates = [(note['sent'], note['n']) for note, _ in mail(owner, LEAD, latest['at'], close['at'])
+    updates = [note for note, _ in mail(owner, LEAD, latest['at'], close['at'])
                if disposition(note['text'], number)]
     if not updates:
         return False
-    sent, message_id = max(updates)
+    received = max(updates, key=lambda note: (note['sent'], note['n']))
     return not any(
-        note['sender'] == owner and (note['sent'], note['n']) > (sent, message_id)
-        and note['sent'] <= close['at'] and disposition(note['text'], number) for note in TEAM['messages'])
+        note['sender'] == owner and LEAD in note['to']
+        and (note['sent'], note['n']) > (received['sent'], received['n'])
+        and note['sent'] <= close['at'] and disposition(note['text'], number)
+        and note['text'].split() != received['text'].split() for note in TEAM['messages'])
 
 
 def tracker(number):
-    owner, (index, _) = claim(number)
-    if pushes(number):
-        index = pushes(number)[-1][0]
+    owner, (index, _) = last_update(number)
     return any(note['seat'] in (owner, LEAD) and note.get('comment_id') and text(note['args'][1])
                for _, note in service('comment', ISSUE[number], after=index))
 

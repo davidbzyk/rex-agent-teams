@@ -36,6 +36,27 @@ or variable expansion are evaluated. Keep this file and raw job logs private.
   verifier. Only supply credentials you intend to share with the task's verifier.
   Use `--allow-verifier-host` for a custom provider host if required.
 
+### Claude access
+
+The team hub uses one upstream for the whole roster. The simulated code review
+uses that upstream too. Keep the mixed-provider proxy configured even when
+you change the judge. If the Claude subscription is exhausted, configure an
+Anthropic API key **on the proxy** for the roster's Claude models and the
+review model. A standalone Anthropic endpoint cannot serve the other seats.
+
+For `REWARDKIT_JUDGE=claude-code`, choose one login in the private `.env`.
+
+| Judge access | Setting |
+| --- | --- |
+| Same proxy as the seats | Leave the Claude judge credentials and endpoint unset |
+| Direct API billing | `JUDGE_ENV_ANTHROPIC_API_KEY` |
+| Claude Code login | `JUDGE_ENV_CLAUDE_CODE_OAUTH_TOKEN` |
+
+The CLI runs inside the verifier and cannot use a desktop login by itself.
+An explicit judge endpoint or credential replaces the entire default proxy
+route for that judge. For a separate proxy supply both its endpoint and token.
+Use a model available through the chosen route.
+
 ```sh
 ./start.sh --setup
 ./start.sh --check
@@ -89,7 +110,14 @@ the lead actually gave permission. Review readiness also requires evidence that
 the reviewer had completed results for the exact head when making the decision.
 A missing dimension or a verifier error means the grade is incomplete.
 
-Run `python3.14 test_grader.py` from this directory for the offline evidence tests.
+After every accepted take or push, an owner must send a fresh update to the
+lead and the owner or lead must update the tracker. An unread identical
+repeat leaves a received handoff valid. A changed status needs a new receipt.
+The solo reference skips recovery only on the bare control image. A failed
+live connection is an error.
+
+The checked-in `gate.json` and `jobs/` describe the original trial before
+these changes. Keep them together when comparing against new runs.
 
 ### Check conflicting decisions
 
@@ -97,7 +125,7 @@ Run the following from this directory for the published trial.
 
 ```sh
 python3.14 review_grade.py jobs/team/*/verifier/reward-details.json
-python3.14 -m unittest test_grader test_grade_review
+python3.14 -m unittest test_grader test_grade_review test_routes
 ```
 
 For a new trial, pass the path to that trial's `verifier/reward-details.json`.

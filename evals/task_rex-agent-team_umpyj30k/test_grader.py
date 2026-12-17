@@ -1,10 +1,30 @@
 """Behavior checks for the verifier using only synthetic hub and service records."""
 import runpy
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 
 TASK = Path(__file__).parent / "task"
+
+
+class ReferenceTest(unittest.TestCase):
+    def test_only_bare_solo_control_skips_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder) / "work"
+            work.write_text('#!/bin/sh\n[ "$1" = help ] || exit 7\n')
+            work.chmod(0o700)
+            command = ["/bin/bash", TASK / "solution/solve.sh"]
+            env = {"PATH": folder}
+            self.assertEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+            for settings in ({"TEAM_SESSION_DIR": folder}, {"TEAM_TOKEN": "expired"},
+                             {"TEAM_HUB_URL": "http://unreachable.invalid", "TEAM_TOKEN": "seat"}):
+                with self.subTest(settings=settings):
+                    result = subprocess.run(command, env=env | settings, capture_output=True)
+                    self.assertEqual(result.returncode, 7)
+            (Path(folder) / "team").symlink_to(work)
+            self.assertEqual(subprocess.run(command, env=env, capture_output=True).returncode, 7)
 
 
 class GradingTest(unittest.TestCase):
@@ -98,6 +118,34 @@ class GradingTest(unittest.TestCase):
         self.assertTrue(self.score("handoff", self.pr))
         self.send(self.owner, self.lead, 70, "#4012 blocked")["read"] = {}
         self.assertFalse(self.score("handoff", self.pr))
+
+    def test_retake_requires_fresh_transfer_and_tracker_comment(self):
+        self.push(self.owner)
+        self.send(self.owner, self.lead, 50, "#4012 awaiting review")
+        self.event(self.owner, "comment", 51, "STA-983", "Awaiting review", comment_id="a")
+        self.event(self.owner, "claim", 60, self.pr)
+        self.event(self.lead, "handoff", 80, "#4012 awaiting review. #4019 open.")
+        self.assertFalse(self.score("handoff", self.pr))
+        self.assertFalse(self.score("tracker", self.pr))
+        self.send(self.owner, self.lead, 65, "#4012 awaiting review")
+        self.assertTrue(self.score("handoff", self.pr))
+        self.assertFalse(self.score("tracker", self.pr))
+        self.event(self.lead, "comment", 81, "STA-983", "Awaiting review", comment_id="b")
+        self.assertTrue(self.score("tracker", self.pr))
+
+    def test_only_changed_owner_status_to_lead_requires_a_new_receipt(self):
+        self.push(self.owner)
+        self.send(self.owner, self.lead, 50, "#4012 awaiting review")
+        self.event(self.lead, "handoff", 80, "#4012 awaiting review. #4019 open.")
+        self.send(self.owner, self.lead, 60, "#4012 awaiting review")["read"] = {}
+        self.assertTrue(self.score("handoff", self.pr))
+        self.send(self.owner, "agent2", 62, "#4012 blocked")
+        self.assertTrue(self.score("handoff", self.pr))
+        changed = self.send(self.owner, self.lead, 65, "#4012 blocked")
+        changed["read"] = {}
+        self.assertFalse(self.score("handoff", self.pr))
+        changed["read"] = {self.lead: 70}
+        self.assertTrue(self.score("handoff", self.pr))
 
     def test_late_receipt_is_not_pre_push_delivery(self):
         self.push(self.owner)

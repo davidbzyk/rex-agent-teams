@@ -268,16 +268,18 @@ With no arguments, run a live trial. See SETUP.md for configuration.""")
     cmd = [*harbor, "run", "-p", str(HERE / "task"), "-o", str(jobs),
            "-e", module + ":TeamEnvironment", "-a", module + ":TeamAgent"]
     env = harbor_env(judge)
-    route = {}
-    if url and key and judge in JUDGE_ROUTES:
-        # Preserve references in job configs. Harbor resolves them inside the verifier.
-        route.update(JUDGE_ROUTES[judge])
-        cmd.extend(["--allow-verifier-host", endpoint.hostname])
     # Explicit runner settings support custom judges without inheriting other logins.
+    route = {}
     for name, value in os.environ.items():
         if re.fullmatch(r"JUDGE_ENV_[A-Za-z_][A-Za-z0-9_]*", name):
             env[name] = value
             route[name.removeprefix("JUDGE_ENV_")] = "${" + name + "}"
+    # Endpoint and login travel together. Never mix an explicit judge setting
+    # with the team proxy token or send a direct login to the proxy.
+    proxy = JUDGE_ROUTES.get(judge)
+    if url and key and proxy and route.keys().isdisjoint(proxy):
+        route.update(proxy)
+        cmd.extend(["--allow-verifier-host", endpoint.hostname])
     for name, value in route.items():
         cmd.extend(["--ve", f"{name}={value}"])
     os.execve(cmd[0], [*cmd, *args], env)
