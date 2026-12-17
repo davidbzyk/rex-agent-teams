@@ -2378,6 +2378,13 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
     (tree / "tracked").write_text("edited\n")
     (tree / "new file").write_text("unsaved")
     (repo / "other").write_text("keep")
+    nested = repo / "other checkout"
+    git("init", "-q", nested, env=env)
+    (nested / ".gitignore").write_text(".env\n")
+    git("-C", nested, "add", ".gitignore", env=env)
+    git("-C", nested, "commit", "-qm", "local only", env=env)
+    (nested / ".env").write_text("ignored")
+    (nested / "unfinished").write_text("keep")
     (tmp_path / LOG).parent.mkdir(parents=True)
     (tmp_path / LOG).write_text("trace")
     shm = tmp_path / "shm"
@@ -2389,9 +2396,12 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
     with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as saved:
         base = "lane-saved/unpushed/r/workspace/r"
         assert b"+edited" in saved.extractfile(base + "/.worktrees/fix.patch").read()
-        for name, expected in [(base, "other"), (base + "/.worktrees/fix", "new file")]:
+        child = "lane-saved/unpushed/r/nested/workspace/r/other checkout"
+        for name, expected in [(base, "other"), (base + "/.worktrees/fix", "new file"),
+                               (child + "/workspace/r/other checkout", "unfinished")]:
             with tarfile.open(fileobj=saved.extractfile(name + ".new-files.tar")) as added:
                 assert added.getnames() == [expected]
+        assert saved.extractfile(child + "/commits.bundle").read().startswith(b"# v")
         # On the Mac bsdtar reads only the last -T. Check the trace in the VM manifest.
         assert hashlib.sha256(b"trace").hexdigest().encode() in saved.extractfile("lane-saved/files.sha256").read()
         assert saved.extractfile("lane-saved/unpushed/r/commits.bundle").read().startswith(b"# v")

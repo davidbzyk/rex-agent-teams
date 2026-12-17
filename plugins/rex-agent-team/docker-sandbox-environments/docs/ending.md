@@ -51,7 +51,7 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 
 The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` table says which session logs are whose: `agents` lists each seat's CLI sessions, oldest first, as `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, so `select name, agents from lane` matches every log to its seat. Once a run is all in its folder (and its logs converted, with `LANE_CONVERT`), the save adds a row to the `saved` table (`vm`, `lane`, `folder`, `saved_at`), whose trigger notifies channel `run_saved`: trace-to-skill listens there to refine from the run, and reads the table to catch up on runs saved while it was off. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
 
-Registered worktrees are saved individually. A worktree nested inside another is skipped in the parent’s untracked-file archive, so its ignored build files stay out.
+Each registered worktree is saved once. The parent’s untracked-file archive skips nested checkouts, including their Git metadata and ignored files. An independent checkout listed by Git as an untracked directory gets its own save under `lane-saved/unpushed/<repo>/nested/<checkout path from home>/`. To restore it, use that folder as `U` in the instructions below.
 
 Work inside a git submodule stops the save: the lane stays up until you push that work yourself.
 

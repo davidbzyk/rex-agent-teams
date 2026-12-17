@@ -81,9 +81,12 @@ for item in panes session; do
     [[ ! -e $keep/$item ]] || cp -R "$keep/$item" "$stage/lane-saved/"
 done
 keep=$stage/lane-saved
-for repo in ~/workspace/*/; do
-    [[ -d $repo/.git ]] || continue
-    out=$keep/unpushed/$(basename "$repo")
+save_repo() (  # <checkout> <destination>: one bundle and a pass over all its worktrees
+    repo=$1 out=$2
+    # A linked checkout may turn up again as an untracked directory inside another tree.
+    key=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir | sha256sum)
+    [[ ! -e $stage/seen-${key%% *} ]] || return 0
+    touch "$stage/seen-${key%% *}"
     mkdir -p "$out"
     # A bundle takes only the newest stash unless each has a name, which a full disk cannot give it.
     git -C "$repo" stash list --format=%H | while read -r c; do
@@ -95,8 +98,9 @@ for repo in ~/workspace/*/; do
     ours=(--exclude='refs/remotes/*' --all ${main:+--not "$main"})
     new=$(git -C "$repo" rev-list -n 1 "${ours[@]}")
     [[ -z $new ]] || git -C "$repo" bundle create -q "$out/commits.bundle" "${ours[@]}"
-    git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' > "$stage/trees"
-    while IFS= read -r tree; do
+    git -C "$repo" worktree list --porcelain -z | while IFS= read -r -d '' field; do
+        [[ $field == "worktree "* ]] || continue
+        tree=${field#worktree }
         [[ -d $tree ]] || continue
         # Work inside a submodule is not saved, so a lane that has any is kept.
         new=$(git -C "$tree" submodule foreach -q --recursive 'git status --porcelain && git rev-list -n 1 --all --not --remotes')
@@ -107,13 +111,20 @@ for repo in ~/workspace/*/; do
         mkdir -p "$(dirname "$name")"
         base=$(git -C "$tree" rev-parse -q --verify HEAD || git hash-object -t tree /dev/null)  # or it has no commits yet
         git -C "$tree" diff --binary "$base" > "$name.patch"
-        # Git lists a nested checkout as one untracked directory. Save a registered one in
-        # its own pass below, without recursively copying its build outputs and ignored files.
+        # Git emits a nested checkout as one directory. Never let tar walk it, which
+        # would include its .git and ignored files. Save independent repositories separately.
         git -C "$tree" ls-files -oz --exclude-standard | while IFS= read -r -d '' file; do
-            if [[ $file == */ ]] && grep -Fxq -- "$tree/${file%/}" "$stage/trees"; then continue; fi
-            printf '%s\0' "$file"
-        done | tar -C "$tree" --null -T - -cf "$name.new-files.tar"
-    done < "$stage/trees"
+            if [[ $file == */ ]]; then
+                save_repo "$tree/${file%/}" "$out/nested/${tree#"$HOME/"}/${file%/}" </dev/null >&2
+            else
+                printf '%s\0' "$file"
+            fi
+        done | tar -C "$tree" --no-recursion --null -T - -cf "$name.new-files.tar"
+    done
+)
+for repo in ~/workspace/*/; do
+    [[ -d $repo/.git ]] || continue
+    save_repo "$repo" "$keep/unpushed/$(basename "$repo")"
 done
 
 # Where the repo started and ended (lane-commits), for run.json: an end lane-done did not take is read now.
