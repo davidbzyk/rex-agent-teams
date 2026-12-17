@@ -3,8 +3,9 @@
 
   pr_queue.py --run RUN_DIR [--repo OWNER/NAME] [--once]
 
-Every minute it reads the repo's open PRs from GitHub in one query. The repo is --repo, else $TEAM_REPO
-(OWNER/NAME), else the repo the run was started in. No model runs, and nothing is decided by one:
+Every minute, and at once when a board change on a PR or the run's start nudges it (wake.py), it reads the
+repo's open PRs from GitHub in one query. The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo
+the run was started in. No model runs, and nothing is decided by one:
 
   1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
@@ -17,8 +18,12 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
   2. The ping: each PR's newest `clear` row the orchestrator has not been told, of a PR on one of the
      run's tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
      `pinged` row with the same key is written once the message has gone. One that does not go is
-     sent at the next minute. A PR on no ticket of the run is on the board page only, and one whose
-     ticket waits on the user is told once per head.
+     sent at the next read. A PR on no ticket of the run is on the board page only, and one whose
+     ticket waits on the user is told once per head, in an earlier run of a carried board too. A row
+     whose PR has closed, or has a newer head, is a state already past and is not told. Nothing is sent
+     (a red default branch included) until anyone but the run's own scripts has written to this run
+     (board.orchestrator_started: the orchestrator's first message from its person, a seat's or the
+     person's event, a comment); the rows are written to the board page all the same.
 
 A read GitHub refuses is asked again at the next minute. One per run; each launcher starts it, and it
 ends when the run's workspace is another run's.
@@ -31,7 +36,6 @@ import fcntl
 import os
 import re
 import sys
-import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -41,6 +45,7 @@ import board
 import minder
 import pg
 import team
+import wake
 
 EVERY = 60  # seconds between reads
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
@@ -158,8 +163,9 @@ def ours(run: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 
 def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
     """Step 1: write a row for each PR GitHub is done with, unless its last row says the same."""
-    mine = ours(run)[1]
-    minder.trunk(run, os.environ["GH_REPO"], ref, mine)
+    every, mine = ours(run)
+    if board.orchestrator_started(run, every):  # a red trunk is told once the run has started
+        minder.trunk(run, os.environ["GH_REPO"], ref, mine)
     here = os.environ["GH_REPO"].lower()  # PR numbers repeat across repos, and a run can move
     last = {e["pr"]: e for e in mine if e["op"] == "clear" and e.get("repo") == here}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched
@@ -193,13 +199,19 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
     of the run's tickets. Any other PR is on the board page only: it is not the run's work. Its row is read
     again each minute, so it is told once a ticket names that PR."""
     every, mine = ours(run)
-    told = {e.get("key") for e in mine if e["op"] == "pinged"}
+    if not board.orchestrator_started(run, every):  # its rows wait until the run has started
+        return
+    told = {e.get("key") for e in every if e["op"] == "pinged"}  # a key is one row's, in whichever run it was told
     tickets = board.fold(every).values()
     here = os.environ["GH_REPO"].lower()  # a row of another repo waits until that repo is watched again
     rows = [e for e in mine if e["op"] == "clear" and e.get("repo") == here]
-    heads = {(e["pr"], e["head"]) for e in rows if e.get("key") in told}  # each PR and head it was told of
+    # each PR and head it was told of, in an earlier run of a carried board too: a parked PR is not told again there
+    heads = {(e["pr"], e["head"]) for e in every if e["op"] == "clear" and e.get("repo") == here and e.get("key") in told}
     latest = {e["pr"]: e for e in rows}  # an older row untold is a state already past: only the newest is news
     for e in [e for e in latest.values() if e.get("key") not in told]:
+        now = next((p for p in prs if p["number"] == e["pr"]), None)
+        if not now or now["headRefOid"] != e["head"]:  # closed or merged, or pushed since: its row is a state already past
+            continue
         t = ticket(run, tickets, e["pr"])
         if not t:
             continue
@@ -214,8 +226,7 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
             on = "waiting on the user" if t["state"] == "waiting" else "blocked"
             whose += f", {on}: {' '.join(why.split())}"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
-        now = next((p for p in prs if p["number"] == e["pr"]), None)
-        said = [minder.words(i, None) for i in e.get("open") or [] if now and i in now["open"]]
+        said = [minder.words(i, None) for i in e.get("open") or [] if i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
         if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
@@ -240,19 +251,24 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             print(f"{run.name}: its PR queue is already watched")
             return 0
-        while run.is_dir():
-            try:
-                if board.live_reading(run)[1]:
+        rfd, wfd = wake.open_fifo(run, "pr_queue")
+        try:
+            while run.is_dir():
+                wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
+                try:
+                    if board.live_reading(run)[1]:
+                        break
+                    os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
+                    ref, prs = queue()
+                    record(run, ref, prs)
+                    ping(run, prs)
+                except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
+                    minder.complain(f"pr_queue: {e}")
+                if args.once:
                     break
-                os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
-                ref, prs = queue()
-                record(run, ref, prs)
-                ping(run, prs)
-            except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
-                minder.complain(f"pr_queue: {e}")
-            if args.once:
-                break
-            time.sleep(EVERY)
+                wake.wait(rfd, EVERY)  # a board change on a PR or the run's start wakes it at once
+        finally:
+            wake.close_fifo(rfd, wfd)
     return 0
 
 

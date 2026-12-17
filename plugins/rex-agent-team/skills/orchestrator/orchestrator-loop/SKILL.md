@@ -179,7 +179,9 @@ Record each round as it ends (the `report-cards` skill). A seat says a PR is rea
 `board ready <pr>`'s output pasted in; refuse one without it.
 
 **The PR queue tells you when GitHub is done.** `hooks/pr_queue.py`, started with the run, reads the repo's
-open PRs (`$TEAM_REPO`, else the run's repo) once a minute. Each PR of the repo's own people (owner,
+open PRs (`$TEAM_REPO`, else the run's repo) once a minute, and at once when a seat attaches or moves a PR
+or you start the run. It sends nothing until the run has heard from you or a seat (your first message from
+the user does it), and then sends the rows it held; a row whose PR has closed or been pushed since is not sent. Each PR of the repo's own people (owner,
 member or collaborator) whose head GitHub has finished with (every check done and every review bot
 reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
