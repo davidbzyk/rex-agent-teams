@@ -89,7 +89,8 @@ def manual(tmp, answers, **env):
     run_dir.mkdir(parents=True)
     (run_dir / "lineup.json").write_text("{}")
     (run_dir / "store.json").write_text(json.dumps({"run": "this-run", "store": "fake", "team": "x"}))
-    (tmp / "plugin/bin").mkdir(parents=True)
+    plugin = tmp / "custom plugin"
+    (plugin / "bin").mkdir(parents=True)
     for name, body in {
         "team": """case "$3" in
             roster) echo '[{"tab":"lead"},{"tab":"worker"}]' ;;
@@ -107,7 +108,7 @@ def manual(tmp, answers, **env):
                 touch "$2/ended"
             fi""",
     }.items():
-        cmd = tmp / "plugin/bin" / name
+        cmd = plugin / "bin" / name
         cmd.write_text("#!/bin/bash\n" + body)
         cmd.chmod(0o755)
     ssh = """case "$*" in
@@ -130,7 +131,7 @@ def manual(tmp, answers, **env):
     esac
     cat >/dev/null"""
     return end(tmp, copy_of(GOOD), answers=answers, ssh=ssh, flock="", lane_env={
-        "TEAM_RUNS_ROOT": str(tmp / "runs"), "LANE_PLUGIN": str(tmp / "plugin"), **env,
+        "TEAM_RUNS_ROOT": str(tmp / "runs"), "LANE_PLUGIN": str(plugin), **env,
     })
 
 
@@ -165,7 +166,12 @@ def test_manual_end_waits_for_real_replies_and_shows_unfinished_work(tmp_path):
     assert "Waiting for: lead worker" not in run.stdout
     checks = (tmp_path / "checks").read_text().splitlines()
     assert len(checks) == 2 and checks[0].split()[-1] == checks[1].split()[-1]
-    assert all('log "$TEAM_SEAT" shutdown-ready ' + checks[0].split()[-1] in line for line in sent)
+    for line in sent:
+        command = line.split("When safe to stop, run: ")[1].split(" --from minder")[0]
+        assert shlex.split(command) == [
+            str(tmp_path / "custom plugin/bin/team"), "log", "$TEAM_SEAT", "shutdown-ready", checks[0].split()[-1],
+        ]
+        assert '"$TEAM_SEAT"' in command
 
 
 def test_manual_end_closes_board_even_if_ssh_loses_the_reply(tmp_path):

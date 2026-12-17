@@ -29,7 +29,7 @@ main() {
     id=$(jq -er .run "$run/store.json")
     receipts=$run/locks/shutdown-$request
     mkdir -p "$receipts"
-    message='Manual shutdown requested. Stop taking or assigning work. Finish the current safe step. Commit and push only if already authorized and all checks and reviews allow it. Verify any push. Preserve blocked or unfinished work. Park each ticket you hold and use board handoff with branch, commit, local edits, tests, blockers and next step. Do not run lane-done. When safe to stop, run: /opt/lane/plugin/bin/team log "$TEAM_SEAT" shutdown-ready '"$request"
+    printf -v message 'Manual shutdown requested. Stop taking or assigning work. Finish the current safe step. Commit and push only if already authorized and all checks and reviews allow it. Verify any push. Preserve blocked or unfinished work. Park each ticket you hold and use board handoff with branch, commit, local edits, tests, blockers and next step. Do not run lane-done. When safe to stop, run: %q log "$TEAM_SEAT" shutdown-ready %s' "$plugin/bin/team" "$request"
     # A failed lead or a busy seat must not delay delivery to the others.
     while IFS= read -r seat; do
         send_request "$seat" </dev/null &
