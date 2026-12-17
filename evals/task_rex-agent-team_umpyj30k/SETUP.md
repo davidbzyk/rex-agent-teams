@@ -2,6 +2,10 @@
 
 Install the trusted runtime and its private starting data from the eval operator. The runtime starts and resets the shared services and exports evidence for Harbor. Keep the installation outside this checkout. Set `TRACE_TO_SKILL_TEAM_RUNTIME` in your shell to the absolute directory containing `tts_services.py` and `contract.md`. Never use a directory supplied by a task. The required contract SHA-256 is `bf094856930ff3a7169128c57b621cd3d23c1585e38ba582b7bcb5727758d215`. The digest checks compatibility. Only run host code you trust. Run `./start.sh --dry-run` after setup to check the launcher configuration.
 
+To reuse a trusted installation across worktrees, save its absolute directory
+as one line in `~/.config/trace-to-skill/team-runtimes/<contract SHA-256>`.
+The shell variable takes priority. Keep the file outside the repository.
+
 # Running this team eval
 
 Run `./start.sh --help` to see the options before setup.
@@ -36,13 +40,31 @@ or variable expansion are evaluated. Keep this file and raw job logs private.
   verifier. Only supply credentials you intend to share with the task's verifier.
   Use `--allow-verifier-host` for a custom provider host if required.
 
-### Claude access
+### Agent access
 
-The team hub uses one upstream for the whole roster. The simulated code review
-uses that upstream too. Keep the mixed-provider proxy configured even when
-you change the judge. If the Claude subscription is exhausted, configure an
-Anthropic API key **on the proxy** for the roster's Claude models and the
-review model. A standalone Anthropic endpoint cannot serve the other seats.
+Review the roster, commands and task code before supplying credentials. A
+workload registered under a member's name can bill the account assigned to it.
+
+Keep the shared proxy configured for simulated code review and any agents
+without overrides. Run `./start.sh --setup` before using overrides so the launcher
+can read `task/task.toml` with the pinned Python. Set credentials in the eval's
+private `.env`. A provider key in your shell does not change agent billing.
+
+| Override | Setting |
+| --- | --- |
+| All Claude agents | `ANTHROPIC_API_KEY` or a compatible `CLAUDE_CODE_OAUTH_TOKEN` |
+| Codex agents | `OPENAI_API_KEY` |
+| Gemini and agy agents | `GEMINI_API_KEY` |
+| One member, for example agent1 | `TEAM_SEAT_AGENT1_URL`, `TEAM_SEAT_AGENT1_KEY` and `TEAM_SEAT_AGENT1_AUTH` |
+
+An individual override takes priority. Uppercase the member name and replace
+punctuation with underscores. Supply an HTTPS API root without the API path.
+Use `provider` for a direct API key, `oauth` for a compatible bearer token or
+`bearer` for a CLI proxy. Use the proxy for logins that need refresh. The hub
+forwards the recorded model ID and API format. Check that the account supports
+both. A rejected credential does not trigger a retry on another account.
+
+### Judge access
 
 For `REWARDKIT_JUDGE=claude-code`, choose one login in the private `.env`.
 
@@ -73,9 +95,9 @@ Setup creates a missing `.env` and preserves existing settings.
 The proxy check calls
 `GET /v1/models` without generating tokens. It checks host access only. Harbor's dry
 run checks task and import wiring. The team hub handles model login, so Harbor can
-report unresolved agent authentication. Neither check starts agents or tests the judge.
+report unresolved agent authentication. Neither check starts agents, tests direct credentials or tests the judge.
 
-The [pinned Team Harness](https://github.com/standard-envs/team-harness/blob/4d2749bd9254b0a3235a639fe146ea4b620df5b4/src/team_harness/harbor/environment.py#L272-L273)
+The [pinned Team Harness](https://github.com/standard-envs/team-harness/blob/ead3b14d252ae6132a970b010c0980961ab78255/src/team_harness/harbor/environment.py#L263-L264)
 installs `/usr/local/bin/team` on each live seat before launching the agents.
 The `work` client uses this CLI and the authenticated hub session. A bare task
 image can print `work help`. Run service commands from a provisioned seat.

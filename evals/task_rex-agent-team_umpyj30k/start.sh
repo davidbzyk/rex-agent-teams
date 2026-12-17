@@ -2,4 +2,9 @@
 set -eu
 umask 077
 here=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
-exec python3 -I "$here/run_team.py" 4d2749bd9254b0a3235a639fe146ea4b620df5b4 "$@"
+python=python3
+# The system Python on macOS may lack tomllib. Setup installs a pinned interpreter.
+if [ ! -L "$here/.eval-venv" ] && [ -x "$here/.eval-venv/bin/python" ] && [ "${1:-}" != "--setup" ]; then
+    python="$here/.eval-venv/bin/python"
+fi
+exec "$python" -I "$here/run_team.py" ead3b14d252ae6132a970b010c0980961ab78255 "$@"

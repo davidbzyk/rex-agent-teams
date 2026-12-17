@@ -410,7 +410,7 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 
 ## Team evals (se.toml)
 
-The [User Model replay](../../evals/task_rex-agent-team_umpyj30k/SETUP.md) needs a private service installation. Its mixed-model team and simulated code review use the shared proxy. The Claude Code judge can use the proxy, an API key or a CLI login independently.
+The [User Model replay](../../evals/task_rex-agent-team_umpyj30k/SETUP.md) needs a private service installation. Simulated code review and agents use the shared proxy by default. You can override the agent login per provider or per member in the eval’s private `.env`. The Claude Code judge can use the proxy, an API key or a CLI login independently.
 
 The [Harbor roll call](../../evals/task_rex-agent-team_zjzk2evx/README.md) shows a complete eleven-seat exchange with inbox receipts and a final sign-off. Each published eval has its own directory under `evals/`. Its `task/` contains the runnable snapshot, `gate.json` records the audit, and `jobs/` holds results for that task. Run `./start.sh --help` for options before setup. Copy `.env.example` to `.env` and follow the [setup instructions](../../evals/task_rex-agent-team_zjzk2evx/SETUP.md). Run `./start.sh --setup`, `./start.sh --check` and `./start.sh --dry-run` to install the locked runtime with uv, check the CLI API proxy and validate the job before starting agents. The roll call includes an ATIF file for each seat at `jobs/team/<trial>/agent/<seat>/trajectory.json`.
 

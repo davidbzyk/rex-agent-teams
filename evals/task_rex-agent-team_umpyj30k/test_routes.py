@@ -1,5 +1,8 @@
 """Exercise the launcher up to Harbor's exec boundary with disposable credentials."""
+import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -17,6 +20,11 @@ class RoutesTest(unittest.TestCase):
             patch.dict(os.environ, {"ANTHROPIC_API_KEY": "ambient"}, clear=True),
             patch("os.execve") as execute,
         ):
+            (Path(folder) / "task").mkdir()
+            (Path(folder) / "task/task.toml").write_text(
+                '[[metadata.team.members]]\nname = "lead"\ncli = "claude"\n'
+                '[[metadata.team.members]]\nname = "helper-1"\ncli = "codex"\n'
+            )
             (Path(folder) / ".env").write_text(
                 "LANE_PROXY=https://proxy.invalid\nLANE_PROXY_KEY=seat-secret\n"
                 "REWARDKIT_JUDGE=claude-code\n" + settings
@@ -46,3 +54,57 @@ class RoutesTest(unittest.TestCase):
     def test_custom_judge_url_never_inherits_the_seat_token(self):
         route, _ = self.launch("JUDGE_ENV_ANTHROPIC_BASE_URL=https://judge.invalid\n")
         self.assertFalse(route.get("ANTHROPIC_AUTH_TOKEN"))
+
+    def test_claude_key_only_overrides_the_claude_seat(self):
+        route, env = self.launch("ANTHROPIC_API_KEY=direct-secret\n")
+        self.assertEqual(json.loads(env["TEAM_MODEL_ROUTES"]), {
+            "lead": {"base": "https://api.anthropic.com", "key": "direct-secret", "auth": "provider"},
+        })
+        self.assertEqual(route["ANTHROPIC_AUTH_TOKEN"], "${TEAM_MODEL_UPSTREAM_KEY}")
+
+    def test_individual_override_keeps_login_and_endpoint_together(self):
+        _, env = self.launch("TEAM_SEAT_HELPER_1_URL=https://gateway.invalid\n"
+                             "TEAM_SEAT_HELPER_1_KEY=other-secret\nTEAM_SEAT_HELPER_1_AUTH=oauth\n")
+        self.assertEqual(json.loads(env["TEAM_MODEL_ROUTES"]), {
+            "helper-1": {"base": "https://gateway.invalid", "key": "other-secret", "auth": "oauth"},
+        })
+
+    def test_ambiguous_login_stops_before_spending(self):
+        with self.assertRaisesRegex(SystemExit, "Choose just one"):
+            self.launch("ANTHROPIC_API_KEY=direct-secret\nCLAUDE_CODE_OAUTH_TOKEN=login-secret\n")
+
+    def test_service_directory_prefers_explicit_host_over_saved_location(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"HOME": folder}, clear=True):
+            locations = Path(folder) / ".config/trace-to-skill/team-runtimes"
+            locations.mkdir(parents=True)
+            (locations / "contract").write_text("/opt/saved service\n")
+            self.assertEqual(run_team.service_directory("contract"), Path("/opt/saved service"))
+            os.environ["TRACE_TO_SKILL_TEAM_RUNTIME"] = "/opt/selected"
+            self.assertEqual(run_team.service_directory("contract"), Path("/opt/selected"))
+
+    def test_provider_default_can_be_overridden_for_every_matching_member(self):
+        _, env = self.launch("OPENAI_API_KEY=default-secret\nTEAM_SEAT_HELPER_1_URL=https://other.invalid\n"
+                             "TEAM_SEAT_HELPER_1_KEY=other-secret\n")
+        self.assertEqual(json.loads(env["TEAM_MODEL_ROUTES"]), {
+            "helper-1": {"base": "https://other.invalid", "key": "other-secret", "auth": "provider"},
+        })
+        self.assertNotIn("default-secret", str(env))
+
+    def test_credential_for_absent_provider_is_rejected(self):
+        with self.assertRaisesRegex(SystemExit, "matches no seat"):
+            self.launch("GEMINI_API_KEY=unused-secret\n")
+
+    def test_launcher_never_executes_python_from_linked_environment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for filename in ("start.sh", "run_team.py"):
+                shutil.copy2(Path(__file__).with_name(filename), root / filename)
+            python = root / "other/bin/python"
+            python.parent.mkdir(parents=True)
+            python.write_text("#!/bin/sh\ntouch ran-linked-python\nexit 1\n")
+            python.chmod(0o755)
+            (root / ".eval-venv").symlink_to(root / "other", target_is_directory=True)
+            result = subprocess.run([root / "start.sh", "--help"], cwd=root,
+                                    env={"PATH": os.environ["PATH"]}, capture_output=True, text=True)
+            self.assertFalse((root / "ran-linked-python").exists())
+            self.assertIn("Usage:", result.stdout)
