@@ -129,7 +129,7 @@ Linear's login stays with Docker too. The Claude agents reach it through Docker'
 |---|---|
 | Your Mac sleeps or restarts | The team keeps working, up to the time limit on its VM. `./lane sync` starts the copying again |
 | The save fails a check | The VM is kept, still billing, and your Mac shows a notification |
-| A team goes quiet for 20 minutes | Your Mac nudges its orchestrator and tells you, every 20 minutes it stays quiet. It stays connected, so a late `lane-done` still ends the lane |
+| A lane goes quiet for 20 minutes | Your Mac notifies you once and nudges the orchestrator if the team has started. It stays connected, so a late `lane-done` still ends the lane |
 | An agent dies | Its ticket stays on the board, and the orchestrator gives it to another |
 | Two findings have the same cause | The ticket is held until the orchestrator orders a redesign |
 | A merged change breaks something | An urgent ticket opens, and work built on that change does not merge until it is done |
