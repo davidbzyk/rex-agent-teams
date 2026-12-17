@@ -526,7 +526,7 @@ def test_a_secret_on_a_failing_seats_screen_is_hidden_on_the_board_and_in_the_me
 def test_the_minder_reads_failing_models_before_it_wakes_any_seat(env, monkeypatch):
     did = []
     for step in ("down", "tell", "deliver", "wake", "nag"):
-        monkeypatch.setattr(minder, step, lambda run, step=step: did.append(step))
+        monkeypatch.setattr(minder, step, lambda run, *a, step=step, **kw: did.append(step))
     monkeypatch.setattr(minder, "counts", lambda run: "")
     monkeypatch.setattr(minder, "NAG", 0)
     monkeypatch.setattr(minder.board, "live_reading", lambda run: (None, False))

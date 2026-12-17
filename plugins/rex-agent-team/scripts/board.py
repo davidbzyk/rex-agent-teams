@@ -281,10 +281,11 @@ OP_TEXT = {
     "down": "a seat's model keeps failing",
     "up": "a seat's model answers again",
     "started": "orchestrator received its first message",
+    "counted": "orchestrator told the seat counts",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
-UNSHOWN = ("read", "check", "told", "started")  # ops the activity list leaves out: one for every file or turn, or once a run
+UNSHOWN = ("read", "check", "told", "started", "counted")  # ops the activity list leaves out: one for every file or turn, or once a run
 
 NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that build nothing
 F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
@@ -1884,7 +1885,10 @@ def every_mistake(events: list[dict[str, Any]], struck: bool = False) -> list[di
         return {(e.get("run_id"), e.get("n")): e["text"] for e in events if e["op"] == op}
 
     gone, answers = at("wrong"), at("answer")
-    told = {(e.get("run_id"), e.get("n"), e["for_seat"]) for e in events if e["op"] == "told"}
+    told: dict[tuple[Any, Any], set[str]] = {}
+    for e in events:
+        if e["op"] == "told":
+            told.setdefault((e.get("run_id"), e.get("n")), set()).add(str(e["for_seat"]))
     out, count, made = [], Counter(), Counter()
     for e in (e for e in events if e["op"] == "mistake"):
         of = e.get("run_id")
@@ -1892,7 +1896,8 @@ def every_mistake(events: list[dict[str, Any]], struck: bool = False) -> list[di
         key = (of, n := count[of])
         if key not in gone:
             made[kind := (of, e["for_seat"], e["kind"])] += 1
-            heard = {"told": (*key, e["for_seat"]) in told, "lead": (*key, "orchestrator") in told}
+            who = told.get(key, set())
+            heard = {"told": e["for_seat"] in who, "lead": bool(who - {e["for_seat"]})}
             out.append(e | heard | {"n": n, "answer": answers.get(key), "times": made[kind]})
         elif struck:
             out.append(e | {"n": n, "answer": answers.get(key), "struck": gone[key]})

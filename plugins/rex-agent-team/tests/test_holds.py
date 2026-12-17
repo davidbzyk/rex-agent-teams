@@ -12,9 +12,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,7 @@ import minder
 import orchestra
 import roles
 import secrets_hidden
+import store
 import team
 import team_after
 import team_guard
@@ -1718,3 +1720,439 @@ def test_the_stop_hook_names_a_server_left_running_in_the_tickets_scratch(run, m
     assert b(run, "put", "T1", "--seat", "agent2") == 0
     monkeypatch.setattr(team_stop.holds, "left_running", lambda wt, seat, r: ["41 node"] if wt == str(scratch) else [])
     assert f"still running in {scratch}: 41 node" in (team_stop.unfinished(run, "agent2") or "")
+
+
+# ----------------------------------------------------------------------- event-driven, quiet minder
+
+
+def test_minder_sends_nothing_before_orchestrator_started(run, monkeypatch):
+    # Simulate a carried-board Postgres run: prior run's events keep run_id="old", new writes stamp run_id="cur".
+    class CarriedStore(store.FileStore):
+        run_id = "cur"
+
+        def append_events(self, events):
+            super().append_events([e if "run_id" in e else e | {"run_id": self.run_id} for e in events])
+
+    monkeypatch.setattr(store, "store_for", lambda r: CarriedStore(r))
+    old_add = board.event("orchestrator", "add", "T1", text="carried work", **{"class": "build"}) | {"run_id": "old"}
+    old_take = board.event("agent2", "take", "T1", text="taken") | {"run_id": "old"}
+    hold_ev = board.event("minder", "hold", board.NO_TICKET, for_seat="agent2", rule="running", about="T1", text="server up")
+    board.change(run, lambda _: [old_add, old_take, hold_ev])
+    assert "running" in board.holds_now(run, board.read_events(run)[0]).get("agent2", {})
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+    monkeypatch.setattr(holds, "left_running", lambda wt, seat, r: ["41 node"])
+    monkeypatch.setattr(board, "run_dir", lambda t: str(run))
+
+    # Fake roster with both orchestrator and worker showing model errors
+    orch = type("A", (), {"tab": "orchestrator", "role": "orchestrator", "harness": "claude"})()
+    w1 = type("A", (), {"tab": "agent1", "role": "agent", "harness": "agy"})()
+    monkeypatch.setattr(minder.team, "run_roster", lambda r: type("R", (), {"agents": [orch, w1]})())
+    monkeypatch.setattr(minder.team, "terminal", lambda roster: None)
+    monkeypatch.setattr(minder.team, "pane_state", lambda term, a: "idle")
+    monkeypatch.setattr(minder.team, "last_said", lambda term, a: "API error: Error 503 Service Unavailable")
+    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, False))
+
+    assert not board.orchestrator_started(run)
+    minder.report(run)
+    minder.nag(run, send_due=True, started=False)
+    red_ref = {"name": "main", "target": {"oid": "abcdef1234", "statusCheckRollup": {"state": "FAILURE"}}}
+    green_ref = {"name": "main", "target": {"oid": "abcdef1234", "statusCheckRollup": {"state": "SUCCESS"}}}
+    mine = [e for e in board.read_events(run)[0] if board.ours(e, "cur")]
+    minder.trunk(run, "o/r", red_ref, mine)
+    minder.down(run, started=False)
+    monkeypatch.setattr(minder, "NAG", 0)
+    assert minder.main(["--run", str(run), "--once"]) == 0
+    assert sent == []
+
+    # Orchestrator's own down recorded immediately for Mac downs.sql; worker down and red trunk deferred; no counted row.
+    cur_events = [e for e in board.read_events(run)[0] if board.ours(e, "cur")]
+    assert [(e["op"], e.get("for_seat")) for e in cur_events if e["op"] in ("down", "counted", "trunk")] == [
+        ("down", "orchestrator")
+    ]
+
+    # Cleared running hold still auto-releases even before orchestrator_started.
+    monkeypatch.setattr(holds, "left_running", lambda wt, seat, r: [])
+    minder.nag(run, send_due=False, started=False)
+    assert "running" not in board.holds_now(run, board.read_events(run)[0]).get("agent2", {})
+    assert sent == []
+
+    # Once orchestrator starts, deferred worker down, red trunk, and counts all send.
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first") | {"run_id": "cur"}])
+    assert board.orchestrator_started(run)
+    minder.down(run, started=True)
+    mine = [e for e in board.read_events(run)[0] if board.ours(e, "cur")]
+    minder.trunk(run, "o/r", red_ref, mine)
+    minder.report(run)
+    assert any("agent1's CLI ends on a model error" in text for _, text in sent)
+    assert any("main is failing its checks" in text for _, text in sent)
+    assert any(text.startswith("Minder counts:") for _, text in sent)
+    # Green trunk recovery records without sending.
+    before = len(sent)
+    mine = [e for e in board.read_events(run)[0] if board.ours(e, "cur")]
+    minder.trunk(run, "o/r", green_ref, mine)
+    assert len(sent) == before
+    assert [bool(e.get("red")) for e in board.read_events(run)[0] if e["op"] == "trunk"] == [True, False]
+
+
+def test_minder_report_dedups_unchanged_counts_and_rearms_after_clear(run, monkeypatch):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent, works = [], [True]
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or works[0])
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+
+    # First call sends once and records counted (hidden from board.html activity list).
+    minder.report(run)
+    assert len(sent) == 1 and sent[0][0] == "orchestrator" and "3 idle seat(s)" in sent[0][1]
+    assert "orchestrator told the seat counts" not in (run / "board.html").read_text()
+
+    # Identical repeat sends nothing and appends no duplicate counted event.
+    def counted():
+        return [e for e in board.read_events(run)[0] if e["op"] == "counted"]
+    assert len(counted()) == 1
+    minder.report(run)
+    assert len(sent) == 1 and len(counted()) == 1
+
+    # Clearing counts to "" records an empty counted event without sending, and repeats write nothing.
+    monkeypatch.setattr(minder, "ready", lambda r: set())
+    minder.report(run)
+    assert len(sent) == 1 and len(counted()) == 2 and not counted()[-1].get("text")
+    minder.report(run)
+    assert len(sent) == 1 and len(counted()) == 2
+
+    # When a non-empty count returns, failed send records nothing and retries on the next call.
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
+    works[0] = False
+    minder.report(run)
+    assert len(sent) == 2 and len(counted()) == 2
+    works[0] = True
+    minder.report(run)
+    assert len(sent) == 3 and len(counted()) == 3
+
+
+def test_minder_report_defers_while_orchestrator_is_busy(run, monkeypatch):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
+    state = {"orchestrator": "busy"}
+    orch = type("A", (), {"tab": "orchestrator", "role": "orchestrator"})()
+    monkeypatch.setattr(minder.team, "run_roster", lambda r: type("R", (), {"agents": [orch]})())
+    monkeypatch.setattr(minder.team, "terminal", lambda roster: None)
+    monkeypatch.setattr(minder.team, "pane_state", lambda term, a: state[a.tab])
+
+    assert minder.lead_busy(run) is True
+    minder.report(run)
+    assert sent == [] and [e for e in board.read_events(run)[0] if e["op"] == "counted"] == []
+
+    state["orchestrator"] = "idle"
+    assert minder.lead_busy(run) is False
+    minder.report(run)
+    assert len(sent) == 1 and sent[0][1].startswith("Minder counts:")
+
+    # Unreadable roster/panes fail open (False).
+    monkeypatch.setattr(minder.team, "run_roster", lambda r: (_ for _ in ()).throw(team.TeamError("no roster")))
+    assert minder.lead_busy(run) is False
+
+
+def test_minder_main_wakes_immediately_on_fifo_event(run, monkeypatch):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent, delivered, stop = [], [], threading.Event()
+    got_msg, got_counts, mid_pass_ready, mid_pass_second = (threading.Event() for _ in range(4))
+
+    monkeypatch.setattr(minder, "EVERY", 60)
+    monkeypatch.setattr(minder, "NAG", 600)
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+    monkeypatch.setattr(minder, "down", lambda r, **kw: None)
+    monkeypatch.setattr(minder, "wake", lambda r: None)
+    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, stop.is_set()))
+
+    def fake_send(r, seat, text, by="minder"):
+        sent.append((seat, text))
+        if "free seat(s)" in text:
+            got_counts.set()
+        return True
+
+    def fake_deliver(r):
+        delivered.append(time.monotonic())
+        if len(delivered) == 2:
+            got_msg.set()
+            # Nudge mid-pass: drain-before-read must wake the very next pass without sleeping 600s.
+            mid_pass_ready.set()
+            wake.nudge(r, "minder", b"m")
+        elif len(delivered) >= 3:
+            mid_pass_second.set()
+
+    monkeypatch.setattr(minder, "send", fake_send)
+    monkeypatch.setattr(minder, "deliver", fake_deliver)
+
+    t = threading.Thread(target=minder.main, args=(["--run", str(run)],), daemon=True)
+    t.start()
+    try:
+        # Wait for FIFO and initial pass to complete.
+        deadline = time.monotonic() + 2.0
+        while not (wake.fifo_path(run, "minder").exists() and len(delivered) >= 1):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+        # 1. Explicit FIFO wake wakes in <0.5s AND mid-pass nudge wakes the follow-up pass in <0.5s.
+        t0 = time.monotonic()
+        wake.nudge(run, "minder", b"m")
+        assert got_msg.wait(0.5), "minder did not wake on FIFO nudge within 0.5s"
+        assert mid_pass_ready.is_set()
+        assert mid_pass_second.wait(0.5), "minder missed a wake arriving mid-pass"
+        assert time.monotonic() - t0 < 0.5
+
+        # 2. Board change (board add) wakes minder and delivers updated Minder counts in <0.5s.
+        t1 = time.monotonic()
+        assert b(run, "add", "page copy", "--class", "build", *ORCH) == 0
+        assert got_counts.wait(0.5), "minder did not report updated counts after board add within 0.5s"
+        assert time.monotonic() - t1 < 0.5
+    finally:
+        stop.set()
+        wake.nudge(run, "minder", b"b")
+        t.join(timeout=2.0)
+        assert not t.is_alive()
+
+
+def test_minder_next_wait_computes_exact_quiet_and_late_deadlines(run, monkeypatch):
+    at = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    monkeypatch.setenv("BOARD_QUIET_MIN", "20")
+
+    # Idle: returns nag_in (NAG=600) and clamps small nag_in to >= 1.0.
+    assert minder.next_wait(run, [], {}, True, 600.0, at) == 600.0
+    assert minder.next_wait(run, [], {}, True, 420.0, at) == 420.0
+    assert minder.next_wait(run, [], {}, True, 0.2, at) == 1.0
+
+    # Taken ticket approaching quiet_min (18m elapsed -> 120s left) wakes right on quiet_min when started.
+    t_recent = {"id": "T1", "state": "taken", "last": {"ts": (at - timedelta(minutes=18)).isoformat()}}
+    t_edge = {"id": "T2", "state": "taken", "last": {"ts": (at - timedelta(minutes=19, seconds=59.8)).isoformat()}}
+    t_old = {"id": "T3", "state": "taken", "last": {"ts": (at - timedelta(minutes=25)).isoformat()}}
+    assert minder.next_wait(run, [], {"T1": t_recent}, True, 600.0, at) == pytest.approx(120.0, abs=0.01)
+    assert minder.next_wait(run, [], {"T1": t_recent}, False, 600.0, at) == 600.0  # pre-start ignores t_quiet
+    assert minder.next_wait(run, [], {"T2": t_edge}, True, 600.0, at) == 1.0  # clamped >= 1.0
+    assert minder.next_wait(run, [], {"T3": t_old}, True, 600.0, at) == 600.0  # already quiet: no spin
+
+    # Young held file (580s old -> 20s until LATE=600) wakes at LATE when started, EVERY=60 when not started.
+    held_file = run / team.WHEN_IDLE / "agent2" / "1.json"
+    held_file.parent.mkdir(parents=True)
+    held_file.write_text("{}")
+    os.utime(held_file, (at.timestamp() - 580, at.timestamp() - 580))
+    assert minder.next_wait(run, [], {}, True, 600.0, at) == pytest.approx(20.0, abs=0.01)
+    assert minder.next_wait(run, [], {}, False, 600.0, at) == float(minder.EVERY)
+    # Old held file (>= LATE) falls back to EVERY=60, not spinning on LATE.
+    os.utime(held_file, (at.timestamp() - 700, at.timestamp() - 700))
+    assert minder.next_wait(run, [], {}, True, 600.0, at) == float(minder.EVERY)
+    held_file.unlink()
+
+    # Untold mistake triggers EVERY=60; once told, returns NAG.
+    ev_m = board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", kind="k", what="w", quote="q", fix="f")
+    assert minder.next_wait(run, [ev_m], {}, True, 600.0, at) == float(minder.EVERY)
+    ev_t = board.event("minder", "told", board.NO_TICKET, n=1, for_seat="agent2")
+    assert minder.next_wait(run, [ev_m, ev_t], {}, True, 600.0, at) == 600.0
+
+    # Queued inbox file for a TAKES seat on Rex triggers EVERY=60.
+    rex_roster = {
+        "run": "r",
+        "transport": "rex",
+        "session": "s",
+        "agents": {
+            "orchestrator": {"tab_title": "orchestrator", "role": "orchestrator", "block": "b0", "command": "claude"},
+            "agent2": {"tab_title": "agent2", "block": "b2", "command": "codex"},
+        },
+    }
+    (run / "agents.json").write_text(json.dumps(rex_roster))
+    assert minder.next_wait(run, [], {}, True, 600.0, at) == 600.0
+    inbox.post(run, "agent2", "orchestrator", "take T1")
+    assert minder.next_wait(run, [], {}, True, 600.0, at) == float(minder.EVERY)
+
+
+def test_minder_uses_roster_lead_tab(run, monkeypatch):
+    roster = json.loads((run / "agents.json").read_text())
+    orch = roster["agents"].pop("orchestrator")
+    roster["agents"]["lead1"] = {**orch, "tab_title": "lead1", "role": "orchestrator"}
+    (run / "agents.json").write_text(json.dumps(roster))
+    assert minder.lead(run) == "lead1"
+
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, by, text)) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+
+    # Start run + trigger report, nag, down, trunk, and repeat-mistake tell.
+    board.change(run, lambda _: [board.event("lead1", "started", board.NO_TICKET, text="first")])
+    minder.report(run)
+
+    b(run, "add", "work", "--class", "build", "--seat", "lead1")
+    b(run, "take", "T1", "--seat", "agent2")
+    board.change(run, lambda _: [board.event("minder", "hold", board.NO_TICKET, for_seat="agent2", rule="running", about="T1", text="up")])
+    monkeypatch.setattr(board, "run_dir", lambda t: str(run))
+    monkeypatch.setattr(holds, "left_running", lambda wt, seat, r: ["41 node"])
+    minder.nag(run, send_due=True, started=True)
+
+    lead_a = type("A", (), {"tab": "lead1", "role": "orchestrator", "harness": "claude"})()
+    w1 = type("A", (), {"tab": "agent1", "role": "agent", "harness": "agy"})()
+    monkeypatch.setattr(minder.team, "run_roster", lambda r: type("R", (), {"agents": [lead_a, w1]})())
+    monkeypatch.setattr(minder.team, "terminal", lambda roster_: None)
+    monkeypatch.setattr(minder.team, "pane_state", lambda term, a: "idle")
+    monkeypatch.setattr(minder.team, "last_said", lambda term, a: "API error: Error 503 Service Unavailable")
+    minder.down(run, started=True)
+
+    red_ref = {"name": "main", "target": {"oid": "abcdef1234", "statusCheckRollup": {"state": "FAILURE"}}}
+    minder.trunk(run, "o/r", red_ref, board.read_events(run)[0])
+
+    # Two mistakes of the same kind for agent2 -> second one alerts lead1 once (never re-sent on second tell()).
+    m1 = board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", kind="k", what="w1", quote="q1", fix="f1")
+    m2 = board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", kind="k", what="w2", quote="q2", fix="f2")
+    board.change(run, lambda _: [m1, m2])
+    minder.tell(run)
+    minder.tell(run)  # must not re-send to lead1
+
+    to_lead = [text for seat, _, text in sent if seat == "lead1"]
+    assert not any(seat == "orchestrator" for seat, _, _ in sent)
+    assert any(t.startswith("Minder counts:") for t in to_lead)
+    assert any("still has this running" in t for t in to_lead)
+    assert any("agent1's CLI ends on a model error" in t for t in to_lead)
+    assert any("main is failing its checks" in t for t in to_lead)
+    assert sum("agent2 made the same mistake 2 times" in t for t in to_lead) == 1
+
+
+def test_stop_failure_hook_nudges_minder_and_is_wired_for_claude_and_grok(run, tmp_path, monkeypatch, capsys):
+    import team_stop_failure
+
+    # Fails open when no reader listens and prints nothing.
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    assert team_stop_failure.main() == 0
+    assert capsys.readouterr().out == ""
+
+    # Nudges minder with b"t" when FIFO is open.
+    rfd, wfd = wake.open_fifo(run, "minder")
+    try:
+        assert team_stop_failure.main() == 0
+        assert wake.wait(rfd, 0) == {"t"}
+    finally:
+        wake.close_fifo(rfd, wfd)
+
+    # Wired in Claude hooks.json (gated on TEAM_RUN & TEAM_TRANSPORT=rex) and Grok GROK_HOOKS (team_wrote=True).
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    (hooks / "run").write_text('#!/bin/sh\necho "ran $1"\n')
+    (hooks / "run").chmod(0o755)
+    claude_sf = json.loads((PLUGIN / "hooks/hooks.json").read_text())["hooks"]["StopFailure"]
+    cmds = [h["command"] for entry in claude_sf for h in entry["hooks"] if "team_stop_failure.py" in h["command"]]
+    assert len(cmds) == 1
+    base = {"PATH": os.environ["PATH"], "CLAUDE_PLUGIN_ROOT": str(tmp_path), "TEAM_RUN": str(run)}
+    assert subprocess.run(["sh", "-c", cmds[0]], capture_output=True, text=True, check=False, env={**base, "TEAM_TRANSPORT": "rex"}).stdout == "ran team_stop_failure.py\n"
+    assert subprocess.run(["sh", "-c", cmds[0]], capture_output=True, text=True, check=False, env=base).stdout == ""
+
+    assert orchestra.write_hook_files(tmp_path, ["cursor-agent"]) == []
+    grok = (tmp_path / ".grok/hooks/agent-team.json").read_text()
+    cmd = json.loads(grok)["hooks"]["StopFailure"][0]["hooks"][0]["command"]
+    assert shlex.split(cmd)[-1] == "team_stop_failure.py" and orchestra.team_wrote(grok)
+
+
+def test_minder_falls_back_to_clock_sleep_when_wake_fifo_cannot_open(run, monkeypatch):
+    said, slept, closed, waits = [], [], [], iter([600.0, 20.0, 600.0])
+    passes = [0]
+
+    def stop_after_three(r):
+        passes[0] += 1
+        return None, passes[0] > 3
+
+    monkeypatch.setattr(minder.wake_fifo, "open_fifo", lambda r, name: (_ for _ in ()).throw(OSError("EPERM")))
+    monkeypatch.setattr(minder.wake_fifo, "close_fifo", lambda *a: closed.append(a))
+    monkeypatch.setattr(minder, "complain", said.append)
+    monkeypatch.setattr(minder, "next_wait", lambda *a: next(waits))
+    monkeypatch.setattr(minder, "deliver", lambda r: None)
+    monkeypatch.setattr(minder, "wake", lambda r: None)
+    monkeypatch.setattr(minder, "tell", lambda r: None)
+    monkeypatch.setattr(minder.time, "sleep", slept.append)
+    monkeypatch.setattr(minder.board, "live_reading", stop_after_three)
+
+    assert minder.main(["--run", str(run)]) == 0
+    assert len(said) == 1 and "no wake pipe" in said[0] and "EPERM" in said[0]
+    assert slept == [float(minder.EVERY), 20.0, float(minder.EVERY)]
+    assert closed == []
+
+
+def test_minder_releases_active_running_hold_on_m_wake_and_every_clock(run, monkeypatch):
+    at = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    started(run)
+    hold_ev = board.event("minder", "hold", board.NO_TICKET, for_seat="agent2", rule="running", about="T1", text="server up")
+    board.change(run, lambda _: [hold_ev])
+    events = board.read_events(run)[0]
+    tickets = board.fold(events)
+
+    # 1. Active running hold shortens next_wait to EVERY (60s) so a silently exited process does not wait NAG (600s).
+    assert minder.next_wait(run, events, tickets, True, 600.0, at) == float(minder.EVERY)
+
+    # 2. On an `m` wake (e.g. `board bg` completion message), minder checks nag(send_due=False) and releases the hold in <0.5s.
+    sent, stop = [], threading.Event()
+    left = [["41 node"]]
+    released = threading.Event()
+    monkeypatch.setattr(minder, "EVERY", 60)
+    monkeypatch.setattr(minder, "NAG", 600)
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: set())
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+    monkeypatch.setattr(minder, "down", lambda r, **kw: None)
+    monkeypatch.setattr(minder, "deliver", lambda r: None)
+    monkeypatch.setattr(minder, "wake", lambda r: None)
+    monkeypatch.setattr(board, "run_dir", lambda t: str(run))
+    monkeypatch.setattr(holds, "left_running", lambda wt, seat, r: list(left[0]))
+    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, stop.is_set()))
+
+    real_rule = board.rule
+
+    def spy_rule(r, seat, rule, text, about=None):
+        real_rule(r, seat, rule, text, about=about)
+        if rule == "running" and text is None:
+            released.set()
+
+    monkeypatch.setattr(board, "rule", spy_rule)
+
+    t = threading.Thread(target=minder.main, args=(["--run", str(run)],), daemon=True)
+    t.start()
+    try:
+        deadline = time.monotonic() + 2.0
+        while not wake.fifo_path(run, "minder").exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        time.sleep(0.05)
+        assert "running" in board.holds_now(run, board.read_events(run)[0]).get("agent2", {})
+
+        left[0] = []
+        wake.nudge(run, "minder", b"m")
+        assert released.wait(0.5), "minder did not release cleared running hold on `m` wake"
+        assert "running" not in board.holds_now(run, board.read_events(run)[0]).get("agent2", {})
+        assert not any("still has this running" in text for _, text in sent)
+    finally:
+        stop.set()
+        wake.nudge(run, "minder", b"b")
+        t.join(timeout=2.0)
+        assert not t.is_alive()
+
+    # Once released, next_wait returns to NAG (600s).
+    events = board.read_events(run)[0]
+    assert minder.next_wait(run, events, board.fold(events), True, 600.0, at) == 600.0
+
+    # 3. On a clock-timeout pass (first=False, due=False, reasons==set()), an active running hold is checked and released.
+    left[0] = ["41 node"]  # still running on pass 1; exits before the clock-timeout pass 2
+    board.change(run, lambda _: [hold_ev])
+    waits = []
+
+    def fake_wait(rfd, timeout):
+        waits.append(timeout)
+        left[0] = []  # server exits while minder sleeps, with no FIFO nudge
+        return set()
+
+    monkeypatch.setattr(minder.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, len(waits) >= 2))
+    monkeypatch.setattr(minder.wake_fifo, "wait", fake_wait)
+    assert minder.main(["--run", str(run)]) == 0
+    assert waits == [float(minder.EVERY), float(minder.NAG)]
+    assert "running" not in board.holds_now(run, board.read_events(run)[0]).get("agent2", {})

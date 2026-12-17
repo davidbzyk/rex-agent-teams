@@ -3,19 +3,23 @@
 
   minder.py --run RUN_DIR [--once]
 
-Every minute it tells a seat each mistake the second AI (checker.py) called out and could not tell it,
-and sends each message `team send` held for a seat whose open prompt is gone (a busy seat is no longer
-held, except Pi: the others queue what is typed to them, and messages an earlier version held for one are sent too).
-It types a Rex inbox message still queued for an idle seat on another CLI than Claude, whose hooks
-run only in a turn (an `inbox.py post` to an idle seat, a send that raced its last Stop). Every ten
-minutes it tells the orchestrator about a server a seat left running, until it is down, and sends it
-one line of counts when any is above zero: free seats while the board holds a ticket they may take,
-taken tickets gone quiet, and messages held over ten minutes. The orchestrator otherwise learns a
-seat is free only from a message, and those were lost (2026-12-09: 2h27m with no assignment).
-Every ten minutes it also records a seat whose screen ends on a model API error, and names a worker to
-the orchestrator: such a seat does no work and only looked quiet (2026-12-15: a worker seat dead 45
-minutes, the orchestrator 62).
-No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`reviewed`,
+It sleeps on a named pipe (<run>/locks/minder.wake, scripts/wake.py) with an adaptive clock derived
+fresh from the record each pass: up to NAG (600s) when idle, EVERY (60s) while held messages, queued
+Rex inbox messages, untold mistakes or active `running` holds remain, and the exact deadline of the
+next taken ticket about to go quiet or held message about to pass LATE. On a wake it tells a seat each
+mistake the second AI (checker.py) called out and could not tell it, sends each message `team send`
+held for a seat whose open prompt is gone, types a Rex inbox message still queued for an idle seat on
+another CLI than Claude whose hooks run only in a turn, and releases a `running` hold as soon as its
+server exits. Once the
+orchestrator has received its first message from its person (`board.orchestrator_started`) and its pane
+is not busy, it sends the roster's lead tab one line of counts when the line changes since the run's
+last `counted` row (free seats with a ticket they may take, idle seats with nothing at their rung,
+taken tickets gone quiet, and messages held over ten minutes; 2026-12-09: 2h27m with no assignment),
+and every NAG seconds reminds it about servers still left running. On turn end / StopFailure or every
+NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
+orchestrator before start so Mac `downs.sql` still alerts) and names failing workers to the lead once
+started (2026-12-15: a worker seat dead 45 minutes, the orchestrator 62).
+No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`unfinished`,
 `words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
 another run's.
 """
@@ -42,6 +46,7 @@ import pg
 import secrets_hidden
 import store
 import team
+import wake as wake_fifo
 
 EVERY = 60  # seconds between reads
 NAG = 600  # seconds between messages about a server left running, and between counts
@@ -125,6 +130,28 @@ def send(run: Path, seat: str, text: str, by: str = "minder") -> bool:
     return r.returncode in (0, team.UNSEEN, team.UNLOGGED)
 
 
+def lead(run: Path) -> str:
+    """The roster's orchestrator tab, read as `team send` reads the roster: a lineup may name it otherwise."""
+    try:
+        agents = team.run_roster(run).agents
+    except (team.TeamError, pg.PgError, OSError, ValueError):
+        return "orchestrator"
+    return next((a.tab for a in agents if a.role == "orchestrator"), "orchestrator")
+
+
+def lead_busy(run: Path) -> bool:
+    """Whether the orchestrator pane is mid-turn; False when panes or roster cannot be read."""
+    try:
+        roster = team.run_roster(run)
+        term = team.terminal(roster)
+        boss = next((a for a in roster.agents if a.role == "orchestrator"), None) or next(
+            (a for a in roster.agents if a.tab == "orchestrator"), None
+        )
+        return boss is not None and team.pane_state(term, boss) == "busy"
+    except (team.TeamError, pg.PgError, OSError, ValueError):
+        return False
+
+
 def record(run: Path, op: str, text: str, **fields: Any) -> None:
     e = board.event("minder", op, board.NO_TICKET, text=text, **fields)
     board.change(run, lambda _: [e])
@@ -137,6 +164,7 @@ def tell(run: Path) -> None:
     with (run / "locks" / "tell.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         events, seats = board.read_events(run)[0], board.roster(run)
+        boss = lead(run)
         called = board.mistakes(run, events)
         for m in called:
             seat = str(m["for_seat"])
@@ -148,10 +176,10 @@ def tell(run: Path) -> None:
                 f" Do this now: {m['fix']} It is in red on the board until you answer:"
                 f' `board answer {m["n"]} "<what you did, or why this is wrong>"`.'
             )
-            lead = f"{seat} made the same mistake {m['times']} times ({m['kind']}, mistake {m['n']}): {m['what']}"
-            lead += f' Look at it: `board hold {seat} "<why>"` stops it, `board wrong {m["n"]} "<why>"` strikes a wrong call.'
+            boss_text = f"{seat} made the same mistake {m['times']} times ({m['kind']}, mistake {m['n']}): {m['what']}"
+            boss_text += f' Look at it: `board hold {seat} "<why>"` stops it, `board wrong {m["n"]} "<why>"` strikes a wrong call.'
             due = [] if m["told"] else [(seat, text)]
-            due += [("orchestrator", lead)] if again and not m["lead"] and seat != "orchestrator" else []
+            due += [(boss, boss_text)] if again and not m["lead"] and seat != boss else []
             for to, text in due:
                 if send(run, to, " ".join(text.split()), "checker"):
                     record(run, "told", f"told mistake {m['n']}", n=m["n"], for_seat=to)
@@ -161,9 +189,15 @@ def complain(text: str) -> None:
     print(f"{datetime.now(UTC):%H:%M:%S} minder: {text}", file=sys.stderr, flush=True)
 
 
-def trunk(run: Path, repo: str, ref: dict[str, Any], events: list[dict[str, Any]]) -> None:
+def trunk(
+    run: Path,
+    repo: str,
+    ref: dict[str, Any],
+    events: list[dict[str, Any]],
+    all_events: list[dict[str, Any]] | None = None,
+) -> None:
     """Report when a repo's default branch breaks, and record that and when it passes again. Checks
-    still running say nothing."""
+    still running say nothing. Red waits until the orchestrator starts so an untouched run stays quiet."""
     state = board.rollup(ref.get("target"))
     if state not in (*RED, "SUCCESS"):
         return
@@ -171,15 +205,18 @@ def trunk(run: Path, repo: str, ref: dict[str, Any], events: list[dict[str, Any]
     red = state in RED
     if red == bool(was and was[-1].get("red")):
         return
+    if red and not board.orchestrator_started(run, all_events if all_events is not None else events):
+        return
     text = f"{ref['name']} {'is failing its checks' if red else 'passes its checks again'} at {ref['target']['oid'][:8]}"
-    if not red or send(run, "orchestrator", f"{text}. Find which merge broke it, and give the fix to a seat."):
+    if not red or send(run, lead(run), f"{text}. Find which merge broke it, and give the fix to a seat."):
         record(run, "trunk", text, repo=repo, red=red)
 
 
-def nag(run: Path) -> None:
-    """Tell the orchestrator about each server a seat left running, and end the hold once it is down."""
+def nag(run: Path, send_due: bool = True, started: bool = True) -> None:
+    """End any `running` hold whose server is down, and tell the lead about those still up when due and started."""
     events = board.read_events(run)[0]
     tickets = board.fold(events)
+    boss: str | None = None
     for seat, rules in board.holds_now(run, events).items():
         t = tickets.get(str((rules.get("running") or {}).get("about")))
         if t is None:
@@ -188,8 +225,9 @@ def nag(run: Path) -> None:
         up = holds.left_running(where_, seat, run) if where_ else []
         if not up:
             board.rule(run, seat, "running", None)
-        else:
-            send(run, "orchestrator", f"{seat} still has this running in {where_}: {', '.join(up)}. Have it stopped.")
+        elif send_due and started:
+            boss = boss or lead(run)
+            send(run, boss, f"{seat} still has this running in {where_}: {', '.join(up)}. Have it stopped.")
 
 
 def deliver(run: Path) -> None:
@@ -273,12 +311,13 @@ def ready(run: Path) -> set[str]:
         return set()
 
 
-def down(run: Path) -> None:
+def down(run: Path, started: bool = True) -> None:
     """Record each seat whose last turn ended on a model error, once per change, and name a worker to
-    the orchestrator; record it again when it answers. A busy pane, or one whose screen cannot be read,
-    is left as it is."""
+    the lead once started; record it again when it answers. The orchestrator's own `down` always records
+    immediately (for Mac `downs.sql`). A busy pane, or one whose screen cannot be read, is left as it is."""
     roster = team.run_roster(run)
     term = team.terminal(roster)
+    boss = next((a.tab for a in roster.agents if a.role == "orchestrator"), "orchestrator")
     mine = store.store_for(run).run_id  # a team's Postgres holds every run's events
     events = [e for e in board.read_events(run)[0] if e["op"] in ("down", "up") and board.ours(e, mine)]
     for agent in roster.agents:
@@ -290,10 +329,12 @@ def down(run: Path) -> None:
         seat, line = agent.tab, said if MODEL_DOWN.search(said) else ""
         was = [e["op"] for e in events if e.get("for_seat") == seat]
         if line and was[-1:] != ["down"]:
-            if agent.role != "orchestrator":
+            if agent.role != "orchestrator" and seat != boss:
+                if not started:
+                    continue  # do not record worker down yet, so it sends once started
                 why = f"{seat}'s CLI ends on a model error and does no work: {line}."
                 do = "Reassign its ticket (board reassign) or restart the seat."
-                if not send(run, "orchestrator", secrets_hidden.hide(f"{why} {do}")):
+                if not send(run, boss, secrets_hidden.hide(f"{why} {do}")):
                     continue  # not recorded, so the next pass tells it again
             record(run, "down", f"{seat}'s model keeps failing: {line}", for_seat=seat)
         elif not line and was[-1:] == ["down"]:
@@ -326,6 +367,91 @@ def counts(run: Path) -> str:
     return "; ".join(p for p in parts if p)
 
 
+def report(run: Path) -> None:
+    """Send the counts line to the lead only when it changed since this run's last `counted` event.
+    Silent before `orchestrator_started`, and deferred while the lead pane is busy."""
+    events = board.read_events(run)[0]
+    if not board.orchestrator_started(run, events) or lead_busy(run):
+        return
+    mine = store.store_for(run).run_id
+    last = next(
+        (str(e.get("text") or "") for e in reversed(events) if e["op"] == "counted" and board.ours(e, mine)),
+        "",
+    )
+    line = counts(run)
+    if line == last:
+        return
+    if not line or send(run, lead(run), f"Minder counts: {line}."):
+        record(run, "counted", line)
+
+
+def _held_files(run: Path) -> list[Path]:
+    return list((run / team.WHEN_IDLE).glob("*/*.json"))
+
+
+def _has_queued_takes(run: Path) -> bool:
+    try:
+        roster = team.run_roster(run)
+        term = team.terminal(roster)
+    except (team.TeamError, pg.PgError, OSError, ValueError):
+        return False
+    if not isinstance(term, team.Rex):
+        return False
+    return any(
+        m.get("state") == "queued"
+        for a in roster.agents
+        if a.harness in team.TAKES
+        for _, m in inbox.messages(run, a.tab)
+    )
+
+
+def _has_untold(run: Path, events: list[dict[str, Any]]) -> bool:
+    seats = board.roster(run)
+    boss = lead(run)
+    return any(
+        str(m["for_seat"]) in seats
+        and (not m["told"] or (m["times"] > 1 and not m["lead"] and str(m["for_seat"]) != boss))
+        for m in board.mistakes(run, events)
+    )
+
+
+def _has_running_hold(run: Path, events: list[dict[str, Any]]) -> bool:
+    return any("running" in rules for rules in board.holds_now(run, events).values())
+
+
+def next_wait(
+    run: Path,
+    events: list[dict[str, Any]],
+    tickets: dict[str, dict[str, Any]],
+    started: bool,
+    nag_in: float,
+    now: datetime | None = None,
+) -> float:
+    """Seconds the minder may sleep before its next clock check, computed fresh from the record."""
+    at = now or datetime.now(UTC)
+    deadlines: list[float] = [max(1.0, nag_in)]
+    held = _held_files(run)
+    if held or _has_queued_takes(run) or _has_untold(run, events) or _has_running_hold(run, events):
+        deadlines.append(float(EVERY))
+    if started:
+        q_sec = board.quiet_min() * 60.0
+        for t in tickets.values():
+            if t["state"] != "taken" or board.quiet(t, at):
+                continue
+            d = board.parse_ts(t["last"]["ts"])
+            if d:
+                deadlines.append(max(1.0, q_sec - (at - d).total_seconds()))
+        now_ts = at.timestamp()
+        for p in held:
+            try:
+                age = now_ts - p.stat().st_mtime
+            except OSError:
+                continue
+            if age < LATE:
+                deadlines.append(max(1.0, LATE - age))
+    return min(deadlines)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="minder.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -349,28 +475,57 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"{run.name}: already minded")
             return 0
-        nagged = time.monotonic()
-        while run.is_dir():
-            try:
-                if board.live_reading(run)[1]:
-                    break
+        try:
+            rfd, wfd = wake_fifo.open_fifo(run, "minder")
+        except OSError as e:  # no pipe can be made here: sleep on the clock, up to EVERY
+            complain(f"no wake pipe, sleeping up to {EVERY}s: {e}")
+            rfd = wfd = None
+        try:
+            nagged = time.monotonic()
+            first = True
+            reasons: set[str] = set()
+            while run.is_dir():
+                if rfd is not None:
+                    reasons |= wake_fifo.drain(rfd)  # drain before reading so mid-pass wakes queue for the next select
                 due = time.monotonic() - nagged >= NAG
-                if due:  # before a message wakes a seat: one whose model fails is busy again while it retries
-                    down(run)
-                tell(run)
-                deliver(run)
-                wake(run)
-                if due:
-                    nag(run)
-                    line = counts(run)
-                    if line:
-                        send(run, "orchestrator", f"Minder counts: {line}.")
-                    nagged = time.monotonic()
-            except (board.BoardError, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
-                complain(str(e))
-            if args.once:
-                break
-            time.sleep(EVERY)
+                timeout = float(EVERY)
+                try:
+                    if board.live_reading(run)[1]:
+                        break
+                    events = board.read_events(run)[0]
+                    started = board.orchestrator_started(run, events)
+                    any_wake = bool(reasons)
+                    other_wake = bool(reasons - {"b", "m", "t"})
+                    if due or "t" in reasons or other_wake:  # before waking a seat: a failing model is busy while retrying
+                        down(run, started=started)
+                    if first or any_wake or _held_files(run) or _has_queued_takes(run) or _has_untold(run, events):
+                        tell(run)
+                        deliver(run)
+                        wake(run)
+                    if due or any_wake or _has_running_hold(run, events):
+                        nag(run, send_due=due, started=started)
+                    if started:
+                        report(run)
+                    if due:
+                        nagged = time.monotonic()
+                    events = board.read_events(run)[0]
+                    tickets = board.fold(events)
+                    started = board.orchestrator_started(run, events)
+                    nag_in = NAG - (time.monotonic() - nagged)
+                    timeout = next_wait(run, events, tickets, started, nag_in, datetime.now(UTC))
+                except (board.BoardError, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
+                    complain(str(e))
+                first = False
+                if args.once:
+                    break
+                if rfd is None:
+                    time.sleep(min(timeout, float(EVERY)))
+                    reasons = set()
+                else:
+                    reasons = wake_fifo.wait(rfd, timeout)
+        finally:
+            if rfd is not None:
+                wake_fifo.close_fifo(rfd, wfd)
     return 0
 
 
