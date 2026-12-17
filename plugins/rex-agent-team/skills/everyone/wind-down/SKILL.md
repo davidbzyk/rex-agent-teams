@@ -7,6 +7,12 @@ description: "Use in a team run at every hold, clear, move and stop, and at the 
 
 Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged, the end of the run.
 
+## Manual shutdown of a cloud lane
+
+When the minder sends a manual shutdown request with a `shutdown-ready` command, the Mac is waiting for each seat separately. Stop assigning and taking tickets. Finish the current safe step, stop your background jobs and park any unfinished ticket. Follow existing approval and review rules. Verify any authorized push against the remote. Preserve blocked work and record the branch, commit, local edits, test results, blocker and next step in `board handoff`. An idle seat can acknowledge immediately.
+
+Run the acknowledgement command from this request once you are safe to stop. Stay idle afterwards. The Mac handles the save and deletion, so the orchestrator skips `lane-done` for this shutdown.
+
 ## Each seat
 
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.

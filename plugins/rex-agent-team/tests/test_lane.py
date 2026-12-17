@@ -64,7 +64,7 @@ STAMP = "2026-01-05-090653"
 DATE = f'[[ $1 != "+%F-%H%M%S %FT%T%z" ]] || {{ echo "{STAMP} 2026-01-05T09:06:53+0000"; exit; }}; exec /bin/date "$@"'
 
 
-def end(tmp, tgz, ssh_exit=0, lane_env=None, **more):
+def end(tmp, tgz, ssh_exit=0, lane_env=None, answers="now\nn\n", **more):
     """Run ./lane rm, saying no to "Delete anyway?", and return what it asked Docker to delete.
     Each saved row it writes is a line in tmp/events; a tmp/rows-fail file makes that write fail."""
     lane_in(tmp)
@@ -74,12 +74,129 @@ def end(tmp, tgz, ssh_exit=0, lane_env=None, **more):
         tmp,
         sbx=f'echo "$*" >> {tmp}/sbx; [[ $* != *"ls --json"* ]] || echo \'[{{"name": "x", "id": "sbx_1"}}]\'',
         ssh=ssh,
-        psql=f'q=$(cat); [[ $q != *"count(*)"* ]] || echo 5; [[ $q != *"insert into saved"* ]] || '
+        psql='q=$(cat); [[ $q != *shutdown-ready* ]] || { echo worker; [[ ! $ALL_READY ]] || echo lead; }; '
+             '[[ $q != *"count(*)"* ]] || echo 5; [[ $q != *"insert into saved"* ]] || '
              f'{{ [[ ! -e {tmp}/rows-fail ]] || exit 1; echo "saved $*" >> {tmp}/events; }}',
         createdb="", rex="", pkill="", date=DATE, **more,
     ) | (lane_env or {})  # fmt: skip
-    run = subprocess.run([tmp / "lane", "rm", "x"], check=False, input="y\nn\n", env=env, capture_output=True, text=True)
+    run = subprocess.run([tmp / "lane", "rm", "x"], check=False, input=answers, env=env, capture_output=True, text=True)
     return [c for c in (tmp / "sbx").read_text().splitlines() if " rm " in c], run
+
+
+def manual(tmp, answers, **env):
+    """The real Mac command and remote script, with a Rex roster and a rate-limited lead."""
+    run_dir = tmp / "runs" / "this-run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "lineup.json").write_text("{}")
+    (run_dir / "store.json").write_text(json.dumps({"run": "this-run", "store": "fake", "team": "x"}))
+    plugin = tmp / "custom plugin"
+    (plugin / "bin").mkdir(parents=True)
+    for name, body in {
+        "team": """case "$3" in
+            roster) echo '[{"tab":"lead"},{"tab":"worker"}]' ;;
+            send) echo "$*" >> "$HOME/sent"
+                if [[ $4 == lead && ! -e $HOME/attempted ]]; then
+                    touch "$HOME/attempted"
+                    exit "${LEAD_STATUS:-0}"
+                fi ;;
+            *) exit 2 ;;
+        esac""",
+        "board": """[[ $3 == left ]] || exit 2
+            [[ -n $CLEAR ]] || { echo 'T67 taken'; exit 1; }
+            if [[ $4 == --end ]]; then
+                [[ $TEAM_SEAT == user && ! -f "$2/ended" && ! $NEW_WORK ]] || exit 1
+                touch "$2/ended"
+            fi""",
+    }.items():
+        cmd = plugin / "bin" / name
+        cmd.write_text("#!/bin/bash\n" + body)
+        cmd.chmod(0o755)
+    ssh = """case "$*" in
+        *"bash -s -- "*)
+            echo "$*" >> "$HOME/checks"
+            [[ ! $OFFLINE ]] || exit 255
+            while [[ $1 != bash ]]; do shift; done
+            if [[ $DROP && ! -e "$HOME/dropped" ]]; then
+                touch "$HOME/dropped"
+                if [[ $DROP == presend ]]; then
+                    # Stop the remote sender just before the first team send can run.
+                    BASH_ENV="$HOME/interrupt" "$@"
+                elif [[ $DROP == after ]]; then
+                    "$@"
+                fi
+                exit 255
+            fi
+            exec "$@" ;;
+        *"bash -s") cat "$HOME/tgz" ;;
+    esac
+    cat >/dev/null"""
+    return end(tmp, copy_of(GOOD), answers=answers, ssh=ssh, flock="", lane_env={
+        "TEAM_RUNS_ROOT": str(tmp / "runs"), "LANE_PLUGIN": str(plugin), **env,
+    })
+
+
+@pytest.mark.parametrize("drop", ["before", "presend", "after"])
+def test_manual_end_reconnects_without_missing_or_repeating_the_request(tmp_path, drop):
+    (tmp_path / "interrupt").write_text("""
+set -T
+trap 'if [[ $BASH_COMMAND == *"/bin/team"*" send "* ]]; then echo stopped >> "$HOME/stops"; exit 1; fi' DEBUG
+""")
+    deleted, run = manual(tmp_path, "y\n\nq\n", DROP=drop)
+    if drop == "presend":
+        assert (tmp_path / "stops").exists()
+    assert not deleted and "Waiting for: lead" in run.stdout
+    assert sorted(line.split()[3] for line in (tmp_path / "sent").read_text().splitlines()) == ["lead", "worker"]
+
+
+@pytest.mark.parametrize("status,attempts", [(1, 2), (2, 2), (3, 1), (4, 1)])
+def test_manual_end_retries_only_undelivered_seats(tmp_path, status, attempts):
+    deleted, run = manual(tmp_path, "y\n\n\nq\n", LEAD_STATUS=str(status))
+    assert not deleted and "Waiting for: lead" in run.stdout
+    recipients = [line.split()[3] for line in (tmp_path / "sent").read_text().splitlines()]
+    assert sorted(recipients) == ["lead"] * attempts + ["worker"]
+
+
+def test_manual_end_waits_for_real_replies_and_shows_unfinished_work(tmp_path):
+    deleted, run = manual(tmp_path, "y\n\nq\n")
+    assert not deleted and not (tmp_path / "saved").exists()
+    sent = (tmp_path / "sent").read_text().splitlines()
+    assert len(sent) == 2 and {line.split()[3] for line in sent} == {"lead", "worker"}
+    assert all("--when-idle" in line and "board handoff" in line and "shutdown-ready" in line for line in sent)
+    assert "T67 taken" in run.stdout and "Waiting for: lead" in run.stdout
+    assert "Waiting for: lead worker" not in run.stdout
+    checks = (tmp_path / "checks").read_text().splitlines()
+    assert len(checks) == 2 and checks[0].split()[-1] == checks[1].split()[-1]
+    for line in sent:
+        command = line.split("When safe to stop, run: ")[1].split(" --from minder")[0]
+        assert shlex.split(command) == [
+            str(tmp_path / "custom plugin/bin/team"), "log", "$TEAM_SEAT", "shutdown-ready", checks[0].split()[-1],
+        ]
+        assert '"$TEAM_SEAT"' in command
+
+
+def test_manual_end_closes_board_even_if_ssh_loses_the_reply(tmp_path):
+    deleted, run = manual(tmp_path, "y\n\n", CLEAR="1", ALL_READY="1", DROP="after")
+    assert deleted and (tmp_path / "runs/this-run/ended").exists(), run.stderr
+
+
+def test_manual_end_refuses_work_started_during_the_final_check(tmp_path):
+    deleted, _ = manual(tmp_path, "y\nq\n", CLEAR="1", ALL_READY="1", NEW_WORK="1")
+    assert not deleted and not (tmp_path / "saved").exists()
+
+
+@pytest.mark.parametrize("answers,env,delete", [
+    ("y\nnow\n", {}, True), ("y\n", {"CLEAR": "1", "ALL_READY": "1"}, True),
+    ("y\n", {"CLEAR": "1"}, False), ("y\n", {"ALL_READY": "1"}, False),
+    ("y\n", {"OFFLINE": "1"}, False), ("y\nnow\n", {"OFFLINE": "1"}, True),
+])
+def test_manual_end_needs_clear_board_and_every_seat_or_explicit_now(tmp_path, answers, env, delete):
+    deleted, run = manual(tmp_path, answers, **env)
+    assert bool(deleted) == delete, run.stderr
+    assert (tmp_path / "runs/this-run/ended").exists() == bool(env.get("ALL_READY") and env.get("CLEAR"))
+    if delete:
+        assert next((tmp_path / "saved/x").glob("*/run.json")).is_file()
+    else:
+        assert not (tmp_path / "saved").exists()
 
 
 SESSION = "6a79b069-3f65-48d5-bca8-62b402ab8aee"
@@ -512,7 +629,7 @@ def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_p
     kept = tmp_path / "saved" / "x" / "2026-01-04-090653-sbx_1"
     kept.mkdir(parents=True)
     (kept / "run.json").write_text('{"lane": "x", "session": null, "vm": "sbx_1", "saved_at": "2026-01-04T09:06:53+0000"}')
-    deleted, run = end(tmp_path, b"", ssh=f"echo copied >> {tmp_path}/copied; exit 1")
+    deleted, run = end(tmp_path, b"", answers="y\n", ssh=f"echo copied >> {tmp_path}/copied; exit 1")
     assert deleted == ["--cloud rm x --force"], run.stderr
     assert not (tmp_path / "copied").exists()
     assert [d.name for d in (tmp_path / "saved" / "x").iterdir()] == [kept.name]
@@ -2278,3 +2395,70 @@ def test_sign_in_refuses_a_wrong_name_lane_or_argument_count_and_sends_nothing(t
     assert 'cat > $HOME/"$0".json' not in did and "send orchestrator" not in did
     if code == 2:
         assert "./lane sign-in <lane> <name>" in run.stderr
+
+
+def test_manual_acknowledgement_belongs_to_this_request_and_run(tmp_path, pg_dsn):
+    run = tmp_path / "runs/current"
+    run.mkdir(parents=True)
+    (run / "lineup.json").write_text("{}")
+    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn}))
+    env = fake(tmp_path, flock="", team="""echo '[{"tab":"agent1"}]'""", board="") | {
+        "TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(tmp_path),
+    }
+
+    def sql(statement):
+        subprocess.run(["psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-d", pg_dsn, "-c", statement], check=True)
+
+    def check():
+        return subprocess.run(["bash", HERE / "sync/wind-down.sh", "new"], env=env, capture_output=True, text=True)
+
+    sql("insert into runs (team, id, scratch) values ('x', 'current', 'a'), ('x', 'past', 'b');"
+        "insert into logbook (team, run_id, seat, event, detail) values "
+        "('x', 'current', 'agent1', 'shutdown-ready', 'old'), ('x', 'past', 'agent1', 'shutdown-ready', 'new')")
+    assert "Waiting for: agent1" in check().stdout
+    sql("insert into logbook (team, run_id, seat, event, detail) values ('x', 'current', 'agent1', 'shutdown-ready', 'new')")
+    assert check().returncode == 0
+
+
+def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path):
+    # Exercise the VM's actual Git and tar commands, with no access to the host's processes.
+    repo = tmp_path / "workspace/r"
+    tree = repo / ".worktrees/fix"
+    env = fake(tmp_path, flock="", pg_isready="",
+               psql="cat >/dev/null; echo 'events|1'") | {"COPYFILE_DISABLE": "1"}
+    (tmp_path / ".gitconfig").write_text("[user]\n name = a\n email = a@example.com\n")
+    git("init", "-q", repo, env=env)
+    (repo / "tracked").write_text("start\n")
+    git("-C", repo, "add", "tracked", env=env)
+    git("-C", repo, "commit", "-qm", "base", env=env)
+    git("-C", repo, "worktree", "add", "-qb", "fix", tree, env=env)
+    (tree / "tracked").write_text("edited\n")
+    (tree / "new file").write_text("unsaved")
+    (repo / "other").write_text("keep")
+    nested = repo / "other checkout"
+    git("init", "-q", nested, env=env)
+    (nested / ".gitignore").write_text(".env\n")
+    git("-C", nested, "add", ".gitignore", env=env)
+    git("-C", nested, "commit", "-qm", "local only", env=env)
+    (nested / ".env").write_text("ignored")
+    (nested / "unfinished").write_text("keep")
+    (tmp_path / LOG).parent.mkdir(parents=True)
+    (tmp_path / LOG).write_text("trace")
+    shm = tmp_path / "shm"
+    shm.mkdir()
+    script = (HERE / "sync/pack.sh").read_text().replace("/dev/shm", str(shm))
+    script = script[:script.index("seat_of()")] + script[script.index("export GIT_OPTIONAL_LOCKS"):]
+    packed = subprocess.run(["bash", "-s"], input=script.encode(), capture_output=True, env=env)
+    assert packed.returncode == 0, packed.stderr
+    with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as saved:
+        base = "lane-saved/unpushed/r/workspace/r"
+        assert b"+edited" in saved.extractfile(base + "/.worktrees/fix.patch").read()
+        child = "lane-saved/unpushed/r/nested/workspace/r/other checkout"
+        for name, expected in [(base, "other"), (base + "/.worktrees/fix", "new file"),
+                               (child + "/workspace/r/other checkout", "unfinished")]:
+            with tarfile.open(fileobj=saved.extractfile(name + ".new-files.tar")) as added:
+                assert added.getnames() == [expected]
+        assert saved.extractfile(child + "/commits.bundle").read().startswith(b"# v")
+        # On the Mac bsdtar reads only the last -T. Check the trace in the VM manifest.
+        assert hashlib.sha256(b"trace").hexdigest().encode() in saved.extractfile("lane-saved/files.sha256").read()
+        assert saved.extractfile("lane-saved/unpushed/r/commits.bundle").read().startswith(b"# v")

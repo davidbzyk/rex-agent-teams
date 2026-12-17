@@ -22,7 +22,15 @@ With an hour left before [the lane’s deadline](starting.md#how-long-it-lasts),
 ./lane rm <lane>
 ```
 
-It asks first, then does the same five steps. If a check fails, it asks whether to delete the lane anyway.
+Choose **`y`** to wind down. Your Mac contacts every seat in the live roster directly via `team send --when-idle`, including the orchestrator. Each seat gets the request even if delivery to another fails. It asks them to stop taking or assigning work, finish a safe step, push only authorized changes that passed review, verify any push and leave a ticket handoff. The request grants no new permission to push.
+
+The terminal lists missing acknowledgements and shows `board left`. Every ten seconds, or when you press Enter, the Mac checks again. The VM tracks delivery to each seat across SSH reconnects. It retries failed sends and waits for a reply from anyone who already received the request or may have received it. Each seat acknowledges with the `team log` command in its message. Only replies from this run for this request count. Once every seat acknowledges, `board left --end` checks for unfinished work and closes a clear board to changes under the same lock. The same five steps above then start automatically. If you keep the VM after a failed save or lost connection, use `board left --resume` before continuing work on a closed board.
+
+- Type **`now`** at either prompt to stop immediately and start the checked save. Use it if a seat is rate-limited, the team never started, or you are retrying a save. At the first prompt this skips sending messages.
+- Type **`q`** while waiting to exit without starting the save. Already sent requests still stand. The lane keeps billing while running, and its normal deadline and automatic shutdown still apply.
+- If the copy fails verification, answer **`n`** to “Delete anyway?” to keep the VM for recovery. `now` never skips verification.
+
+The Mac supplies the shutdown script over SSH. It works with an existing image that has the team and board commands.
 
 ## What is saved
 
@@ -42,6 +50,8 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 `commits` is `{"start": ..., "end": ...}`. Each reading has `at` (UTC), `repo` (owner/name), `remote` (the default branch on GitHub at that moment: `ref` and `sha`, or `error` when GitHub could not be read) and `checkout` (the lane's clone: `path`, `sha`, `branch`, and `dirty` when it held changes not committed). `start` is taken by `lane-start` right after the repo is pulled, before any seat starts, and is never taken again in that lane; `end` by `lane-done`, or by the save when the lane ended without it. A reading the lane could not give is null. A run of the work is `start.checkout.sha` to `end.remote.sha`.
 
 The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` table says which session logs are whose: `agents` lists each seat's CLI sessions, oldest first, as `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, so `select name, agents from lane` matches every log to its seat. Once a run is all in its folder (and its logs converted, with `LANE_CONVERT`), the save adds a row to the `saved` table (`vm`, `lane`, `folder`, `saved_at`), whose trigger notifies channel `run_saved`: trace-to-skill listens there to refine from the run, and reads the table to catch up on runs saved while it was off. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
+
+Each registered worktree is saved once. The parent’s untracked-file archive skips nested checkouts, including their Git metadata and ignored files. An independent checkout listed by Git as an untracked directory gets its own save under `lane-saved/unpushed/<repo>/nested/<checkout path from home>/`. To restore it, use that folder as `U` in the instructions below.
 
 Work inside a git submodule stops the save: the lane stays up until you push that work yourself.
 
