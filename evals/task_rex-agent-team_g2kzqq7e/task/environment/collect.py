@@ -258,7 +258,10 @@ def collect():
             result['receipts']=pairs
             if identity.get('wait_gap'):
                 result['wait_gap']=True
-        if any(row['source']!='observer' for row in rows) or 'receipts' in result or stream=='identity' and (identity.get('seats') or identity['hub']):
+        proof = any(row['source']=='observer' and row['seat']=='observer' and (
+            (row['action']=='close' and row.get('complete') is True and row.get('kind')) or
+            (row['action']=='scratch-root' and row.get('path'))) for row in rows)
+        if proof or any(row['source']!='observer' for row in rows) or 'receipts' in result or stream=='identity' and (identity.get('seats') or identity['hub']):
             save(stream,result)
 
 

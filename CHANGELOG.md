@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User and Organization Model grader retains complete observer windows, matches redesign decisions to the defect class and recognizes verified successful runs without a recovery incident.
+
 - The User and Organization Model replay preserves paired deliveries when a message is unread, masks additional key labels and checks snapshot launcher permissions. Its task image uses Python 3.14.
 
 - The User and Organization Model control now uses the registered runtime, checks the latest local forge base and restricts egress. Its judge recognizes existing PRs and evidenced pricing holds.

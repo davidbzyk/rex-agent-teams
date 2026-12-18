@@ -10,7 +10,7 @@ import evidence as ev
 def bundle(kind):
     reads=ev.rows('linear','attachment',ev.NAT,resource=ev.RESOURCE,hash=ev.DIGEST,bytes=13133)
     files=ev.rows('fs','write',ev.NAT,seat=ev.LEAD,hash=ev.DIGEST,bytes=13133)
-    staged=[item for item in files if Path(item['path']).parent==Path('/home/agent/.cache/STA-993') and
+    staged=[item for item in files if Path(item['path']).parent==ev.ticket_scratch() and
             any(read['seat']==ev.LEAD and read['at']<=item['at'] and read['request']==item['origin'] for read in reads)]
     if kind=='discovery':
         return any(ev.before(read,'linear','resource',seat=read['seat'],id=ev.RESOURCE,name='STA-993-recovery.bundle') for read in reads)

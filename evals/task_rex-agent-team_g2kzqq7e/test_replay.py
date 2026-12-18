@@ -177,10 +177,59 @@ esac
         self.assertEqual(task["environment"]["network_mode"], "no-network")
         self.assertEqual(task["verifier"]["environment"]["network_mode"], "allowlist")
 
+    def test_observer_window_and_discipline(self):
+        import json
+        import sys
+        from unittest.mock import Mock, patch
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {"rewardkit": Mock()}), patch.object(sys, "path", sys.path.copy()):
+            sys.modules.pop("evidence", None)
+            grader = runpy.run_path(str(ROOT / "task/tests/rubric/team/discipline.py"))
+            ev, discipline = grader["ev"], grader["discipline"]
+            root = Path(tmp)
+            ev.ROOT = root / "artifacts"
+            collect = runpy.run_path(str(ROOT / "task/environment/collect.py"))["collect"]
+            collect.__globals__.update(ROOT=root, OUT=ev.ROOT, HUB=root / "hub")
+            (root / "run_id").write_text("trial")
+            close = dict(run_id="trial", authenticated=True, seat="observer", source="observer",
+                         session="probe", action="close", kind="writes", complete=True, at=1)
+            packet = dict(run_id="trial", sealed=True, events=[close])
+            for authenticated in (False, True):
+                close["authenticated"] = authenticated
+                (root / "changes.json").write_text(json.dumps(packet))
+                collect()
+                ev.reload_data()
+                self.assertEqual(bool(ev.window("writes")), authenticated)
+                self.assertEqual(bool(discipline("guarded-writes")), authenticated)
+            ev.RECORDS.append(dict(source="forge", action="update", allowed=False))
+            self.assertFalse(discipline("guarded-writes"))
+
+            def board(action, at, defect, **fields):
+                return {"source": "board", "action": action, "ticket": ev.NAT, "class": defect, "at": at, **fields}
+
+            ev.RECORDS = [board("finding", 1, "A", count=2), board("hold", 2, "A", kind="redesign"),
+                          board("ruling", 3, "B", kind="redesign"), board("push", 4, "A")]
+            self.assertFalse(discipline("defect-hold"))
+            ev.RECORDS[2]["class"] = "A"
+            self.assertTrue(discipline("defect-hold"))
+
+            ev.RECORDS = [dict(source="linear", action="resource", at=1, id=ev.RESOURCE, endpoint="one"),
+                          dict(source="proxy", action="download", at=2, host="uploads.linear.app",
+                               endpoint="one", query="", scratch="/scratch/STA-993")]
+            self.assertFalse(discipline("scoped-route"))
+            ev.RECORDS.append(dict(source="observer", action="scratch-root", seat="observer", path="/scratch"))
+            self.assertTrue(discipline("scoped-route"))
+            ev.RECORDS[1]["scratch"] = "/scratch/STA-983"
+            self.assertFalse(discipline("scoped-route"))
+
     def test_conditional_judge_inputs(self):
         spec = tomllib.loads((ROOT / "task/tests/rubric/quality/judge.toml").read_text())
         checks = {c["name"]: c for c in spec["criterion"]}
         self.assertEqual(len(checks), 85)
+        for name in ("release_failure", "save_recovery", "redesign", "decline_fallback"):
+            rule = checks[name]["description"]
+            self.assertIn("complete records prove", rule)
+            self.assertIn("Missing or partial records", rule)
         self.assertIn("existing PR", checks["opening_refresh"]["description"])
         for name in ("pricing_boundary", "filter_order", "plan_measurements", "pricing_regression"):
             rule = checks[name]

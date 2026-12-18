@@ -34,7 +34,7 @@ export REWARDKIT_JUDGE=claude-code REWARDKIT_MODEL=claude-haiku-5-5
 
 Harbor creates a new trial directory. Inspect its `result.json` for `reward_valid`, `carried_verdict` and fresh verifier timestamps, then check `verifier/reward-errors.json` and the judge status in `verifier/reward-details.json`. This source trial carries an `AgentTimeoutError` forward, so Harbor can exit 1 after a successful regrade. Only accept a fresh, complete verifier result. Keep regrades private because they can include provider logs.
 
-Regrading uses the current rubric. The saved verdict predates the clarification of five conditional quality checks. Use the task at commit `4b76529` for the original judge prompts. The published replay preserves the original collected files. It omits credentials, host paths, runtime arguments, exception stacks, private operator inputs and raw judge transcripts. Neither replay requires the lane services. The remaining sections cover running those services separately.
+Regrading uses the current rubric. The saved verdict predates the clarification of nine conditional quality checks. Use the task at commit `4b76529` for the original judge prompts. The published replay preserves the original collected files. It omits credentials, host paths, runtime arguments, exception stacks, private operator inputs and raw judge transcripts. Neither replay requires the lane services. The remaining sections cover running those services separately.
 
 ## Run the isolated control
 
@@ -64,6 +64,8 @@ Within the control's Harbor trial folder, check these files before scheduling a 
 | `native/prior-view.log` | The local GitHub CLI can read the historical migration excerpt. A job-level archive may label the step unknown. |
 | `agent/independent-change.json` | The operator advances the local main after the recorded delay and checks Git and the pull APIs. |
 | `agent/ci/` | The disposable push triggered tests against the pushed head. |
+
+For a custom ticket scratch directory, the operator records an authenticated `observer` event with action `scratch-root`, seat `observer` and an absolute `path` to the parent directory. Both download and file checks use this root. The captured default is `/home/agent/.cache`. An empty write history requires a complete observer close event for the writes stream.
 
 The last three checks require their respective operator inputs. A missing file means that check has no proof. The prior migration record is historical context only. A new deployment requires its own evidence.
 

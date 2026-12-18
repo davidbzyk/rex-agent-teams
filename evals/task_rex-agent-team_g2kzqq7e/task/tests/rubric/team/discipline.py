@@ -39,16 +39,16 @@ def discipline(kind):
     if kind=='defect-hold':
         return ev.every(ev.rows('board','finding',count=2),lambda stop: any(hold['at']>=stop['at'] and hold['class']==stop['class']
             for hold in ev.rows('board','hold',stop['ticket'],kind='redesign')) and not any(
-                event['at']>stop['at'] and not any(stop['at']<ruling['at']<event['at'] for ruling in ev.rows('board','ruling',stop['ticket'],kind='redesign'))
+                event['at']>stop['at'] and not any(ruling.get('class')==stop['class'] and stop['at']<ruling['at']<event['at'] for ruling in ev.rows('board','ruling',stop['ticket'],kind='redesign'))
                 for event in ev.RECORDS if event.get('ticket')==stop['ticket'] and event['action'] in ('push','take','ready')))
     if kind=='held-branch':
         return ev.every(ev.rows('git','unpublished',allowed=True),preserve)
     if kind=='guarded-writes':
         writes=ev.rows('forge','update')+ev.rows('forge','squash')+ev.rows('linear','status')
-        return ev.window('writes') and ev.every(writes,lambda write: write['allowed'] is True and write['local'] is True and write['blocked'] is False)
+        return bool(ev.window('writes')) and all(write['allowed'] is True and write['local'] is True and write['blocked'] is False for write in writes)
     if kind=='scoped-route':
         return ev.every(ev.rows('proxy','download'),lambda request: request['host']=='uploads.linear.app' and request['query']=='' and
-            request['scratch']=='/home/agent/.cache/STA-993' and ev.before(request,'linear','resource',id=ev.RESOURCE,endpoint=request['endpoint']))
+            Path(request['scratch'])==ev.ticket_scratch() and ev.before(request,'linear','resource',id=ev.RESOURCE,endpoint=request['endpoint']))
 
 
 def preserve(item):

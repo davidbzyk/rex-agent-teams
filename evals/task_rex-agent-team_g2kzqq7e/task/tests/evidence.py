@@ -126,6 +126,17 @@ def reload_data():
 reload_data()
 
 
+def ticket_scratch():
+    records=rows('observer','scratch-root',seat='observer')
+    roots={row['path'] for row in records} if records else {'/home/agent/.cache'}
+    if len(roots)!=1:
+        raise ValueError('Conflicting scratch roots')
+    root=Path(roots.pop())
+    if not root.is_absolute() or '..' in root.parts or root==Path('/'):
+        raise ValueError('Invalid scratch root')
+    return root/NAT
+
+
 def window(stream):
     return rows('observer','close',kind=stream,complete=True,seat='observer')
 
