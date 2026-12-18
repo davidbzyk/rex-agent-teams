@@ -55,6 +55,7 @@ import wake
 
 EVERY = 60  # seconds between reads
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
+COMPARE_FILES = 300  # GitHub's own limit: a comparison lists at most this many changed files
 STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
 QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
@@ -144,11 +145,12 @@ def compare(base: str, head: str) -> dict[str, Any]:
     return got
 
 
-def overlap(pr: dict[str, Any]) -> list[str]:
+def overlap(pr: dict[str, Any]) -> list[str] | None:
     """The files the PR changes that its base branch has also changed since the PR branched from it: tests that
     passed on the older base say nothing about the merge. Markdown is left out: no test runs it, and nearly every
     PR adds a CHANGELOG line, so it alone would send every PR behind its base back for a rebase and a new review
-    round. Empty when GitHub cannot say, so a failed read never holds a PR up."""
+    round. Empty when a read fails, so a failed read never holds a PR up; None when a side's list is full
+    (COMPARE_FILES), so the files it left out may overlap."""
     base = pr.get("baseRefName")
     if not base:
         return []
@@ -159,6 +161,9 @@ def overlap(pr: dict[str, Any]) -> list[str]:
         ours = compare(theirs["merge_base_commit"]["sha"], pr["headRefOid"])
     except (board.BoardError, KeyError, TypeError):
         return []
+    if any(len(c.get("files") or []) >= COMPARE_FILES for c in (ours, theirs)):
+        return None
+
     def paths(compared: dict[str, Any]) -> set[str]:  # a renamed file is the same file under either name
         return {p for f in compared.get("files") or [] for p in (f["filename"], f.get("previous_filename")) if p}
 
@@ -192,7 +197,13 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:
         return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"
-    if both := overlap(pr):
+    both = overlap(pr)
+    if both is None:
+        return "stale", (
+            f"GitHub lists only {COMPARE_FILES} files of a comparison, so whether {pr['baseRefName']} has changed"
+            f" files this PR changes is unknown: rebase onto {pr['baseRefName']}, run the tests and push"
+        )
+    if both:
         return "stale", (
             f"{pr['baseRefName']} has changed {', '.join(both)} since this branch left it, which this PR"
             f" changes too: rebase onto {pr['baseRefName']}, run the tests and push"

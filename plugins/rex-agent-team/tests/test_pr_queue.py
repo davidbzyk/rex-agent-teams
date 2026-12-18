@@ -502,6 +502,17 @@ def test_every_overlapping_file_is_named(monkeypatch):
     assert state == "stale" and all(n in text for n in names) and "more" not in text
 
 
+def test_a_comparison_github_cut_short_is_stale_as_unknown(monkeypatch):
+    """GitHub lists at most 300 files: a shared file can be among the ones it left out."""
+    full = files(*(f"m{i}.py" for i in range(pr_queue.COMPARE_FILES)))
+    compares = {
+        ("h1", "main"): {"ahead_by": 40, "merge_base_commit": {"sha": "mb"}, "files": full},
+        ("mb", "h1"): {"ahead_by": 1, "files": files("a.py")},
+    }
+    state, text = done(monkeypatch, compares)
+    assert state == "stale" and "unknown" in text and "rebase onto main" in text
+
+
 def test_a_pr_whose_base_moved_elsewhere_is_clean(monkeypatch):
     compares = {
         ("h1", "main"): {"ahead_by": 3, "merge_base_commit": {"sha": "mb"}, "files": files("README.md")},
