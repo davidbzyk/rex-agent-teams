@@ -151,16 +151,20 @@ def overlap(pr: dict[str, Any]) -> list[str] | None:
     passed on the older base say nothing about the merge. Markdown is left out: no test runs it, and nearly every
     PR adds a CHANGELOG line, so it alone would send every PR behind its base back for a rebase and a new review
     round. Empty when a read fails, so a failed read never holds a PR up; None when a side's list is full
-    (COMPARE_FILES), so the files it left out may overlap."""
-    base = pr.get("baseRefName")
+    (COMPARE_FILES), so the files it left out may overlap. The base is compared at the tip the queue read
+    (`baseRefOid`), set as `compared` once GitHub answered, so only an answer is kept and a failed read is
+    asked again next minute."""
+    base = pr.get("baseRefOid") or pr.get("baseRefName")
     if not base:
         return []
     try:
         theirs = compare(pr["headRefOid"], base)
-        if not theirs.get("ahead_by"):
-            return []
-        ours = compare(theirs["merge_base_commit"]["sha"], pr["headRefOid"])
+        if theirs.get("ahead_by"):
+            ours = compare(theirs["merge_base_commit"]["sha"], pr["headRefOid"])
     except (board.BoardError, KeyError, TypeError):
+        return []
+    pr["compared"] = pr.get("baseRefOid")
+    if not theirs.get("ahead_by"):
         return []
     if any(len(c.get("files") or []) >= COMPARE_FILES for c in (ours, theirs)):
         return None
@@ -200,7 +204,8 @@ def clear(pr: dict[str, Any], was: dict[str, Any] | None = None) -> tuple[str, s
     if pr["open"]:
         return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"
     was = was or {}
-    if was.get("state") in COMPARED and (was.get("head"), was.get("base")) == (pr["headRefOid"], pr.get("baseRefOid")):
+    if was.get("state") in COMPARED and was.get("base") and (was["head"], was["base"]) == (pr["headRefOid"], pr.get("baseRefOid")):
+        pr["compared"] = was["base"]
         return was["state"], was.get("text", "")  # GitHub is not asked again each minute for the same two tips
     both = overlap(pr)
     if both is None:
@@ -235,9 +240,9 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
         got = clear(pr, was) if minder.insider(pr) else None
         if not got:
             continue
-        base = pr.get("baseRefOid") if got[0] in COMPARED else None  # the base tip its comparison was of
+        base = pr.get("compared")  # the base tip GitHub answered for; none when the read failed
         same = (was.get("head"), was.get("state"), was.get("open", [])) == (pr["headRefOid"], got[0], pr["open"])
-        if same and was.get("base") == base:
+        if same and base in (None, was.get("base")):  # a failed read changes nothing, and is asked again next minute
             continue
         e = board.event(
             "pr-queue", "clear", board.NO_TICKET, pr=pr["number"], head=pr["headRefOid"], state=got[0],
