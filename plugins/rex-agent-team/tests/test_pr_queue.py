@@ -482,6 +482,26 @@ def test_a_pr_whose_base_changed_its_files_since_it_branched_is_stale(monkeypatc
     assert "b.py" not in text and "README.md" not in text
 
 
+def test_a_file_the_base_renamed_while_the_pr_changed_it_is_stale(monkeypatch):
+    compares = {
+        ("h1", "main"): {"ahead_by": 1, "merge_base_commit": {"sha": "mb"},
+                         "files": [{"filename": "new.py", "previous_filename": "old.py"}]},
+        ("mb", "h1"): {"ahead_by": 1, "files": files("old.py")},
+    }  # fmt: skip
+    state, text = done(monkeypatch, compares)
+    assert state == "stale" and "old.py" in text
+
+
+def test_every_overlapping_file_is_named(monkeypatch):
+    names = [f"f{i}.py" for i in range(7)]
+    compares = {
+        ("h1", "main"): {"ahead_by": 1, "merge_base_commit": {"sha": "mb"}, "files": files(*names)},
+        ("mb", "h1"): {"ahead_by": 1, "files": files(*names)},
+    }
+    state, text = done(monkeypatch, compares)
+    assert state == "stale" and all(n in text for n in names) and "more" not in text
+
+
 def test_a_pr_whose_base_moved_elsewhere_is_clean(monkeypatch):
     compares = {
         ("h1", "main"): {"ahead_by": 3, "merge_base_commit": {"sha": "mb"}, "files": files("README.md")},

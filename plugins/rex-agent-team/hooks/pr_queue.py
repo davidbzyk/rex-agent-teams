@@ -159,8 +159,10 @@ def overlap(pr: dict[str, Any]) -> list[str]:
         ours = compare(theirs["merge_base_commit"]["sha"], pr["headRefOid"])
     except (board.BoardError, KeyError, TypeError):
         return []
-    mine = {f["filename"] for f in ours.get("files") or [] if not f["filename"].endswith(".md")}
-    return sorted(mine.intersection(f["filename"] for f in theirs.get("files") or []))
+    def paths(compared: dict[str, Any]) -> set[str]:  # a renamed file is the same file under either name
+        return {p for f in compared.get("files") or [] for p in (f["filename"], f.get("previous_filename")) if p}
+
+    return sorted(p for p in paths(ours) & paths(theirs) if not p.endswith(".md"))
 
 
 def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
@@ -191,9 +193,8 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
     if pr["open"]:
         return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"
     if both := overlap(pr):
-        more = f" and {len(both) - 5} more" if len(both) > 5 else ""
         return "stale", (
-            f"{pr['baseRefName']} has changed {', '.join(both[:5])}{more} since this branch left it, which this PR"
+            f"{pr['baseRefName']} has changed {', '.join(both)} since this branch left it, which this PR"
             f" changes too: rebase onto {pr['baseRefName']}, run the tests and push"
         )
     return "clean", f"no open threads and checks done: run `board ready {pr['number']}`"
