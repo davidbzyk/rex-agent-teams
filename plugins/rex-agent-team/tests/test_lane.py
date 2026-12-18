@@ -849,7 +849,7 @@ def test_tailscale_starts_where_the_sandbox_refuses_to_shield_it_from_the_memory
     env = fake(
         tmp_path,
         # The lane's own root paths, put under tmp
-        sudo=f'set -- "${{@//\\/run\\/tailscale/{root}}}"; exec "${{@//\\/tmp\\//{root}/}}"',
+        sudo=f'set -- "${{@//\\/run\\/tailscale/{root}}}"; exec "${{@//\\/tmp\\/tailscaled.log/{root}/tailscaled.log}}"',
         mktemp=f': > {tmp_path}/key; echo {tmp_path}/key',
         choom='echo "choom: failed to set score adjust value: Permission denied" >&2; exit 1',
         tailscale="",
