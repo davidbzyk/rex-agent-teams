@@ -59,7 +59,7 @@ RED = ("FAILURE", "ERROR")
 MODEL_DOWN = re.compile(r"^\W*(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE)\b")
 
 BOT_MARKUP = re.compile(
-    r"<!--.*?-->|<details\b[^>]*>.*?</details>|<picture\b[^>]*>.*?</picture>|<img\b[^>]*>", re.DOTALL | re.IGNORECASE
+    r"""<!--.*?-->|<(/?)(details|picture|img)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>""", re.DOTALL | re.IGNORECASE
 )
 
 WROTE = "... on Comment { body authorAssociation author { __typename login } }"
@@ -102,6 +102,28 @@ def unfinished(number: int, cwd: str | None) -> list[str]:
     return board.unreviewed(p, lambda oid: board.commit_suites(oid, cwd, None))[0]
 
 
+def bot_text(body: str) -> str:
+    """Remove complete bot blocks, leaving the surrounding Markdown and unmatched tags alone."""
+    parts: list[str] = []
+    blocks: list[tuple[str, int]] = []
+    last = 0
+    for match in BOT_MARKUP.finditer(body):
+        parts.append(body[last:match.start()])
+        last = match.end()
+        closing, tag = match.groups()
+        if not tag or tag.lower() == "img":  # comment or image
+            continue
+        if closing and blocks and blocks[-1][0] == tag.lower():
+            _, start = blocks.pop()
+            del parts[start:]
+            continue
+        if not closing:
+            blocks.append((tag.lower(), len(parts)))
+        parts.append(match.group())
+    parts.append(body[last:])
+    return re.sub(r"\n{3,}", "\n\n", "".join(parts)).strip()
+
+
 def words(key: str, cwd: str) -> str:
     """What the reviewers wrote in thread or comment `key`. A bot has to be installed on the repo."""
     n = (board.gh_graphql({"id": key}, cwd, None, WORDS).get("data") or {}).get("node") or {}
@@ -121,7 +143,7 @@ def words(key: str, cwd: str) -> str:
         known = who.get("__typename") == "Bot" or (insider(c) and may[login])
         body = str(c.get("body")) if known else "(not a person of this repo: leave it, and tell the orchestrator)"
         if who.get("__typename") == "Bot":  # keep the finding and link, skip the bot's prompt
-            body = re.sub(r"\n{3,}", "\n\n", BOT_MARKUP.sub("", body)).strip()
+            body = bot_text(body)
         out += [f"{who.get('login')}: {body}", str(c.get("url"))]
     return "\n".join(out)
 
