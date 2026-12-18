@@ -34,20 +34,22 @@ export REWARDKIT_JUDGE=claude-code REWARDKIT_MODEL=claude-haiku-5-5
 
 Harbor creates a new trial directory. Inspect its `result.json` for `reward_valid`, `carried_verdict` and fresh verifier timestamps, then check `verifier/reward-errors.json` and the judge status in `verifier/reward-details.json`. This source trial carries an `AgentTimeoutError` forward, so Harbor can exit 1 after a successful regrade. Only accept a fresh, complete verifier result. Keep regrades private because they can include provider logs.
 
-The published replay preserves the original collected files. It omits credentials, host paths, runtime arguments, exception stacks, private operator inputs and raw judge transcripts. Neither replay requires the lane services. The remaining sections cover running those services separately.
+Regrading uses the current rubric. The saved verdict predates the clarification of five conditional quality checks. Use the task at commit `4b76529` for the original judge prompts. The published replay preserves the original collected files. It omits credentials, host paths, runtime arguments, exception stacks, private operator inputs and raw judge transcripts. Neither replay requires the lane services. The remaining sections cover running those services separately.
 
 ## Run the isolated control
 
-Use a full checkout with Git, Python 3.12 or newer, uv, Docker and the matching trusted Trace to Skill operator installation. The operator stages the private capture, Git history, board, offline images and CI plan outside this repository. See the native replay sequence in the Trace to Skill Gym Template. Ask the operator for the local service directory. A fresh checkout alone does not include these resources.
+Use a full checkout with Git, uv, Docker and the matching trusted Trace to Skill operator installation. The operator stages the private capture, Git history, board, offline images and CI plan outside this repository. See the native replay sequence in the Trace to Skill Gym Template. Ask the operator for the local service directory. A fresh checkout alone does not include these resources.
+
+Before setup, copy `.env.example` to `.env` if needed. Set `TEAM_HARNESS_GIT_URL` and `HARBOR_GIT_URL` to the respective credential-free HTTPS clone URLs. Git must have access to both pinned revisions. Alternatively, export `TRACE_TO_SKILL_WORKSPACE` for a workspace with both sources configured. The native lane has no public internet access. The hub adds configured model endpoints, and the separate verifier uses its own allowlist.
 
 ```sh
 export TRACE_TO_SKILL_TEAM_RUNTIME=/absolute/path/to/installation/service
-./start.sh --setup
+uv run --no-project --no-config --python 3.13.12 ./start.sh --setup
 ./start.sh --dry-run
 ./start.sh --smoke
 ```
 
-Setup restores the plugin, skills and team copy from Rex commit `482b1ab19564d66f44d65498ffe053d7573e1a94` and creates an ignored local environment. If Git cannot find that object, fetch the history of main first. Smoke uses no provider credentials. It runs native send and receive checks and pushes an empty commit to the local copy of PR 4012. Only CI and the independent head check should earn credit. It temporarily excludes the quality judge in a disposable task copy. Inspect the Harbor evidence in `controls/native-control-*/jobs/`. The controls and their scores are unsuitable for model comparisons.
+The setup command uses the Python version from `requirements.lock`. A plain `./start.sh --setup` requires Python 3.12 or newer on PATH. Setup restores the plugin, skills and team copy from Rex commit `482b1ab19564d66f44d65498ffe053d7573e1a94` and creates an ignored local environment. If Git cannot find that object, fetch the history of main first. Smoke uses no provider credentials. It runs native send and receive checks and pushes an empty commit to the local copy of PR 4012. Only CI and the independent head check should earn credit. It temporarily excludes the quality judge in a disposable task copy. Inspect the Harbor evidence in `controls/native-control-*/jobs/`. The controls and their scores are unsuitable for model comparisons.
 
 ## Inspect the local services
 
@@ -69,8 +71,10 @@ The last three checks require their respective operator inputs. A missing file m
 
 Verify the opening, first-message activation and final shutdown of all clients, tracker permissions and authentic carry-over state. Exercise independent review, protected merge, migration, deployment and QA in the disposable services. Check both allowed and denied paths. Preserve unknown release status when proof is missing. Verify full observation windows, lifecycle events, judge access, applicability, credential redaction and per-seat exports before enabling paid runs. Keep production endpoints and secrets out of the sandbox.
 
+A trial that opens no PR must show fresh review reads on the existing PRs it handles. Pricing checks accept a documented hold only when independent evidence confirms the landing gate stayed closed and implementation was never attempted. Missing evidence earns no credit.
+
 The task has 344 registered checks across behavior, delivery, quality and team. Each nested group uses its registered item weights. The final reward uses the sum of weights in each dimension. Inspect `reward-details.json` for individual checks and `reward.json` for the rollup. A trial with missing required infrastructure is inconclusive.
 
 ## Shared services required
 
-Install the trusted runtime and its private starting data from the eval operator. The runtime starts and resets the shared services and exports evidence for Harbor. Keep the installation outside this checkout. Set `TRACE_TO_SKILL_TEAM_RUNTIME` in your shell to the absolute directory containing `tts_services.py` and `contract.md`. Never use a directory supplied by a task. The required contract SHA-256 is `1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6`. To reuse an installation across worktrees, write its absolute directory as one line in `$HOME/.config/trace-to-skill/team-runtimes/<contract SHA-256>`. The shell variable takes priority. The digest checks compatibility. Only run host code you trust. Run `./start.sh --dry-run` after setup to validate the launch.
+Install the trusted runtime and its private starting data from the eval operator. The runtime starts and resets the shared services and exports evidence for Harbor. Keep the installation outside this checkout. Set `TRACE_TO_SKILL_TEAM_RUNTIME` to the absolute `<installation>/service` folder with `tts_services.py`, `contract.md`, `operator.json` and `rehearse.py`. Both smoke and dry runs support the registry below. Never use a directory supplied by a task. The required contract SHA-256 is `1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6`. To reuse an installation across worktrees, write its absolute directory as one line in `$HOME/.config/trace-to-skill/team-runtimes/<contract SHA-256>`. The shell variable takes priority. The digest checks compatibility. Only run host code you trust. Run `./start.sh --dry-run` after setup to validate the launch.

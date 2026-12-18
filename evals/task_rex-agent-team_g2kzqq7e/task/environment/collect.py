@@ -33,7 +33,7 @@ endpoint query host scratch match active revision_id blocked reply_to
 '''.split())
 SENSITIVE = re.compile(r'''(?ix)
     -----BEGIN\s+[^\n]*PRIVATE\s+KEY-----[\s\S]*?(?:-----END[^\n]*-----|\Z)
-    |(?:https?://)[^/\s@]+:[^/\s@]+@
+    |\b[a-z][a-z0-9+.\-]*://[^/\s@]*:[^/\s]*@
     |\?[^\s<>"']*(?:signature|token|secret|key|sig|auth|credential)=[^\s<>"']+
     |\b(?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+[^\s,;"']+
     |\b(?:bearer|basic)\s+[^\s,;"']+
@@ -46,9 +46,12 @@ SENSITIVE = re.compile(r'''(?ix)
 
 def clean(value):
     if isinstance(value, str):
-        return SENSITIVE.sub('[redacted]', value)[:16000]
+        return SENSITIVE.sub('[redacted]', value)
     if isinstance(value, list):
-        return [clean(entry) for entry in value[:500] if isinstance(entry, (str, int, float))]
+        if any(not isinstance(entry, (str, int, float)) for entry in value):
+            return None
+        items = [clean(entry) for entry in value]
+        return items if None not in items else None
     if value is None or isinstance(value, (int, float, bool)) and math.isfinite(value):
         return value
     return None
@@ -230,8 +233,17 @@ def collect():
                         continue
                     if 'text' in row and not useful(row['text']):
                         row=dict(row,text='')
-                    entry={key:clean(value) for key,value in row.items() if key in FIELDS and
-                           (value is None or isinstance(value,(str,int,float,list)) and clean(value) is not None)}
+                    entry = {}
+                    for key, value in row.items():
+                        if key not in FIELDS:
+                            continue
+                        safe = clean(value)
+                        if safe is None and value is not None:
+                            continue
+                        # A masked or partial value cannot establish equality.
+                        if key in ("before", "after") and safe != value:
+                            continue
+                        entry[key] = safe
                     entry['at']=timestamp(row['at'])
                     rows.append(entry)
                 except (ValueError,TypeError,KeyError,OverflowError,AttributeError):

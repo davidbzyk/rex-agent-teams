@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User and Organization Model control now uses the registered runtime, checks the latest local forge base and restricts egress. Its judge recognizes existing PRs and evidenced pricing holds.
+
 - Published three redacted seat trajectories and a verifier-only replay of the User and Organization Model diagnostic trial.
 
 - Cloud lanes join Tailscale again. Every new lane stopped at `failed to connect to local tailscaled` once Docker's sandboxes stopped giving root a network device and the right to shield Tailscale from the memory killer. Tailscale now runs in userspace, the proxy's port is relayed onto the lane under the proxy's name, and ssh to `LANE_SSH_HOSTS` goes through Tailscale. Needs `./build && ./lane upload`.

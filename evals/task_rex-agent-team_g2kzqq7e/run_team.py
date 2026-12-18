@@ -334,11 +334,32 @@ def service_directory(contract):
     return Path(location.read_text().strip()) if location.is_file() else Path()
 
 
+def trusted_service():
+    import hashlib
+    directory = service_directory(SERVICE_CONTRACT)
+    if (not directory.is_absolute() or directory.is_symlink()
+            or not (directory / "tts_services.py").is_file()
+            or not (directory / "contract.md").is_file()
+            or hashlib.sha256((directory / "contract.md").read_bytes()).hexdigest() != SERVICE_CONTRACT):
+        sys.exit("Set TRACE_TO_SKILL_TEAM_RUNTIME to the matching trusted installation. See README.md.")
+    return directory
+
+
 def main(pin, args):
+    if args == ["--smoke"]:
+        service = trusted_service()
+        # rehearse.py loads its modules from <installation>/service.
+        if (service.name != "service" or not (service / "operator.json").is_file()
+                or not (service / "rehearse.py").is_file()):
+            sys.exit("Choose the installed <installation>/service directory for the control.")
+        cmd = [sys.executable, "-I", str(service / "rehearse.py"), str(HERE / "task"),
+               str(service.parent), str(HERE / "controls"), "--push-control", "4012"]
+        os.execv(cmd[0], cmd)
+        return
     if args not in (["--setup"], ["--check"], ["--dry-run"], ["--help"], ["-h"]):
         sys.exit("Setup required. Use ./start.sh --smoke for the isolated proof. Live trials are disabled in this scaffold.")
     if "-h" in args or "--help" in args:
-        print("""Usage: ./start.sh [--setup | --check | --dry-run | Harbor run options]
+        print("""Usage: ./start.sh [--setup | --check | --dry-run | --smoke]
   --setup    Prepare the locked runtime and create .env if missing.
   --check    Check CLI API access without starting a trial.
   --dry-run  Validate the Harbor job without starting a trial.
@@ -350,7 +371,7 @@ Use ./start.sh --smoke for the isolated control. Live trials are disabled.""")
     if args == ["--setup"] and not path.exists():
         with path.open("xb") as out:
             out.write((HERE / ".env.example").read_bytes())
-        print("Created .env. Fill in your own settings before a live trial.", flush=True)
+        print("Created .env. Setup requires TEAM_HARNESS_GIT_URL and HARBOR_GIT_URL or a configured workspace.", flush=True)
     if args == ["--setup"]:
         python, _ = runtime(pin, path)
         cmd = [python, "-sP", "-c", "import team_harness.harbor, importlib.metadata as m; "
@@ -382,13 +403,7 @@ Use ./start.sh --smoke for the isolated control. Live trials are disabled.""")
     python, harbor = runtime(pin, path)
     module = "team_harness.harbor"
     if SERVICE_CONTRACT:
-        import hashlib
-        directory = service_directory(SERVICE_CONTRACT)
-        if (not directory.is_absolute() or directory.is_symlink()
-                or not (directory / "tts_services.py").is_file()
-                or not (directory / "contract.md").is_file()
-                or hashlib.sha256((directory / "contract.md").read_bytes()).hexdigest() != SERVICE_CONTRACT):
-            sys.exit("Set TRACE_TO_SKILL_TEAM_RUNTIME to the matching trusted installation. See README.md.")
+        directory = trusted_service()
         module = "tts_services"
         harbor = [python, "-sP", "-c",
                   "import sys; sys.path.append(sys.argv.pop(1)); from harbor.cli.main import app; app()",
