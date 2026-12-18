@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Published three redacted seat trajectories and a verifier-only replay of the User and Organization Model diagnostic trial.
+
 - Cloud lanes join Tailscale again. Every new lane stopped at `failed to connect to local tailscaled` once Docker's sandboxes stopped giving root a network device and the right to shield Tailscale from the memory killer. Tailscale now runs in userspace, the proxy's port is relayed onto the lane under the proxy's name, and ssh to `LANE_SSH_HOSTS` goes through Tailscale. Needs `./build && ./lane upload`.
 - `LANE_RTK=true ./lane up <lane>` tries rtk, which shortens the shell output a seat reads, on every seat, or on the seats it names (`LANE_RTK=opus,terra`) so the rest are the comparison. `./lane rtk <lane>` shows what it saved each seat. The run keeps a sample every 10 minutes and each seat's record. Off by default.
 - Added a setup-only User and Organization Model evaluation with a native Rex smoke control under `evals/task_rex-agent-team_g2kzqq7e`.
