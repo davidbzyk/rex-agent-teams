@@ -138,7 +138,7 @@ def test_a_shell_command_that_opens_a_skill_counts_once(run, hook):
     assert [e["skill"] for e in reads] == roles.skills("build")
 
 
-@pytest.mark.parametrize("command", ["ls {}", "test -f {}", "echo 'cat {}'", "wc -l {}"])
+@pytest.mark.parametrize("command", ["ls {}", "test -f {}", "echo 'cat {}'", "wc -l {}", "read {}", "rtk ls {}"])
 def test_naming_a_skill_is_not_reading_it(command):
     path = roles.SKILLS / "everyone/seat-basics/SKILL.md"
     assert holds.opened("Bash", {"command": command.format(path)}) == []

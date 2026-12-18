@@ -2646,6 +2646,24 @@ def test_the_report_shows_each_seats_savings(tmp_path):
                                                     "read": "300", "saved": "600", "saved%": "66", "recalled": "40"}
 
 
+@pytest.mark.parametrize("own", [None, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}],
+                                                  "Stop": [{"hooks": [{"type": "command", "command": "done"}]}]}}],
+                         ids=["no hooks of its own", "hooks of its own"])
+def test_setting_up_gives_codex_rtk_s_hook_once_beside_the_image_s_own(tmp_path, own):
+    root, _ = rtk_root(tmp_path)
+    if own:
+        (tmp_path / ".codex").mkdir()
+        (tmp_path / ".codex/hooks.json").write_text(json.dumps(own))
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LANE_ROOT": str(root), "LANE_RTK": "true"}
+    for _ in range(2):  # a lane that starts again
+        setup = subprocess.run([HERE / "bin" / "lane-rtk", "setup"], env=env, capture_output=True, text=True)
+        assert setup.returncode == 0, setup.stderr
+    hooks = json.loads((tmp_path / ".codex/hooks.json").read_text())["hooks"]
+    commands = [h["command"] for m in hooks["PreToolUse"] for h in m["hooks"]]
+    assert commands == (["mine"] if own else []) + ["rtk hook codex"]
+    assert hooks.get("Stop") == (own and own["hooks"]["Stop"])
+
+
 def test_the_save_keeps_rtk_s_records_once_no_seat_can_add_to_them():
     pack = (HERE / "sync" / "pack.sh").read_text()
     assert pack.index('kill -s "$signal"') < pack.index("lane-rtk final") < pack.index("stage=$(mktemp")
