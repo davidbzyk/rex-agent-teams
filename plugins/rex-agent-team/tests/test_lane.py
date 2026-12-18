@@ -2530,3 +2530,27 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
         # On the Mac bsdtar reads only the last -T. Check the trace in the VM manifest.
         assert hashlib.sha256(b"trace").hexdigest().encode() in saved.extractfile("lane-saved/files.sha256").read()
         assert saved.extractfile("lane-saved/unpushed/r/commits.bundle").read().startswith(b"# v")
+
+
+def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):
+    root = usage_root(tmp_path)
+    team = root / "opt/lane/plugin/bin/team"
+    team.parent.mkdir(parents=True)
+    team.write_text('#!/bin/bash\necho "$2" >> "$HOME/sent"\n')
+    team.chmod(0o755)
+    runs = tmp_path / "runs"
+    (runs / "old").mkdir(parents=True)
+    old = runs / "old/lineup.json"
+    old.write_text("{}")
+    os.utime(old, (1, 1))
+    (tmp_path / ".lane.json").write_text("{}")  # lane-start writes this before the sampler starts
+    df = "echo header; echo 'root 5000000 1 12 99% /'"
+    sleep = """if [[ ! -d $HOME/runs/first ]]; then
+        mkdir "$HOME/runs/first"; touch "$HOME/runs/first/lineup.json"
+    elif [[ ! -d $HOME/runs/next ]]; then
+        mkdir "$HOME/runs/next"; touch "$HOME/runs/next/lineup.json"
+    elif [[ ! -f $HOME/again ]]; then touch "$HOME/again"
+    else kill "$PPID"; fi"""
+    env = fake(tmp_path, df=df, sleep=sleep) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}
+    subprocess.run([HERE / "bin/lane-usage"], env=env, timeout=5)
+    assert (tmp_path / "sent").read_text().splitlines() == [str(runs / "first"), str(runs / "next")]

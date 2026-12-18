@@ -26,13 +26,18 @@ cpus=$(getconf _NPROCESSORS_ONLN)
 oom_kills() { awk '$1 == "oom_kill" { print $2 }' "$proc/vmstat"; }
 before=$(oom_kills)  # the count is since the VM booted
 told=0 toldat=-600  # the kills last told to the orchestrator, and when: at most one line every 10 minutes
-low=0
+low=
 reserve=$((3 * 1024 * 1024))  # KiB: a full lane disk stopped board writes on 2026-12-17
-tell() {
+latest_run() {
     local run
     run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
         run=${run%%$'\n'*} && [[ -n $run ]] || return 1
-    "$root/opt/lane/plugin/bin/team" --run "${run%/*}" send orchestrator "$1" --from minder --when-idle >/dev/null 2>&1
+    # lane-start rewrites .lane.json before launch/mac writes this session's lineup.
+    [[ ! $run -ot $HOME/.lane.json ]] || return 1
+    printf '%s' "${run%/*}"
+}
+tell() {
+    "$root/opt/lane/plugin/bin/team" --run "$1" send orchestrator "$2" --from minder --when-idle >/dev/null 2>&1
     local r=$?; ((r == 0 || r == 3 || r == 4))  # as in wrap(): 3 and 4 went, and are not sent twice
 }
 [[ -s $out ]] || printf 'time\tload1\tcpus\tmem_available_mib\tmem_total_mib\tswap_used_mib\toom_kills\tmem_wait_avg10\n' >>"$out"
@@ -43,14 +48,15 @@ while :; do
     oom=$(oom_kills)
     [[ -n $oom && -n $before ]] && oom=$((oom - before)) || oom=-
     if [[ $oom != - ]] && ((oom > told && SECONDS - toldat >= 600)) && \
-        tell "VM killed $((oom - told)) process(es) for memory (total $oom, ${mem%%$'\t'*} MiB free, load $load on $cpus CPUs): hold new pushes and full test runs until free memory is back over 1 GB"; then
+        run=$(latest_run) && tell "$run" "VM killed $((oom - told)) process(es) for memory (total $oom, ${mem%%$'\t'*} MiB free, load $load on $cpus CPUs): hold new pushes and full test runs until free memory is back over 1 GB"; then
         told=$oom toldat=$SECONDS
     fi
     if free=$(LC_ALL=C df -Pk / 2>/dev/null | awk 'NR == 2 {print $4}') && [[ $free =~ ^[0-9]+$ ]]; then
         if ((10#$free >= reserve)); then
-            low=0
-        elif (( ! low )) && tell "Low disk space on / ($free KiB free, below 3 GiB). Defer heavy work and ask owners to clean up merged worktrees and finished scratch."; then
-            low=1
+            low=
+        elif run=$(latest_run) && [[ $run != "$low" ]] &&
+            tell "$run" "Low disk space on / ($free KiB free, below 3 GiB). Defer heavy work and ask owners to clean up merged worktrees and finished scratch."; then
+            low=$run
         fi
     fi
     wait=$(sed -n 's/^some avg10=\([0-9.]*\).*/\1/p' "$proc/pressure/memory" 2>/dev/null)
