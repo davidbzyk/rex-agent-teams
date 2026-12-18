@@ -69,6 +69,9 @@ for signal in TERM KILL; do
     for p in "${stop[@]}"; do kill -s "$signal" "$p" 2>/dev/null || true; done
     sleep 5
 done
+# LANE_RTK: once no seat can run another command, the last of what rtk saved each seat, and each seat's record, in
+# the state folder copied below.
+[[ ! -d ~/.local/share/rtk/seats ]] || ~/.local/bin/lane-rtk final || echo "rtk's records could not be kept; the run still is"
 
 export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
 # Every answer from git is assigned before it is tested: inside [[ ]] its failure would read as "nothing to save".

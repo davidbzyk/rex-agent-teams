@@ -171,6 +171,8 @@ When a lane ends, the Mac saves it as a run in a folder named for the lane: `~/.
 
 While a lane runs, `lane-usage` writes a line every 15 seconds to `.local/state/rex-agent-team/usage.tsv`, which each run keeps: the 1-minute load, the CPUs, the memory available and in all, the swap used, the processes killed for memory and the share of time spent waiting on memory. Read it to choose the VM size (`LANE_CPUS` and `LANE_MEMORY` in `.env`, one of Docker's shapes) before the next `./build && ./lane upload`.
 
+To try [rtk](https://github.com/rtk-ai/rtk), which shortens the output of the shell commands a seat runs before the seat reads it, start a lane with `LANE_RTK=true ./lane up <lane>` for every seat, or `LANE_RTK=opus,terra` for only those seats (by roster name or by tab, as `agent3`), so the others are the run's comparison. Claude Code, Codex, Pi and Antigravity seats get its hook; Grok seats do not, as rtk has no hook for Grok. Each seat keeps its own record. `./lane rtk <lane>` shows what rtk has saved each seat so far, and every 10 minutes a line per seat goes to `.local/state/rex-agent-team/rtk.jsonl`, which the run keeps with each seat's record in `rtk/` (read one on the Mac with `RTK_DB_PATH=<run>/.local/state/rex-agent-team/rtk/agent3.db rtk gain`). rtk's figures are its estimate of the command output it cut, so compare the seats' own token counts in their session logs too. Without `LANE_RTK`, nothing calls rtk.
+
 Paste the address it prints into the Rex app (Shift-Cmd-P, Add Remote Host…), then use `/rex-agent-team:start-team` in the `orchestrator` pane. Setup, logins and fixes are in [cloud lanes](docker-sandbox-environments/README.md).
 
 ### Plan a big change first

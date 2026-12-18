@@ -8,6 +8,7 @@
 #                                    other auth-<name> saved in local/
 #   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
+#   ./lane rtk <lane>                what rtk has saved each seat so far, on a lane started with LANE_RTK
 #   ./lane rm <lane>                 ask every seat to wind down, then save, check and delete (now skips the wait)
 #   ./lane ls                        the lanes running, and lanes.csv: each one's Rex and ssh addresses and board
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
@@ -17,7 +18,7 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-usage() { sed -n '2,16s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,17s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 images() { sbx --cloud template ls --json | jq -r --arg i "$image" '.[].name | select(test("^" + $i + "(-[0-9]{8}-[0-9]{6})?$"))' | sort; }
 id() { sbx --cloud ls --json | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }; }
 port() { echo $((20000 + $(printf %s "$1" | cksum | cut -d" " -f1) % 10000)); }  # lane-start works out the same one
@@ -507,7 +508,9 @@ case "${1-}" in
             LANE_ROSTER_JSON=$(jq -sce 'if length == 1 and (.[0] | type) == "object" then .[0] else error("not one object") end' "$here/rosters/$LANE_ROSTER.json") ||
                 { echo "lane: rosters/$LANE_ROSTER.json is not one JSON object" >&2; exit 2; }
         fi
-        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+        [[ -z ${LANE_RTK-} || $LANE_RTK =~ ^[A-Za-z0-9._-]+([[:space:]]*,[[:space:]]*[A-Za-z0-9._-]+)*$ ]] ||
+            { echo "lane: LANE_RTK is true or seats by name, as opus,agent3, not: $LANE_RTK" >&2; exit 2; }
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
         from=$(images | tail -1)
@@ -559,6 +562,7 @@ case "${1-}" in
         say_to_lead "$2" "$3.json is in, for lane-browser" || echo "lane: could not tell $2's orchestrator that $3 is in" >&2 ;;
     board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/" ;;  # copying is what closes the tunnel
     sync) [[ $# == 2 ]] || usage; sync "$2" ;;
+    rtk) [[ $# == 2 ]] || usage; id "$2" >/dev/null; sbx --cloud exec "$2" bash -lc lane-rtk ;;
     follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
     ls) sbx --cloud ls; [[ ! -s $list ]] || { echo; column -ts, "$list"; } ;;
     rm)

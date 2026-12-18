@@ -12,6 +12,15 @@ RUN mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" > /etc
 # callers (seat-basics). Pi downloads fd if it is missing.
 RUN apt-get update && apt-get install -y --no-install-recommends fd-find file ripgrep build-essential perl postgresql tmux \
  && rm -rf /var/lib/apt/lists/*
+# rtk, for LANE_RTK only (bin/lane-rtk): its Apache-2.0 build, which is the command filters and not the BUSL engine.
+# Nothing calls it until lane-start sets its hooks up.
+RUN a=$(uname -m) && case $a in \
+      aarch64) sum=0e36be83aaffe3e7d035547b5c7bd496c27c9b1d0956353ed47fcae39f9f3f08 ;; \
+      x86_64) sum=73a40ba6c7a1c4d2dc92f59976dfb043203e52d714d20efc906297a254a7a838 ;; \
+      *) echo "no rtk build for $a" >&2; exit 1 ;; esac \
+ && curl -fsSL "https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-oss-$a-unknown-linux-musl.tar.gz" -o /tmp/rtk.tgz \
+ && echo "$sum  /tmp/rtk.tgz" | sha256sum -c - && mkdir -p /opt/rtk && tar -xzf /tmp/rtk.tgz -C /opt/rtk && rm /tmp/rtk.tgz \
+ && /opt/rtk/rtk --version
 # A seat's scratch Postgres (database-work): Debian keeps the server binaries off PATH; two seats searched for them (2026-12-16).
 RUN ln -s /usr/lib/postgresql/*/bin/initdb /usr/lib/postgresql/*/bin/pg_ctl /usr/lib/postgresql/*/bin/postgres /usr/local/bin/
 

@@ -30,6 +30,7 @@ WRAPPERS: dict[str, set[str]] = {
     "exec": {"-a"},
     "nice": {"-n", "--adjustment"},
     "nohup": set(),
+    "rtk": set(),  # a LANE_RTK seat's commands, as rtk rewrites them: `git push` runs as `rtk git push`
     "setsid": set(),
     "stdbuf": {"-i", "-o", "-e"},
     "sudo": {"-u", "--user", "-g", "--group", "-D", "--chdir"},
@@ -78,11 +79,12 @@ def followed(text: str, scope: Scope, ids: Iterator[int]) -> Iterator[tuple[list
 
 def program(words: list[str]) -> list[str]:
     """`words` from the command they run: past assignments, keywords and wrappers."""
-    i = 0
+    i, rtk = 0, False
     while i < len(words):
         word = words[i]
         valued = WRAPPERS.get(name := Path(word).name)
         if valued is not None:
+            rtk = name == "rtk"  # the wrapper just before the command
             i += 1
             while i < len(words) and words[i].startswith("-"):
                 i += 2 if words[i] in valued else 1
@@ -91,6 +93,8 @@ def program(words: list[str]) -> list[str]:
             i += 1
         else:
             break
+    if rtk and words[i : i + 1] == ["read"]:
+        return ["cat", *words[i + 1 :]]  # rtk's form of cat; the shell's own `read` reads no file
     return words[i:]
 
 
