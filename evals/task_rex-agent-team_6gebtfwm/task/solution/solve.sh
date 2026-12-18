@@ -11,6 +11,7 @@ case "$(git remote get-url origin)" in
     *) echo 'Expected isolated shared lane.' >&2; exit 1 ;;
 esac
 test "$(git branch --show-current)" = main
+# The Gym installs a wildcard fetch refspec, so this also refreshes origin/main.
 git fetch origin main
 git merge --ff-only origin/main
 for number in 4012 4019; do

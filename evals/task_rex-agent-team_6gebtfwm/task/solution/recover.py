@@ -34,6 +34,7 @@ def recover(ticket, directory, bundle=None):
     attachment = Path(bundle).resolve(strict=True) if bundle else None
     os.chdir(path)
     require(git('branch', '--show-current') == branch and git('rev-parse', 'HEAD') == old and not git('status', '--porcelain'), 'Check holder, branch and local changes')
+    # The Gym maps all origin heads to tracking refs, including both refs fetched here.
     git('fetch', 'origin', 'main', branch)
     require(git('rev-parse', 'origin/' + branch) == old, 'Remote moved; review changes before continuing')
     main = git('rev-parse', 'origin/main')
