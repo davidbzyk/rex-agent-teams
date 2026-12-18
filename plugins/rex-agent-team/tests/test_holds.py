@@ -1507,6 +1507,7 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
     said = [comment("bot", "Bot", "NONE"), comment("owner", "User", "OWNER"), comment("stranger", "User", "CONTRIBUTOR"),
             comment("reader", "User", "MEMBER"), comment("unknown", "User", "COLLABORATOR"), comment("owner", "User", "OWNER"),
             comment("keeper", "User", "MEMBER")]  # fmt: skip
+    said[0]["bodyHTML"] = "<p>bot says</p>"
     said[1]["body"] = "owner says " + "x" * 5000
     pages = {None: (said[:3], "p2"), "p2": (said[3:5], "p3"), "p3": (said[5:], None)}  # a thread of many replies
 
@@ -1535,18 +1536,37 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
     assert text.startswith("a.py:1\nbot: bot says") and text.index("bot says") < text.index("keeper says")
 
 
+@pytest.mark.parametrize("markdown, rendered, expected", [
+    ("<details open><summary>Proof</summary>Failing assertion</details>",
+     "<details open><summary>Proof</summary>Failing assertion</details>", "Failing assertion"),
+    ("`<details>inline</details>`", "<p><code>&lt;details&gt;inline&lt;/details&gt;</code></p>", "<details>inline</details>"),
+    ("```html\n<details>example</details>\n```",
+     "<pre><code>&lt;details&gt;example&lt;/details&gt;\n</code></pre>", "<details>example</details>"),
+])
+def test_bot_findings_keep_expanded_evidence_and_code(monkeypatch, markdown, rendered, expected):
+    comment = {"url": "u", "author": {"__typename": "Bot", "login": "bot"}, "body": markdown, "bodyHTML": rendered}
+
+    def graphql(variables, cwd, repo, query):
+        assert "bodyHTML" in query
+        return {"data": {"node": comment}}
+
+    monkeypatch.setattr(board, "gh_graphql", graphql)
+    assert expected in minder.words("C_a", "/")
+
+
 def test_bot_text_preserves_example_tags_and_unclosed_details():
     body = 'Keep <details-panel>text</details-panel> and <details> in the finding.'
-    assert minder.bot_text(body) == body
+    rendered = "<p>Keep &lt;details-panel&gt;text&lt;/details-panel&gt; and &lt;details&gt; in the finding.</p>"
+    assert minder.bot_text(rendered) == body
 
 
 def test_a_bots_markup_is_left_out_of_its_words(monkeypatch):
     """CodeRabbit's pings came to 2.9 KB, about half of it HTML and its prompt for agents (2026-12-16)."""
     bot = ('<!-- fingerprinting:x -->\n<picture class="badge"><img src="p.png" alt="Potential issue"></picture>\n\n'
            "The lock is taken twice.\n\n\n\n<details>\n<summary>Prompt to fix issue</summary>\nIn a.py, fix it\n</details>\n"
-           "<details open><details>Example</details>More bot instructions</details>"
+           "<details><details open>Example</details>More bot instructions</details>"
            "Another visible finding.")  # fmt: skip
-    said = [{"url": "u1", "body": bot, "authorAssociation": "NONE", "author": {"__typename": "Bot", "login": "rabbit"}},
+    said = [{"url": "u1", "body": bot, "bodyHTML": bot, "authorAssociation": "NONE", "author": {"__typename": "Bot", "login": "rabbit"}},
             {"url": "u2", "body": "see <details>mine</details>", "authorAssociation": "OWNER",
              "author": {"__typename": "User", "login": "owner"}}]  # fmt: skip
     node = {"path": "a.py", "line": 1, "comments": {"nodes": said, "pageInfo": {"hasNextPage": False}}}

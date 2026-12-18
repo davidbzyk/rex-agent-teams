@@ -35,6 +35,7 @@ import subprocess
 import sys
 import time
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -58,11 +59,7 @@ RED = ("FAILURE", "ERROR")
 # that mentions an API error is no such line.
 MODEL_DOWN = re.compile(r"^\W*(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE)\b")
 
-BOT_MARKUP = re.compile(
-    r"""<!--.*?-->|<(/?)(details|picture|img)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>""", re.DOTALL | re.IGNORECASE
-)
-
-WROTE = "... on Comment { body authorAssociation author { __typename login } }"
+WROTE = "... on Comment { body bodyHTML authorAssociation author { __typename login } }"
 WORDS = (
     "query($id: ID!, $after: String) { node(id: $id) { ... on PullRequestReviewThread { path line"
     f" comments(first: 100, after: $after) {{ nodes {{ url {WROTE} }} pageInfo {{ hasNextPage endCursor }} }} }}"
@@ -102,26 +99,40 @@ def unfinished(number: int, cwd: str | None) -> list[str]:
     return board.unreviewed(p, lambda oid: board.commit_suites(oid, cwd, None))[0]
 
 
-def bot_text(body: str) -> str:
-    """Remove complete bot blocks, leaving the surrounding Markdown and unmatched tags alone."""
-    parts: list[str] = []
-    blocks: list[tuple[str, int]] = []
-    last = 0
-    for match in BOT_MARKUP.finditer(body):
-        parts.append(body[last:match.start()])
-        last = match.end()
-        closing, tag = match.groups()
-        if not tag or tag.lower() == "img":  # comment or image
-            continue
-        if closing and blocks and blocks[-1][0] == tag.lower():
-            _, start = blocks.pop()
-            del parts[start:]
-            continue
-        if not closing:
-            blocks.append((tag.lower(), len(parts)))
-        parts.append(match.group())
-    parts.append(body[last:])
-    return re.sub(r"\n{3,}", "\n\n", "".join(parts)).strip()
+class BotText(HTMLParser):
+    """GitHub escapes examples in bodyHTML, so only rendered tags can hide findings."""
+
+    BLOCKS = ("p", "pre", "li", "tr", "summary", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.hidden: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "picture" or (tag == "details" and (self.hidden or "open" not in dict(attrs))):
+            self.hidden.append(tag)
+        elif tag == "br" or tag in self.BLOCKS:
+            self.handle_data("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.hidden and tag == self.hidden[-1]:
+            self.hidden.pop()
+        elif tag in self.BLOCKS:
+            self.handle_data("\n")
+        elif tag in ("th", "td"):
+            self.handle_data(" ")
+
+    def handle_data(self, data: str) -> None:
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def bot_text(rendered: str) -> str:
+    parser = BotText()
+    parser.feed(rendered)
+    parser.close()
+    return re.sub(r"\n{3,}", "\n\n", "".join(parser.parts)).strip()
 
 
 def words(key: str, cwd: str) -> str:
@@ -143,7 +154,7 @@ def words(key: str, cwd: str) -> str:
         known = who.get("__typename") == "Bot" or (insider(c) and may[login])
         body = str(c.get("body")) if known else "(not a person of this repo: leave it, and tell the orchestrator)"
         if who.get("__typename") == "Bot":  # keep the finding and link, skip the bot's prompt
-            body = bot_text(body)
+            body = bot_text(c["bodyHTML"])
         out += [f"{who.get('login')}: {body}", str(c.get("url"))]
     return "\n".join(out)
 
