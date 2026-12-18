@@ -31,8 +31,10 @@ Run the acknowledgement command from this request once you are safe to stop. Sta
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down. A worktree stays until its PR merges, since its gitignored run output
-   stays with it. Then remove it from the root checkout in one command:
-   `cd <root checkout> && git worktree remove --force <path>`. Never from inside it.
+   stays with it. After merge the creator confirms the tree is clean and output is no longer needed,
+   runs `board worktree-rm <ID>` from the root checkout and sends its receipt to the lead. This
+   deletes ignored files too. On refusal, keep the tree and report the path and reason.
+   Use `board scratch-rm <ID>` for finished scratch. Preserve dirty or handed-over work.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
    first. Leaving it out is a deduction (`no-what-went-wrong`). Each mistake of yours not struck gets its cause, fix
@@ -56,6 +58,13 @@ The handoff holds what you found and what is left, in words. A file in the run f
 detail, but it is deleted with the lane, so the handoff never points at it in place of the finding.
 
 ## The orchestrator
+
+At merge, get the creator's removal receipt before reassignment. Check `git worktree list` against
+the board at wind-down. Record any retained path, why it stays and who owns it in the handoff.
+At every merge, hold and stop, reconcile `board handoff` and `board left` with the project description
+and issue comments. Use the tracker tools to update superseded decisions, owners and unverified work.
+Redact secrets before writing and read back every saved update, including your own. Keep outstanding
+checks open after merge until verified.
 
 **"Pick up here": one issue per run, in the project being worked on** (on GitHub, the master-list
 issue; on Linear, an issue titled 'Pick up here: <run>' in the run's project, made at the start with the

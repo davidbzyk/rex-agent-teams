@@ -9,6 +9,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - The run brief tells builders to read review-findings before their first edit.
 - The lane image puts the Postgres server binaries on `PATH`.
 - The User Model eval can route each CLI through its own saved SE credential or a compatible Anthropic, OpenAI or Gemini endpoint.
+- Cloud lanes warn below 3 GiB free, find installed mise tools and include `file`. Team messages mask secrets before delivery. The board shows run scope and review exclusions. Seats check full diff coverage and public text, skip unavailable review bots and read back tracker handoffs. After merge, the board prompts owners to remove clean worktrees with `board worktree-rm <ticket>` and verifies removal.
+
 - The User Model eval accepts API keys or compatible login tokens per provider or agent. Simulated code review keeps using the shared proxy.
 - `./lane rm` can ask all seats to hand off their work and wait for their replies and a clear board. Choose `now` to start the checked save immediately. Saves stage Git bundles in the VM’s larger temporary directory and save nested Git checkouts separately so ignored files stay out of the parent archive.
 

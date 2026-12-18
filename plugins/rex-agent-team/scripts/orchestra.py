@@ -1227,6 +1227,12 @@ def cmd_up(args: argparse.Namespace) -> int:
     tabs = read_back(session, [s["tab"] for s in seats], before=before)
     roster = build_roster(run, session, tabs, seats, workdir, before=before)
     kept = write_roster(run, roster)
+    if marker := os.environ.get("LANE_USAGE_RUN"):
+        # The lane sampler must address this roster even if the VM clock moved backwards.
+        try:
+            board.write_atomic(Path(marker), f"{run}\n")
+        except OSError as e:
+            notes.append(f"lane-usage cannot send alerts: {e}")
     if not on_pg:
         refresh_board(run)
     start_watch(run)

@@ -301,3 +301,37 @@ def test_a_reopen_from_before_causes_is_still_an_f(run):
     events = [{k: v for k, v in e.items() if k != "cause"} for e in board.read_events(run)[0]]
     items = board.cards(events, board.fold(events))["seats"]["agent2"]["items"]
     assert [i["grade"] for i in items] == ["F"]
+
+
+def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(tmp_path):
+    import team
+
+    team.write_templates(tmp_path)
+    brief = (tmp_path / "brief.md").read_text()
+    assert '--worktree "$(git rev-parse --show-toplevel)"' in brief
+    assert "scope and revision" in brief.split("**Stop 2,")[1]
+
+
+@pytest.mark.parametrize("skill, phrases", [
+    ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body"]),
+    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "silently skip", "exclusions", "board worktree-rm"]),
+    ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict"]),
+    ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back"]),
+])
+def test_seats_get_the_review_and_handoff_checks(skill, phrases):
+    text = " ".join((roles.SKILLS / skill / "SKILL.md").read_text().split())
+    for phrase in phrases:
+        assert phrase in text
+    if skill == "orchestrator/orchestrator-loop":
+        assert "integration owner" not in text and "after recovery" not in text
+    if skill == "builder/review-findings":
+        assert "twenty minutes" not in text and "20 minutes" not in text
+
+
+def test_lane_cleanup_protects_open_work():
+    lane = SCRIPTS.parent / "docker-sandbox-environments"
+    for path in ("sandbox.md", "docs/problems.md"):
+        text = (lane / path).read_text()
+        assert "board scratch-rm" in text and "dirty" in text and "merged" in text
+    problems = (lane / "docs/problems.md").read_text()
+    assert "df -Pk /" in problems and "failed write" in problems

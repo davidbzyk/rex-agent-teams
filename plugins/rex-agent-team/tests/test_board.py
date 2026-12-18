@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -2130,24 +2131,29 @@ def test_a_real_run_records_the_commit_it_started_on(run, tmp_path):
     assert tickets(run)["T1"]["ran"]["dirty"]  # it ran an edit no commit holds
 
 
-def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_the_seat(run, tmp_path, monkeypatch, capsys):
-    b(run, "add", "one", "--worktree", str(tmp_path), "--seat", "user")
+@pytest.mark.parametrize("order", [p for p in permutations("rsvb") if p.index("v") < p.index("b")])
+def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_the_seat(run, tmp_path, monkeypatch, capsys, order):
+    args = {"r": ["--run", str(run)], "s": ["--seat", "agent1"], "v": ["ran"], "b": ["--bg"]}
+    options = [a for k in order for a in args[k]]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache/T1").mkdir(parents=True)
+    b(run, "add", "one", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
     sent = tmp_path / "sent.json"
     stub = tmp_path / "team_stub.py"
     stub.write_text(f"import json, sys\nopen({str(sent)!r}, 'w').write(json.dumps(sys.argv[1:]))\n")
     started, real = [], subprocess.Popen
 
-    class Foreground:  # runs the detached line now, with the send stubbed
-        def __init__(self, argv, **kw):
-            started.append(kw.get("start_new_session"))
-            line = argv[2].replace(str(SCRIPTS / "team.py"), str(stub))
-            real(["bash", "-c", line]).wait()
+    def detached(argv, **kw):
+        assert kw["start_new_session"]
+        line = argv[2].replace(str(SCRIPTS / "team.py"), str(stub))
+        started.append(real(["bash", "-c", line], **kw))
+        return started[-1]
 
-    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+    monkeypatch.setattr(board.subprocess, "Popen", detached)
     capsys.readouterr()
-    assert b(run, "--seat", "agent1", "ran", "--bg", "T1", "exit 3") == 0
-    assert started == [True]
+    assert board.main([*options, "T1", "exit 3"]) == 0
+    assert len(started) == 1 and started[0].wait(timeout=5) == 0
     log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
     assert Path(log).parent == run / "ran"
     assert tickets(run)["T1"]["last"]["text"] == "ran `exit 3`: exit 3"
@@ -2155,6 +2161,15 @@ def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_th
     assert args[args.index("send") + 1] == "agent1" and "--when-idle" in args
     assert args[-1] == f"T1: the real run did not pass, or was not recorded: the log says which — log {log}"
     assert Path(log).read_text().splitlines()[-1] == "T1: ran `exit 3`: exit 3"
+    assert "scope: scratch (no commit)" in Path(log).read_text()
+    key = "sk-ant-" + "a1" * 20
+    assert board.main([*options, "T1", "--", f"true {key}"]) == 0
+    assert len(started) == 2 and started[1].wait(timeout=5) == 0
+    log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
+    output = Path(log).read_text()
+    assert "scope: scratch (no commit)" in output and "ran `true [secret hidden]`: exit 0" in output
+    assert key not in output + sent.read_text()
+    assert json.loads(sent.read_text())[-1] == f"T1: the real run passed, see scope in log {log}"
 
 
 def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run, tmp_path, monkeypatch, capsys):
@@ -2406,3 +2421,167 @@ def test_a_handoff_keeps_600_characters_on_its_row_and_a_note_300(run, capsys):
     assert b(run, "--seat", "user", "drop", "T1", "z" * 301) == 2
     err = capsys.readouterr().err
     assert "shorten it to what was found" in err and "put the detail in a file" not in err
+
+
+@pytest.fixture
+def cleanup_tree(run, tmp_path, monkeypatch):
+    repo, tree = tmp_path / "repo", tmp_path / "work tree"
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    (repo / "file").write_text("base")
+    git(repo, "add", "file")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "worktree", "add", "-qb", "feature", str(tree))
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GH_REPO", raising=False)
+    assert b(run, "add", "a", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "note", "T1", "checkout", "--worktree", str(tree), "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--pr", "10", "--seat", "agent1") == 0
+    head = git(tree, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(board, "pr_facts", lambda *a: {
+        "merged": True, "rounds": 0, "lines": 1, "head": head, "branch": "feature",
+    })
+    return tree
+
+
+@pytest.mark.parametrize("first", ["done", "outcome"])
+def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys):
+    tree = cleanup_tree
+    actions = {"done": ("done", "T1", "--seat", "user"), "outcome": ("outcome", "T1", "--seat", "orchestrator")}
+    assert b(run, *actions.pop(first)) == 0
+    assert "worktree-rm" not in capsys.readouterr().out
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+    assert b(run, *next(iter(actions.values()))) == 0
+    reminder = capsys.readouterr().out
+    assert "agent1" in reminder and "board worktree-rm T1" in reminder
+    assert tree.exists()
+    assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert not tree.exists()
+    assert tickets(run)["T1"]["worktree"] is None
+    assert str(tree) not in git(Path.cwd(), "worktree", "list", "--porcelain")
+    assert git(Path.cwd(), "rev-parse", "feature") == git(Path.cwd(), "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("reason", ["untracked", "edits", "ahead", "branch", "shared", "locked", "inside", "redirect", "running", "reopened", "handed"])
+def test_worktree_rm_preserves_other_work(run, cleanup_tree, reason, monkeypatch):
+    tree = cleanup_tree
+    owner = "agent1"
+    if reason == "handed":
+        assert b(run, "reopen", "T1", "handover", "--seat", "user") == 0
+        owner = "agent4"
+        assert b(run, "take", "T1", "--seat", owner) == 0
+        assert b(run, "put", "T1", "--seat", owner) == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    if reason == "untracked":
+        git(tree, "config", "status.showUntrackedFiles", "no")
+        (tree / "new").write_text("save")
+    elif reason == "edits":
+        (tree / "file").write_text("changed")
+    elif reason == "ahead":
+        git(tree, "commit", "--allow-empty", "-qm", "local")
+    elif reason == "branch":
+        git(tree, "switch", "-qc", "other")
+    elif reason == "shared":
+        assert b(run, "add", "b", "--worktree", str(tree), "--seat", "user") == 0
+    elif reason == "locked":
+        git(tree, "worktree", "lock", str(tree))
+    elif reason == "inside":
+        monkeypatch.chdir(tree)
+    elif reason == "redirect":
+        monkeypatch.setenv("GIT_INDEX_FILE", str(tree / "other-index"))
+    elif reason == "running":
+        monkeypatch.setattr(board.holds, "left_running", lambda *a: ["server"])
+    elif reason == "reopened":
+        assert b(run, "reopen", "T1", "more", "--seat", "user") == 0
+        assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "worktree-rm", "T1", "--seat", owner) == 1
+    assert (tree / "file").is_file()
+
+
+@pytest.mark.parametrize("command", [("bg",), ("ran", "--bg")])
+def test_worktree_rm_waits_for_detached_jobs_without_a_server(run, cleanup_tree, command, monkeypatch, tmp_path):
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    real = subprocess.Popen
+    stub = tmp_path / "send.py"
+    stub.write_text("")
+    jobs = []
+
+    def launch(argv, **kwargs):
+        # Hold the real detached shell on a pipe so removal races neither a sleep nor its startup.
+        argv[2] = argv[2].replace(str(SCRIPTS / "team.py"), str(stub))
+        kwargs["stdin"] = subprocess.PIPE
+        jobs.append(real(argv, **kwargs))
+        return jobs[-1]
+
+    with monkeypatch.context() as m:
+        m.setattr(board.subprocess, "Popen", launch)
+        assert b(run, "--seat", "agent1", *command, "T1", "--", "read line") == 0
+    job, = jobs
+    try:
+        assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+        assert cleanup_tree.is_dir() and job.poll() is None
+    finally:
+        job.communicate(b"done\n", timeout=10)
+    assert job.returncode == 0
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+
+
+@pytest.mark.parametrize("failure", ["views", "append"])
+def test_worktree_rm_can_finish_the_receipt_after_a_store_failure(run, cleanup_tree, monkeypatch, failure):
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+
+    def full(*args):
+        raise board.BoardError("disk full")
+
+    with monkeypatch.context() as m:
+        if failure == "views":
+            m.setattr(board, "views", full)
+        else:
+            m.setattr(board.store.FileStore, "append_events", full)
+        assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 2
+    assert not cleanup_tree.exists() and tickets(run)["T1"]["worktree"] == str(cleanup_tree)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["worktree"] is None
+
+
+def test_worktree_rm_never_releases_a_replacement_at_the_same_path(run, cleanup_tree):
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    git(Path.cwd(), "worktree", "remove", str(cleanup_tree))
+    git(Path.cwd(), "worktree", "add", "-q", str(cleanup_tree), "feature")
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+    assert cleanup_tree.is_dir()
+
+
+def test_worktree_rm_allows_a_new_creator_after_a_recorded_removal(run, cleanup_tree):
+    tree = cleanup_tree
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert b(run, "reopen", "T1", "more work", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent4") == 0
+    git(Path.cwd(), "worktree", "add", "-q", str(tree), "feature")
+    assert b(run, "note", "T1", "new checkout", "--worktree", str(tree), "--seat", "agent4") == 0
+    assert b(run, "put", "T1", "--pr", "11", "--seat", "agent4") == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 0
+    assert not tree.exists()
+
+
+def test_worktree_rm_waits_for_a_child_of_a_finished_foreground_run(run, cleanup_tree, tmp_path, monkeypatch):
+    pid = tmp_path / "child.pid"
+    monkeypatch.setenv("CHILD_PID", str(pid))
+    assert b(run, "--seat", "agent1", "ran", "T1", "--", 'sleep 30 & echo $! > "$CHILD_PID"') == 0
+    child = int(pid.read_text())
+    try:
+        assert b(run, "done", "T1", "--seat", "user") == 0
+        assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+        assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+        assert cleanup_tree.is_dir()
+    finally:
+        os.kill(child, 15)

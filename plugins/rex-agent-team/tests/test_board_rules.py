@@ -858,6 +858,7 @@ def test_ready_does_not_wait_when_every_bot_declined(run, monkeypatch, capsys):
     assert b(run, "ready", "7") == 0  # out of quota is the usual case, and waiting cannot change it
     out = capsys.readouterr().out
     assert "did not review: review-bot: Rate limited; second-bot: No credits" in out
+    assert "no reviews pending" in out and "every review bot finished" not in out
 
 
 def test_ready_without_names_a_declined_bot_as_not_waited_on(run, monkeypatch, capsys):
@@ -947,6 +948,30 @@ def test_ready_without_stops_waiting_for_a_named_bot_and_quotes_its_newest_comme
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, [older, newest, later], suites=QUIET, past=PAST)  # fmt: skip
     assert b(run, "ready", "7", "--without", "review-bot") == 0
     assert "not waited on: review-bot, Out of reviews" in capsys.readouterr().out
+
+
+def test_ready_masks_pending_review_in_both_summary_and_refusal(run, monkeypatch, capsys):
+    key = "sk-ant-" + "a1" * 20
+    pending = summary(**{key: ("abc123", "running")})
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [], [pending])
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    for text in (out, err):
+        assert "has not finished its [secret hidden]" in text and key not in text
+        assert "no reviews pending" not in text
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_ready_masks_review_exclusions(run, monkeypatch, capsys, override):
+    reason = "No credits " + "sk-ant-" + "a1" * 20
+    comment = {"author": BOT, "body": reason}
+    head = [suite(None, "NEUTRAL", runs=[check_run(conclusion="NEUTRAL", title=reason)])]
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, [comment], suites=head)
+    options = ["--without", "review-bot"] if override else []
+    assert b(run, "ready", "7", *options) == 0
+    out = capsys.readouterr().out
+    assert "no reviews pending" in out and "every review bot finished" not in out
+    assert "No credits [secret hidden]" in out and reason not in out
 
 
 def test_ready_without_quotes_the_whole_first_line_of_a_long_comment(run, monkeypatch, capsys):
@@ -1208,6 +1233,24 @@ def test_outcome_says_a_ticket_no_seat_took_has_no_grade(run, monkeypatch, capsy
 SEATED = [lambda verb, *rest: ("--seat", "agent1", verb, *rest), lambda verb, *rest: (verb, "--seat", "agent1", *rest)]
 
 
+@pytest.mark.parametrize("order", ["rsv", "srv", "rvs", "svr", "vrs", "vsr"])
+def test_ran_reports_the_recorded_scope(run, tmp_path, capsys, order):
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    git = ["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+    head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    args = {"r": ["--run", str(run)], "s": ["--seat", "agent1"], "v": ["ran"]}
+    argv = [a for k in order for a in args[k]]
+    assert board.main([*argv, "T1", "--", "true"]) == 0
+    assert f"scope: clean worktree at {head}" in capsys.readouterr().err
+    (wt / "edit").touch()
+    assert board.main([*argv, "T1", "true"]) == 0
+    assert f"scope: worktree at {head} with uncommitted edits" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("seated", SEATED)
 def test_ran_and_bg_run_in_the_tickets_scratch_when_it_has_no_worktree(run, tmp_path, monkeypatch, capsys, seated):
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1222,6 +1265,10 @@ def test_ran_and_bg_run_in_the_tickets_scratch_when_it_has_no_worktree(run, tmp_
     scratch.mkdir(parents=True)
     assert b(run, *seated("ran", "T1", "pwd > where")) == 0
     assert (scratch / "where").read_text().strip() == str(scratch)
+    assert "scope: scratch (no commit)" in capsys.readouterr().err
+    b(run, "note", "T1", "moved", "--worktree", str(tmp_path / "gone"), "--seat", "agent1")
+    assert b(run, *seated("ran", "T1", "--", "pwd > where")) == 0
+    assert "scope: scratch (registered worktree missing, no commit)" in capsys.readouterr().err
     ran = tickets(run)["T1"]["ran"]
     assert ran["text"] == "ran `pwd > where`: exit 0" and not ran.get("head") and not ran.get("dirty")
     stub = tmp_path / "team_stub.py"

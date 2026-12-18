@@ -71,6 +71,8 @@ if grep -qxF "$bare" "$persist"; then
     { [[ -z $kept ]] || printf '%s\n' "$kept"; } > "$persist"
 fi
 grep -qxF "$src" "$persist" || printf '%s\n' "$src" >> "$persist"
+shims='case ":$PATH:" in *":$HOME/.local/share/mise/shims:"*) ;; *) export PATH="$PATH:$HOME/.local/share/mise/shims" ;; esac'
+grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
 # Linear and whatever else the lane was created with, for every seat's CLI.
 [[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
@@ -100,5 +102,8 @@ printf '%s\n' "$set" > "$run"
 rex server start >/dev/null 2>&1 || true
 # How busy the VM is over the run, kept with its record. It writes its id within milliseconds, long before a save can
 # run; a save that still caught it writing would fail its checksum and refuse, not keep a bad copy.
+# The sampler may outlive a session. Clear its target until the launcher publishes the new roster.
+export LANE_USAGE_RUN=/dev/shm/lane-usage.run
+rm -f "$LANE_USAGE_RUN" || echo "lane-start: could not clear the previous alert target" >&2
 nohup lane-usage >/dev/null 2>&1 </dev/null &
 AGENT_TEAM_MAC_LINEUP=~/.lane.json exec /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"

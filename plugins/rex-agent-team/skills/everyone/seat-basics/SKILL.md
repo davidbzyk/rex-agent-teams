@@ -57,9 +57,10 @@ Each item here cost a seat a turn or more in an earlier run.
   refuses a run made on uncommitted changes. Committed inputs stay in the worktree.
 - Delete your scratch with `board scratch-rm <ID>`. The guard reads `$HOME` in a path, but refuses `rm` on a
   path another variable names, and drops the whole command it is in.
-- Gitignored output of a real run inside your worktree (a download, a data folder) is left in place. It goes
-  with `git worktree remove --force` after the merge. Some CLIs refuse `rm -rf` outright, and
-  `board scratch-rm` covers only the scratch.
+- Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
+  services and save any needed output outside the tree. From the root checkout run `board worktree-rm <ID>`
+  for the clean tree you created. It deletes ignored files too. Send the lead its receipt or the path and
+  reason you kept it. Never force removal or delete a handed-over tree.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,
@@ -100,8 +101,11 @@ Each item here cost a seat a turn or more in an earlier run.
   after a test that is meant to fail, never in a later call written from memory. A RED claim names the test run after the last edit to the test file.
 - A rebase, amend, merge or formatter run is an edit: rerun the checks after it and name the head they ran on.
 - Never quote a background task's result before it has ended and you have read its output.
-- A real run's result names the commit it ran on. After a rebase, the old result is not a pass for the
-  new head.
+- Before the first real run, register the absolute checkout root as in the brief. Read the scope from
+  `board ran` or its detached log. Name the tested head and any edits. Scratch proves only a local observation.
+  If the registered worktree is missing, correct it and rerun. Rerun after a rebase too.
+- Before publishing publicly, read the outgoing diff including comments, commit messages, title and rendered body.
+  Remove private references. Use the guarded push and report through redacted board notes and team messages.
 - A check you call passing names the commit from its `board bg` message, and that commit is
   `git rev-parse --short HEAD` now, with no `with uncommitted edits`; if not, it is not a pass for that
   commit (a pass on uncommitted edits is reported as that, until a run on the commit holding them). A PR body, board note and handoff say

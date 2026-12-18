@@ -1128,12 +1128,13 @@ def cmd_send(
         or "orchestrator"
     )
     check_line(sender, "sender")
-    row = (sender, args.log, " ".join(message.split()), args.pr)
     if args.log is not None:
-        check_log(Path(args.run), *row)
+        check_log(Path(args.run), sender, args.log, " ".join(message.split()), args.pr)
     to_file = "\n" in message or len(message) > MAX_LINE
     if not to_file:
         check_line(f"[from {sender}] {message}", "message")
+    message = secrets_hidden.hide(message)
+    to_file = to_file or len(message) > MAX_LINE  # a mask can be longer than the secret
     run, file = Path(args.run), None
     if sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
         tmux.guard(agent)
@@ -1220,7 +1221,7 @@ def cmd_send(
         try:
             store.store_for(run).append_message(entry)
             if args.log is not None:
-                write_log(run, *row)
+                write_log(run, sender, args.log, " ".join(message.split()), args.pr)
         except (OSError, pg.PgError) as e:
             raise Unlogged(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))

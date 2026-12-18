@@ -14,6 +14,7 @@
   board.py [--run RUN_DIR] ran [--bg] ID COMMAND...
   board.py [--run RUN_DIR] bg ID -- COMMAND...
   board.py [--run RUN_DIR] scratch-rm ID
+  board.py [--run RUN_DIR] worktree-rm ID
   board.py [--run RUN_DIR] norun ID WHY
   board.py [--run RUN_DIR] hold SEAT WHY
   board.py [--run RUN_DIR] release SEAT WHY
@@ -335,7 +336,7 @@ LOCKFILES = frozenset(
 )
 PR_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!, $reviews: String, $files: String) {"
-    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged headRefOid"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged headRefOid headRefName"
     " reviews(first: 100, after: $reviews) { nodes { commit { oid } }"
     " pageInfo { hasNextPage endCursor } }"
     " files(first: 100, after: $files) { nodes { path additions deletions }"
@@ -482,7 +483,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t["ran"] = None  # whichever of the PR and the run came first
         if op == "note" and e.get("spec") and not e.get("spec_text"):  # a new spec with no text: the old text is not its
             t["spec_text"] = None
-        if e.get("worktree_gone"):  # a carried ticket's worktree, gone with the earlier run's machine
+        if e.get("worktree_gone"):  # removed after merge or lost with an earlier run's machine
             t["worktree"] = None
         if op in ("put", "drop", "reopen", "block", "done"):  # the ticket moves on, its question with it
             t["ask"] = None
@@ -1718,6 +1719,25 @@ def must_be_down(run: Path, seat: str, t: dict[str, Any]) -> None:
     rule(run, whose, "running", broke, t["id"])
 
 
+@contextlib.contextmanager
+def using_directory(path: str | Path, *, removing: bool = False) -> Iterator[int]:
+    """Jobs share the directory lock. Cleanup needs it exclusively, even before the shell starts."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as e:
+        raise Refused(f"cannot open {path}: {e.strerror}")
+    try:
+        try:
+            fcntl.flock(fd, (fcntl.LOCK_EX if removing else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused(f"{path} still in use by a board job or cleanup; wait for it to finish")
+        except OSError as e:
+            raise Refused(f"cannot lock {path}: {e.strerror}")
+        yield fd
+    finally:
+        os.close(fd)  # the detached shell inherits a copy; an explicit LOCK_UN would release its lock too
+
+
 def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     """`ran ID COMMAND...`: run it in the ticket's worktree (a ticket with no PR: else its scratch) and
     record that it ran, and how it ended."""
@@ -1731,14 +1751,15 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     if t["pr"] and not git_:  # board ready checks a PR's real run was on its head
         raise Refused(f"{t['id']} has PR {t['pr']}: run it in the PR's worktree, `board note {t['id']} \"<line>\" --worktree <path>`")
     line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
-    if args.bg:
-        return ran_in_background(run, seat, t["id"], argv)
-    head = ask(["git", "-C", where_, "rev-parse", "HEAD"]) if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
-    dirty = git_ and bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
-    try:  # pipefail: `tests | tail` failed when the tests did
-        code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
-    except OSError as e:
-        raise BoardError(f"cannot run bash: {e.strerror}")
+    with using_directory(where_) as fd:
+        if args.bg:
+            return ran_in_background(run, seat, t["id"], argv, fd)
+        head = ask(["git", "-C", where_, "rev-parse", "HEAD"]) if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
+        dirty = git_ and bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
+        try:  # pipefail: `tests | tail` failed when the tests did
+            code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False, pass_fds=(fd,)).returncode
+        except OSError as e:
+            raise BoardError(f"cannot run bash: {e.strerror}")
     text = f"ran `{' '.join(line.split())}`: exit {code}"
     e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip(), dirty=dirty, scratch=not git_)
 
@@ -1749,7 +1770,16 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
         return [e]
 
     change(run, build)
-    print(f"{t['id']}: {text}", file=sys.stderr)
+    if e.get("scratch"):
+        scope = "scratch (registered worktree missing, no commit)" if t["worktree"] else "scratch (no commit)"
+    else:
+        scope = f"worktree at {e['head']}" if e.get("head") else "worktree with unknown head"
+        if e.get("dirty"):
+            scope += " with uncommitted edits"
+        elif e.get("head"):
+            scope = "clean " + scope
+    print(secrets_hidden.hide(f"{t['id']}: scope: {scope}"), file=sys.stderr)
+    print(secrets_hidden.hide(f"{t['id']}: {text}"), file=sys.stderr)
     return 0 if code == 0 else 1
 
 
@@ -1761,7 +1791,9 @@ def cmd_bg(run: Path, args: argparse.Namespace) -> int:
     argv = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not argv:
         raise BoardError("say what to run: board bg ID -- COMMAND...")
-    return ran_in_background(run, seat, t["id"], argv, must_run_dir(t))
+    where_ = must_run_dir(t)
+    with using_directory(where_) as fd:
+        return ran_in_background(run, seat, t["id"], argv, fd, where_)
 
 
 def run_dir(t: dict[str, Any]) -> str | None:
@@ -1781,7 +1813,7 @@ def must_run_dir(t: dict[str, Any]) -> str:
     )
 
 
-def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str | None = None) -> int:
+def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, bg: str | None = None) -> int:
     """`ran --bg`: the same `ran`, detached, its output in RUN/ran/ID-<UTC>.log; when it ends, the seat
     gets a message saying whether it passed, and the log, so it ends its turn instead of polling.
     `bg`, a worktree: `board bg`, the command run there as it is, with no `ran` record, its log
@@ -1802,8 +1834,8 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str |
         how = ":"
     else:
         cmd = shlex.join([sys.executable, str(here / "board.py"), "--run", str(run), "--seat", seat, "ran", tid, "--", *argv])
-        said = shlex.quote(f"{tid}: the real run ") + '"$how"' + shlex.quote(f" — log {log}")
-        how = "how=passed; [[ $code == 0 ]] || how='did not pass, or was not recorded: the log says which'"
+        said = shlex.quote(f"{tid}: the real run ") + '"$how"' + shlex.quote(secrets_hidden.hide(f" log {log}"))
+        how = "how='passed, see scope in'; [[ $code == 0 ]] || how='did not pass, or was not recorded: the log says which —'"
     line = f"{cmd} >{shlex.quote(str(log))} 2>&1; code=$?; {how}; {shlex.join(send)} {said}"
     try:
         subprocess.Popen(
@@ -1812,10 +1844,115 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str |
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            pass_fds=(fd,),
         )
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
-    print(f"{tid}: running in the background; log {log}. End your turn: a message says when it ends.")
+    print(secrets_hidden.hide(f"{tid}: running in the background; log {log}. End your turn: a message says when it ends."))
+    return 0
+
+
+def worktree_identity(path: str | Path | None) -> list[int] | None:
+    """A linked tree's .git file survives edits but is replaced when the checkout is recreated."""
+    if path:
+        marker = Path(path) / ".git"
+        try:
+            if marker.is_file():
+                info = marker.lstat()
+                return [info.st_dev, info.st_ino, info.st_ctime_ns]
+        except OSError:
+            pass
+    return None
+
+
+def cleanup_due(t: dict[str, Any]) -> bool:
+    """An outcome ties the worktree to this attempt even after a squash merge."""
+    o = t["outcome"]
+    return bool(
+        t["state"] == "done" and merged_pr(t) and t["worktree"]
+        and o.get("merged_tree") == t["worktree"] and o.get("merged_branch") and o.get("head")
+        and o.get("for_seat") == t["owner"] and o.get("attempt") == t["reopens"] and o.get("tree_identity")
+    )
+
+
+def remind_cleanup(t: dict[str, Any]) -> None:
+    if cleanup_due(t) and workdir(t):
+        print(f"{t['owner']}: if you created this tree, save needed output, run board worktree-rm {t['id']} "
+              f"from the root checkout and confirm removal of {t['worktree']}. Otherwise report who owns it.")
+
+
+def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
+    """The owner's explicit release of the worktree, including its ignored output. Keep the branch."""
+    seat = seat_of(args, run)
+    root = Path.cwd()
+    if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
+        raise Refused("clear inherited Git directory and index overrides before cleanup")
+
+    def linked() -> dict[Path, dict[str, str]]:
+        # NULs keep even a path with a newline from introducing another record.
+        listing = git(root, "worktree", "list", "--porcelain", "-z")
+        if not listing:
+            raise Refused("run worktree-rm from the root checkout")
+        rows = [dict(field.partition(" ")[::2] for field in block.split("\0"))
+                for block in listing.rstrip("\0").split("\0\0")]
+        if rows[0]["worktree"] != str(root) or "bare" in rows[0]:
+            raise Refused("run worktree-rm from the root checkout")
+        return {Path(row["worktree"]): row for row in rows[1:]}
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        events, bad = read_events(run)
+        if bad:
+            raise Refused("cannot clean up on an unreadable board")
+        t = ticket(tickets, args.id)
+        if seat != t["owner"] or not cleanup_due(t) or not ours(t["outcome"], store.store_for(run).run_id):
+            raise Refused(f"{args.id}: only its owner can remove the registered tree after done and a merged outcome")
+        # The first registration since removal owns this checkout. A handoff keeps it,
+        # while a new checkout on a reopened ticket can reuse the same path.
+        first = None
+        for e in reversed(events):
+            if str(e["id"]) != t["id"]:
+                continue
+            if e.get("worktree_gone"):
+                break
+            if e.get("worktree") == t["worktree"]:
+                first = e
+        if not first or first.get("by") != seat or not ours(first, store.store_for(run).run_id):
+            raise Refused(f"{args.id}: keep the inherited worktree; you did not register it in this run")
+        path = Path(t["worktree"])
+        trees = linked()
+        row = trees.get(path)
+        o = t["outcome"]
+        branch = "refs/heads/" + o["merged_branch"]
+        # A full store can lose the receipt after Git succeeds. A retry verifies both absences
+        # and the branch we kept before clearing the board path, without another deletion.
+        if row is None and not os.path.lexists(path) and git(root, "rev-parse", "--verify", branch) == o["head"]:
+            return [event(seat, "note", args.id, worktree_gone=True, text=f"verified {path} already removed from disk and git worktree list")]
+        if not row or path.resolve() != path or not path.is_dir() or "locked" in row or "prunable" in row:
+            raise Refused(f"{path} must be an unlocked linked worktree of {root}")
+        if run.resolve().is_relative_to(path) or any(p != path and p.is_relative_to(path) for p in trees):
+            raise Refused(f"{path} contains the run or another worktree")
+        for other in tickets.values():
+            if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
+                raise Refused(f"{other['id']} still uses {path}")
+        with using_directory(path, removing=True):
+            if holds.left_running(str(path), seat, run):
+                raise Refused(f"stop the servers in {path} first")
+            if (row.get("HEAD") != o["head"] or row.get("branch") != branch
+                    or git(path, "rev-parse", "--show-toplevel") != str(path)
+                    or git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") != ""
+                    or linked().get(path) != row or worktree_identity(path) != o["tree_identity"]):
+                raise Refused(f"keep {path}: expected a clean checkout of PR {t['pr']} at {o['head']}")
+            if git(root, "worktree", "remove", "--", str(path)) is None:
+                raise Refused(f"Git refused to remove {path}; inspect it and keep the worktree")
+        if os.path.lexists(path) or path in linked():
+            raise BoardError(f"could not verify removal of {path}")
+        return [event(seat, "note", args.id, worktree_gone=True, text=f"removed {path} from disk and git worktree list")]
+
+    try:
+        receipt, = change(run, build)
+    except (BoardError, pg.PgError, OSError) as e:
+        raise BoardError(f"{e}; check the board and retry worktree-rm {args.id} if the path is still recorded") from e
+    print(f"{args.id}: {receipt['text']}")
     return 0
 
 
@@ -1993,6 +2130,8 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
     print(
         f"{args.id}: {'done' if args.done else 'in review'}, {seat} is free to take the next one"
     )
+    if args.done:
+        remind_cleanup(tickets_now(run)[args.id])
     return 0
 
 
@@ -2074,6 +2213,7 @@ def cmd_done(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{args.id}: done")
+    remind_cleanup(tickets_now(run)[args.id])
     return 0
 
 
@@ -2221,6 +2361,7 @@ def pr_facts(pr: int, cwd: str | None, repo: str | None) -> dict[str, Any]:
                 "rounds": len(heads),
                 "lines": lines,
                 "head": p.get("headRefOid"),
+                "branch": p.get("headRefName"),
             }
 
 
@@ -2235,6 +2376,11 @@ def outcome_event(
         # the grade's count (rounds_of); `rounds` stays GitHub's
         text=f"PR {pr} merged: {plural(max(1 + len(recorded(t, pr)), facts['rounds']), 'round')}, {facts['lines']} lines",
         pr=pr,
+        head=facts.get("head"),
+        merged_branch=facts.get("branch"),
+        merged_tree=t["worktree"],
+        tree_identity=worktree_identity(t["worktree"]),
+        attempt=t["reopens"],
         rounds=facts["rounds"],
         lines=facts["lines"],
         followup_of=parent,
@@ -2274,6 +2420,7 @@ def cmd_outcome(run: Path, args: argparse.Namespace) -> int:
     change(run, build)
     got = fold(read_events(run)[0])[args.id]
     print(f"{args.id}: {got['grade']} ({got['reason']}), {facts['lines']} lines")
+    remind_cleanup(got)
     return 0
 
 
@@ -2345,6 +2492,10 @@ def cmd_backfill(run: Path, args: argparse.Namespace) -> int:
     new = change(run, build) if found else []
     rest = f"; skipped: {', '.join(skipped)}" if skipped else ""
     print(f"recorded {plural(len(new), 'outcome')}{rest}")
+    if new:
+        current = tickets_now(run)
+        for e in new:
+            remind_cleanup(current[e["id"]])
     return 0
 
 
@@ -3194,11 +3345,12 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     base_ref = p.get("baseRefName") or "its base"
     merges = str(p.get("mergeable") or "UNKNOWN")
     print(f"  unresolved review threads: {unresolved}")
-    print(f"  reviews at the head: {'; '.join(pending) or 'every review bot finished'}")
+    summary = "no reviews pending (with exclusions)" if declined or args.without else "every review bot finished"
+    print(secrets_hidden.hide(f"  reviews at the head: {'; '.join(pending) or summary}"))
     if declined:
-        print(f"  did not review: {'; '.join(f'{k}: {v}' for k, v in declined.items())}")
+        print(secrets_hidden.hide(f"  did not review: {'; '.join(f'{k}: {v}' for k, v in declined.items())}"))
     for bot in args.without:  # its open threads still count above
-        print(f"  not waited on: {bot}, {newest_line(p, bot)}")
+        print(secrets_hidden.hide(f"  not waited on: {bot}, {newest_line(p, bot)}"))
     print(f"  merges into {base_ref}: {merges.lower()}")
     approval = str(p.get("reviewDecision") or "none required").lower()
     print(f"  approval: {approval}")
@@ -3230,7 +3382,7 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     here = str(r.get("nameWithOwner") or "").lower()  # the repo gh read: PR numbers repeat across repos
     passed = was_ready(read_events(run)[0], str(args.pr), p["headRefOid"], here)
     if nots:
-        why = f"PR {args.pr} is not ready: {'; '.join(nots)}"
+        why = secrets_hidden.hide(f"PR {args.pr} is not ready: {'; '.join(nots)}")
         if passed:  # it passed at this head before: the merge it allowed is taken back
             e = event(by, "unready", NO_TICKET, pr=args.pr, head=p["headRefOid"], repo=here, text=why)
             change(run, lambda _: [e])
@@ -4794,6 +4946,8 @@ def build_parser() -> argparse.ArgumentParser:
     c = command("bg", "run any command detached in the ticket's worktree or scratch; a message says when it ends")
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
+    c = command("worktree-rm", "owner: remove a clean merged worktree and its ignored files from the root checkout")
+    c.add_argument("id")
     c = command("scratch-rm", "delete $HOME/.cache/ID, the ticket's scratch")
     c.add_argument("id")
     c = command("norun", "nothing in this ticket can be run (orchestrator or the person)")
@@ -4950,6 +5104,7 @@ HANDLERS = {
     "ready": cmd_ready,
     "bg": cmd_bg,
     "scratch-rm": cmd_scratch_rm,
+    "worktree-rm": cmd_worktree_rm,
     "comment": cmd_comment,
     "comments": cmd_comments,
     "show": cmd_show,
