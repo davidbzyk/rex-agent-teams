@@ -30,6 +30,7 @@ WRAPPERS: dict[str, set[str]] = {
     "exec": {"-a"},
     "nice": {"-n", "--adjustment"},
     "nohup": set(),
+    "rtk": set(),  # a LANE_RTK seat's commands, as rtk rewrites them: `git push` runs as `rtk git push`
     "setsid": set(),
     "stdbuf": {"-i", "-o", "-e"},
     "sudo": {"-u", "--user", "-g", "--group", "-D", "--chdir"},

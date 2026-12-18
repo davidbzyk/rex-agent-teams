@@ -19,7 +19,7 @@ from typing import Any
 import roles
 from shell_commands import simple_commands
 
-READERS = {"cat", "bat", "nl", "less", "more", "sed"}  # commands that print a file
+READERS = {"cat", "bat", "nl", "less", "more", "sed", "read"}  # commands that print a file; read: cat, as rtk rewrites it
 # each command of a shell line, with the folder it runs in
 Located = Callable[[str, str], Iterable[tuple[list[str], Path]]]
 # rule -> what the board says of a seat it holds

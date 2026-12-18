@@ -143,6 +143,7 @@ def test_naming_a_skill_is_not_reading_it(command):
     path = roles.SKILLS / "everyone/seat-basics/SKILL.md"
     assert holds.opened("Bash", {"command": command.format(path)}) == []
     assert holds.opened("Bash", {"command": f"cd / && sed -n 1,200p {path}"}) == ["everyone/seat-basics"]
+    assert holds.opened("Bash", {"command": f"rtk read {path}"}) == ["everyone/seat-basics"]  # cat, as rtk rewrites it
     assert holds.opened("Read", {"file_path": "/x/old-seat-basics/SKILL.md"}) == []
 
 
@@ -180,6 +181,10 @@ def test_a_seat_with_no_ticket_is_not_held_and_the_orchestrator_reads_its_own(ru
         ("git status", False),
         ("gh pr view 7", False),
         ("/x/bin/team send orchestrator 'git push'", False),
+        ("rtk git push origin x", True),  # a LANE_RTK seat's commands, as rtk rewrites them
+        ("cd a && rtk git commit -m x", True),
+        ("rtk gh pr merge 7 --squash", True),
+        ("rtk git status", False),
     ],
 )
 def test_what_counts_as_shipping(command, stops):

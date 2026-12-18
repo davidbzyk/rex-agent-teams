@@ -2563,7 +2563,7 @@ def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):
 
 
 # LANE_RTK: bin/rtk stands in front of the image's rtk; a fake one here says what it was asked and for which record.
-RTK_GAIN = {"summary": {"total_commands": 3, "total_input": 900, "total_saved": 600, "avg_savings_pct": 66.7},
+RTK_GAIN = {"summary": {"total_commands": 3, "total_input": 900, "total_output": 300, "total_saved": 600, "avg_savings_pct": 66.7},
             "output_accounting": {"scope": "long text", "retrieved_output_tokens": 40}, "commands": [{"id": 1}]}
 
 
@@ -2641,7 +2641,14 @@ def test_the_report_shows_each_seats_savings(tmp_path):
     (tmp_path / ".local/share/rtk/seats/agent1.db").touch()
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(tmp_path)}
     out = subprocess.run([HERE / "bin" / "lane-rtk"], env=env, capture_output=True, text=True, check=True).stdout
-    assert out.splitlines()[1].split() == ["agent1", "opus", "3", "900", "600", "66", "40"]
+    head, row = out.splitlines()[:2]
+    assert dict(zip(head.split(), row.split())) == {"seat": "agent1", "name": "opus", "commands": "3", "raw": "900",
+                                                    "read": "300", "saved": "600", "saved%": "66", "recalled": "40"}
+
+
+def test_the_save_keeps_rtk_s_records_once_no_seat_can_add_to_them():
+    pack = (HERE / "sync" / "pack.sh").read_text()
+    assert pack.index('kill -s "$signal"') < pack.index("lane-rtk final") < pack.index("stage=$(mktemp")
 
 
 def test_the_usage_sampler_samples_rtk_every_ten_minutes_only_with_lane_rtk(tmp_path):

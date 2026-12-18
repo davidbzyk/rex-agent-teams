@@ -46,15 +46,15 @@ case ${1-} in
                 "$db" "$state/rtk/${db##*/}" || echo "lane-rtk: could not copy ${db##*/}" >&2
         done ;;
     '')
-        printf '%-14s %-10s %8s %10s %10s %6s %10s\n' seat name commands read saved saved% recalled
+        printf '%-14s %-10s %8s %10s %10s %10s %6s %10s\n' seat name commands raw read saved saved% recalled
         for db in "$seats"/*.db; do
             [[ -e $db ]] || continue
             seat=${db##*/} seat=${seat%.db}
             gain "$db" | jq -r --arg s "$seat" --arg n "$(name "$seat")" '[$s, $n, .summary.total_commands,
-                .summary.total_input, .summary.total_saved, (.summary.avg_savings_pct | floor),
+                .summary.total_input, .summary.total_output, .summary.total_saved, (.summary.avg_savings_pct | floor),
                 .output_accounting.retrieved_output_tokens] | @tsv' |
-                awk -F'\t' '{printf "%-14s %-10s %8s %10s %10s %6s %10s\n", $1, $2, $3, $4, $5, $6, $7}'
+                awk -F'\t' '{printf "%-14s %-10s %8s %10s %10s %10s %6s %10s\n", $1, $2, $3, $4, $5, $6, $7, $8}'
         done
-        echo "Tokens are rtk's estimate (bytes / 4) of the command output each seat read; recalled is output a seat asked rtk for again." ;;
+        echo "Tokens are rtk's estimate (bytes / 4): raw is the output of the commands each seat ran, read what reached the seat after rtk, recalled what a seat asked rtk for again." ;;
     *) sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
