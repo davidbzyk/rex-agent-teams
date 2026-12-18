@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The PR queue marks a PR `stale` when nothing else is left on it but its base branch has since changed files it also changes (Markdown aside), so the orchestrator has it rebased and retested before merging instead of merging tests that ran on an older base.
+
 - The User and Organization Model grader retains complete observer windows, matches redesign decisions to the defect class and recognizes verified successful runs without a recovery incident.
 
 - The User and Organization Model replay preserves paired deliveries when a message is unread, masks additional key labels and checks snapshot launcher permissions. Its task image uses Python 3.14.

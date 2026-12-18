@@ -12,7 +12,9 @@ nothing is decided by one:
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
      conflicts with its base, or a check failed, or every check has finished and every review bot has
      reviewed the head. A bot still reviewing after ROUND makes it a `reviewing` row, which says to wait
-     (`board ready` waits for it too), and after STALL a `stalled` row, which says to restart it; a repo with no checks holds it up for NO_CHECKS. Each clear PR is written to the board's "Clear on
+     (`board ready` waits for it too), and after STALL a `stalled` row, which says to restart it; a repo with no checks holds it up for NO_CHECKS. A PR
+     with nothing left on it whose base branch has since changed files it changes too is a `stale` row, which
+     says to rebase: its tests ran on the older base. Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
@@ -34,8 +36,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -51,12 +55,14 @@ import wake
 
 EVERY = 60  # seconds between reads
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
+COMPARE_FILES = 300  # GitHub's own limit: a comparison lists at most this many changed files
+COMPARED = ("clean", "stale")  # the states a comparison of the base decided
 STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
 QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { number headRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
+    " nodes { number headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } } } } } }"
 )
@@ -126,8 +132,52 @@ def stalled(pr: dict[str, Any], going: list[str], pushed: float) -> tuple[str, s
     return "stalled", f"{'; '.join(going)}, {int(pushed // 60)}m after the push: {fix}"
 
 
-def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
-    """(state, what is left) once GitHub is done with the PR's head; None while it is not."""
+def compare(base: str, head: str) -> dict[str, Any]:
+    """GitHub's comparison of two commits or branches of $GH_REPO: the commits `head` has that `base` lacks
+    (`ahead_by`), the files they change, and the commit both start from."""
+    argv = ["gh", "api", f"repos/{{owner}}/{{repo}}/compare/{base}...{head}"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=60)
+        got = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        got = None
+    if not isinstance(got, dict):
+        raise board.BoardError(f"gh could not compare {base}...{head}")
+    return got
+
+
+def overlap(pr: dict[str, Any]) -> list[str] | None:
+    """The files the PR changes that its base branch has also changed since the PR branched from it: tests that
+    passed on the older base say nothing about the merge. Markdown is left out: no test runs it, and nearly every
+    PR adds a CHANGELOG line, so it alone would send every PR behind its base back for a rebase and a new review
+    round. Empty when a read fails, so a failed read never holds a PR up; None when a side's list is full
+    (COMPARE_FILES), so the files it left out may overlap. The base is compared at the tip the queue read
+    (`baseRefOid`), set as `compared` once GitHub answered, so only an answer is kept and a failed read is
+    asked again next minute."""
+    base = pr.get("baseRefOid") or pr.get("baseRefName")
+    if not base:
+        return []
+    try:
+        theirs = compare(pr["headRefOid"], base)
+        if theirs.get("ahead_by"):
+            ours = compare(theirs["merge_base_commit"]["sha"], pr["headRefOid"])
+    except (board.BoardError, KeyError, TypeError):
+        return []
+    pr["compared"] = pr.get("baseRefOid")
+    if not theirs.get("ahead_by"):
+        return []
+    if any(len(c.get("files") or []) >= COMPARE_FILES for c in (ours, theirs)):
+        return None
+
+    def paths(compared: dict[str, Any]) -> set[str]:  # a renamed file is the same file under either name
+        return {p for f in compared.get("files") or [] for p in (f["filename"], f.get("previous_filename")) if p}
+
+    return sorted(p for p in paths(ours) & paths(theirs) if not p.endswith(".md"))
+
+
+def clear(pr: dict[str, Any], was: dict[str, Any] | None = None) -> tuple[str, str] | None:
+    """(state, what is left) once GitHub is done with the PR's head; None while it is not. `was` is the PR's
+    newest row: its comparison stands while neither the head nor the base tip has moved since."""
     if pr["mergeable"] == "CONFLICTING":
         return "conflict", "it conflicts with its base: rebase it and push"
     tips = pr["commits"]["nodes"]
@@ -153,6 +203,21 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:
         return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"
+    was = was or {}
+    if was.get("state") in COMPARED and was.get("base") and (was["head"], was["base"]) == (pr["headRefOid"], pr.get("baseRefOid")):
+        pr["compared"] = was["base"]
+        return was["state"], was.get("text", "")  # GitHub is not asked again each minute for the same two tips
+    both = overlap(pr)
+    if both is None:
+        return "stale", (
+            f"GitHub lists only {COMPARE_FILES} files of a comparison, so whether {pr['baseRefName']} has changed"
+            f" files this PR changes is unknown: rebase onto {pr['baseRefName']}, run the tests and push"
+        )
+    if both:
+        return "stale", (
+            f"{pr['baseRefName']} has changed {', '.join(both)} since this branch left it, which this PR"
+            f" changes too: rebase onto {pr['baseRefName']}, run the tests and push"
+        )
     return "clean", f"no open threads and checks done: run `board ready {pr['number']}`"
 
 
@@ -171,13 +236,19 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
     here = os.environ["GH_REPO"].lower()  # PR numbers repeat across repos, and a run can move
     last = {e["pr"]: e for e in mine if e["op"] == "clear" and e.get("repo") == here}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched
-        got = clear(pr) if minder.insider(pr) else None
         was = last.get(pr["number"]) or {}
-        if not got or (was.get("head"), was.get("state"), was.get("open", [])) == (pr["headRefOid"], got[0], pr["open"]):
+        got = clear(pr, was) if minder.insider(pr) else None
+        if not got:
+            continue
+        base = pr.get("compared")  # the base tip GitHub answered for; none when the read failed
+        same = (was.get("head"), was.get("state"), was.get("open", [])) == (pr["headRefOid"], got[0], pr["open"])
+        if same and base in (None, was.get("base")):  # a failed read changes nothing, and is asked again next minute
             continue
         e = board.event(
             "pr-queue", "clear", board.NO_TICKET, pr=pr["number"], head=pr["headRefOid"], state=got[0],
-            open=pr["open"], key=uuid.uuid4().hex, text=f"PR {pr['number']}: {got[1]}", repo=here,
+            open=pr["open"], base=base, text=f"PR {pr['number']}: {got[1]}",
+            key=was["key"] if same and was.get("key") else uuid.uuid4().hex,  # only the base moved: told once already
+            repo=here,
         )  # fmt: skip
         board.change(run, lambda _, e=e: [e])
 

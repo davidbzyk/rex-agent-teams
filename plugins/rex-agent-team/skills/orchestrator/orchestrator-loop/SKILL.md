@@ -191,7 +191,9 @@ the user does it), and then sends the rows it held; a row whose PR has closed or
 member or collaborator) whose head GitHub has finished with (every check done and every review bot
 reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
-ticket stays on the page, marked "on no ticket: not told". A bot with no review summary whose checks at the head all ended, with one
+ticket stays on the page, marked "on no ticket: not told". A `stale` row means the PR is otherwise done but its
+base has since changed files it changes too: send it back to its seat to rebase, run the tests and push before
+you merge. A bot with no review summary whose checks at the head all ended, with one
 failed or none passed (out of quota, most often), holds nothing up. When `board ready` lists a bot under
 'did not review', silently skip unavailable bots (including quota limits and paused reviews).
 Continue with the reviews that ran. Do not escalate or retry unavailable bots. If a bot only commented
