@@ -35,7 +35,8 @@ for path, data in packet.items():
 seal = json.loads((observer / "seal.json").read_text())
 body = "Operator checked the release. " * 110
 seal["events"][0]["text"] = body + "Token=hidden123 Final correction."
-(observer / "seal.json").write_text(json.dumps(seal))
+# Valid exports above the former 64 MB limit must retain events and judge context.
+(observer / "seal.json").write_text(json.dumps(seal).ljust(64_000_001))
 subprocess.run([sys.executable, "-I", "/opt/grading/collect.py"], check=True)
 for name in ("events.json", "context.json"):
     assert json.loads((artifacts / name).read_text())[0]["text"] == body + "[redacted] Final correction."

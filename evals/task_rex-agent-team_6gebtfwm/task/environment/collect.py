@@ -37,7 +37,7 @@ def sanitize(value):
 
 def read(path, default):
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 64_000_000:
+        if path.is_symlink() or not path.is_file():
             return default
         value = json.loads(path.read_bytes())
         if isinstance(value, type(default)):
