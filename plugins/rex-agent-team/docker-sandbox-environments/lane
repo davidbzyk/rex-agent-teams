@@ -58,6 +58,8 @@ grant() {  # <lane> <vm id>
         read -r name user port < <(ssh -G "$h" | awk '$1 == "hostname" { n = $2 } $1 == "user" { u = $2 } $1 == "port" { p = $2 } END { print n, u, p }')
         printf 'Host %s\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile ~/.ssh/lane-key\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n' \
             "$h" "$name" "$user" "$port" >>"$dir/config"
+        # On Tailscale, a lane reaches every host through its SOCKS5 port (lane-tailscaled).
+        [[ -z ${host-} ]] || echo '  ProxyCommand socat - SOCKS5-CONNECT:localhost:1055:%h:%p' >>"$dir/config"
         known=$name && [[ $port == 22 ]] || known="[$name]:$port"
         ssh-keygen -F "$known" 2>/dev/null | grep -v '^#' >>"$dir/known_hosts" || true  # this Mac's record of the host's key
         echo "$h" >>"$dir/hosts"
@@ -496,7 +498,8 @@ case "${1-}" in
             LANE_PROXY=$(tr A-Z a-z <<<"${LANE_PROXY%/}")  # as Tailscale writes its names
             [[ -n ${LANE_PROXY_KEY-} && -n ${LANE_TAILSCALE_KEY-} && $LANE_PROXY =~ $address ]] ||
                 { echo "lane: LANE_PROXY is an address, by the machine's full name, with nothing after the port, and needs LANE_PROXY_KEY and LANE_TAILSCALE_KEY" >&2; exit 2; }
-            host=${BASH_REMATCH[1]}
+            host=${BASH_REMATCH[1]} port=${BASH_REMATCH[3]#:}
+            [[ -n $port ]] || { [[ $LANE_PROXY == https:* ]] && port=443 || port=80; }
         else
             keys=$("$here/secrets" --lane)  # first, so that a missing one stops this before there is a lane to pay for
         fi
@@ -527,7 +530,7 @@ case "${1-}" in
         sbx --cloud exec "$2" bash -lc 'rex server start && rex server status | grep -E "^(version|started)"'
         show "$2"
         # By itself, so that nothing lane-start runs can read the Tailscale key.
-        [[ -z $host ]] || printf '%s' "$LANE_TAILSCALE_KEY" | sbx --cloud exec -i "$2" bash -lc 'exec lane-join "$0" "$1"' "$2" "$host"
+        [[ -z $host ]] || printf '%s' "$LANE_TAILSCALE_KEY" | sbx --cloud exec -i "$2" bash -lc 'exec lane-join "$0" "$1" "$2"' "$2" "$host" "$port"
         # The board's history, from the last lane of this name as this Mac saved it; lane-start loads it before any seat starts.
         setup
         psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |

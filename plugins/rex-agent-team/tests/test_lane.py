@@ -814,11 +814,22 @@ def test_a_lane_gets_a_key_of_its_own_on_each_host_it_may_reach(tmp_path):
         got = {m.name: tar.extractfile(m).read().decode() for m in tar if m.isfile()}
     assert got["hosts"] == "build\n"
     assert "Host build\n  HostName build.example.ts.net\n  User dev\n  Port 2222\n  IdentityFile ~/.ssh/lane-key\n" in got["config"]
+    assert "ProxyCommand" not in got["config"]  # a lane off Tailscale goes to its hosts directly
     (tmp_path / "held").write_text(got["key"])
     (tmp_path / "held").chmod(0o600)
     held = subprocess.run(["ssh-keygen", "-y", "-f", tmp_path / "held"], capture_output=True, text=True, check=True).stdout
     assert held.split()[:2] == lane.split()[:2]  # the lane holds the key the host lets in
     assert did.index("lane-key") < did.index("lane-start")
+
+
+def test_a_lane_on_tailscale_reaches_its_hosts_through_tailscale(tmp_path):
+    (tmp_path / ".ssh").mkdir()
+    did, run = up(tmp_path, PROXY + "LANE_TAILSCALE_KEY=k\nLANE_SSH_HOSTS=build\n", ssh=HOST, sent="lane-key")
+    assert run.returncode == 0, run.stderr
+    with tarfile.open(tmp_path / "sent") as tar:
+        config = tar.extractfile("config").read().decode()
+    # Tailscale has no network device in a lane: its SOCKS5 port is the way in, for its machines and the rest alike.
+    assert "  ProxyCommand socat - SOCKS5-CONNECT:localhost:1055:%h:%p\n" in config
 
 
 def test_deleting_a_lane_takes_its_key_off_each_host_and_no_other(tmp_path):
@@ -840,6 +851,39 @@ def test_tailscale_starts_again_whenever_it_stops_and_rejoins_with_no_key(tmp_pa
     assert len(started) == 3
     # A state in memory is lost with the daemon, and the lane would need its key again.
     assert all("--state=/run/tailscale/" in s and "mem:" not in s for s in started)
+    # Sandboxes give root no network device, so the lane reaches the network through Tailscale's own SOCKS5 port.
+    assert all("--tun=userspace-networking" in s and "--socks5-server=localhost:1055" in s for s in started)
+
+
+def test_the_relay_carries_the_proxy_port_through_tailscale_and_starts_again_when_it_stops(tmp_path):
+    calls = tmp_path / "calls"
+    env = fake(tmp_path, socat=f'echo "$*" >> {calls}; (( $(wc -l < {calls}) < 2 )) || kill $PPID; exit 1', sleep="")
+    subprocess.run([HERE / "bin/lane-relay", "100.64.0.9", "8317"], env=env, capture_output=True, text=True, timeout=5)
+    assert calls.read_text().splitlines() == ["TCP-LISTEN:8317,bind=127.0.0.1,fork,reuseaddr SOCKS5-CONNECT:localhost:1055:100.64.0.9:8317"] * 2
+
+
+def test_a_lane_calls_your_proxy_by_its_name_on_the_lane_itself(tmp_path):
+    relay = tmp_path / "relay"
+    root = tmp_path / "root"
+    root.mkdir()
+    peers = '{"Peer": {"a": {"DNSName": "box.example.ts.net.", "TailscaleIPs": ["100.64.0.9"]}}}'
+    env = fake(
+        tmp_path,
+        # The lane's own root paths, put under tmp
+        sudo=f'set -- "${{@//\\/run\\/tailscale/{root}}}"; set -- "${{@//\\/etc\\/hosts/{root}/hosts}}"; exec "${{@//\\/tmp\\/tailscaled.log/{root}/tailscaled.log}}"',
+        mktemp=f': > {tmp_path}/key; echo {tmp_path}/key',
+        tailscale=f"[[ $1 != status ]] || echo '{peers}'",
+        **{"lane-tailscaled": "", "lane-relay": f'echo "$*" > {relay}'},
+    )
+    env["PATH"] = env["PATH"].replace(":", f":{HERE / 'bin'}:", 1)
+    run = subprocess.run([HERE / "bin/lane-join", "x", "box.example.ts.net", "8317"], input="tskey", env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert (root / "hosts").read_text() == "127.0.0.1 box.example.ts.net\n"
+    for _ in range(50):
+        if relay.exists():
+            break
+        time.sleep(0.05)
+    assert relay.read_text() == "100.64.0.9 8317\n"
 
 
 def test_tailscale_starts_where_the_sandbox_refuses_to_shield_it_from_the_memory_killer(tmp_path):
@@ -856,7 +900,7 @@ def test_tailscale_starts_where_the_sandbox_refuses_to_shield_it_from_the_memory
         **{"lane-tailscaled": f": > {started}"},
     )
     env["PATH"] = env["PATH"].replace(":", f":{HERE / 'bin'}:", 1)
-    run = subprocess.run([HERE / "bin/lane-join", "x", "100.64.0.1"], input="tskey", env=env, capture_output=True, text=True)
+    run = subprocess.run([HERE / "bin/lane-join", "x", "100.64.0.1", "8317"], input="tskey", env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     for _ in range(50):
         if started.exists():
@@ -865,13 +909,18 @@ def test_tailscale_starts_where_the_sandbox_refuses_to_shield_it_from_the_memory
     assert started.exists()
 
 
-def test_a_lane_joins_the_network_of_your_own_proxy(tmp_path):
-    did, run = up(tmp_path, PROXY + "LANE_TAILSCALE_KEY=tskey-auth-x\n")
+@pytest.mark.parametrize(
+    "proxy, port",
+    [(PROXY, "8317"), (PROXY.replace(":8317/", ""), "443"), (PROXY.replace("https://", "http://").replace(":8317/", ""), "80")],
+    ids=["its own port", "https's", "http's"],
+)
+def test_a_lane_joins_the_network_of_your_own_proxy(tmp_path, proxy, port):
+    did, run = up(tmp_path, proxy + "LANE_TAILSCALE_KEY=tskey-auth-x\n")
     assert run.returncode == 0, run.stderr
     (join,) = [c for c in did.split("\n> ") if "lane-join" in c]
     (start,) = [c for c in did.split("\n> ") if "lane-start" in c]
-    assert join.endswith(" x box.example.ts.net\ntskey-auth-x")
-    assert "export LANE_PROXY=https://box.example.ts.net:8317\nexport LANE_PROXY_KEY=client\n" in start
+    assert join.endswith(f" x box.example.ts.net {port}\ntskey-auth-x")
+    assert "export LANE_PROXY_KEY=client\n" in start and "export LANE_PROXY=http" in start
     assert "tskey" not in start and "stand-in" not in start  # the proxy answers every agent: no logins go in
     assert did.index("lane-join") < did.index("lane-start")
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Put this lane on your Tailscale network, where it can call <host>. ./lane up runs it, with the Tailscale key on a pipe.
-#   lane-join <lane> <host>
+#   lane-join <lane> <host> <port>
 set -euo pipefail
-lane=${1:?usage: lane-join <lane> <host>} host=${2:?usage: lane-join <lane> <host>}
+usage='usage: lane-join <lane> <host> <port>'
+lane=${1:?$usage} host=${2:?$usage} port=${3:?$usage}
 umask 077
 key=$(mktemp /dev/shm/key.XXXXXX)
 trap 'rm -f -- "$key"' EXIT
@@ -17,4 +18,6 @@ sudo tailscale up --auth-key="file:$key" --hostname="lane-$lane" --shields-up --
 [[ ! $host =~ ^[0-9.]+$ ]] || exit 0
 ip=$(sudo tailscale status --json | jq -er --arg h "$host." 'first(.Peer[]? | select(.DNSName == $h)).TailscaleIPs[0]') ||
     { echo "lane-join: this lane cannot see $host on your Tailscale network; check its name and your access rules" >&2; exit 1; }
-echo "$ip $host" | sudo tee -a /etc/hosts >/dev/null
+# Tailscale has no network device here (lane-tailscaled): <host> is this lane, where lane-relay serves its port.
+sudo bash -c 'nohup "$0" "$1" "$2" >>/tmp/tailscaled.log 2>&1 &' "$(command -v lane-relay)" "$ip" "$port"
+echo "127.0.0.1 $host" | sudo tee -a /etc/hosts >/dev/null
