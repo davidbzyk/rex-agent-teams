@@ -44,6 +44,10 @@ patch opened the edge the next round found. This is the way a round goes instead
 
 ## Local review (review.py)
 
+Before pushing event-driven changes, trace production, delivery, acknowledgment and re-arming in both
+consumers. Exercise busy, empty, partial, restarted and failed states, including a dependency that fails.
+On the first valid finding test neighboring transitions too. At the second of one class stop for redesign.
+
 1. Before Stop 2, write a verdict for every local finding in your Stop 2 diff file: valid, invalid or nit;
    the input that shows it; and every site that shares the condition, by file:line.
 2. Fix valid findings in one commit. A nit gets its one-line verdict, no commit, and never a
