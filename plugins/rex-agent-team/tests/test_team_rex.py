@@ -697,3 +697,13 @@ def test_assign_still_refuses_a_ticket_the_seat_took_itself(env, capsys, ticket)
     status(env, B["opus1"], "idle")
     assert team(env, "assign", "opus1", "T1") == 1
     assert typed(env) == [] and inbox.claim(env.run, "opus1") == []
+
+
+def test_masked_message_that_grows_past_inline_limit_uses_file(env):
+    status(env, B["orch"], "working")
+    message = "https://sam:x@example.invalid/".ljust(ht.MAX_LINE, "a")
+    assert team(env, "send", "orchestrator", message, "--from", "opus1") == 0
+    msg, = inbox.listing(env.run, "orchestrator")
+    file, = (env.run / "msgs").glob("*.md")
+    assert str(file) in msg["body"]
+    assert file.read_text() == message.replace(":x@", ":[secret hidden]@") + "\n"

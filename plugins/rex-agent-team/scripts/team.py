@@ -1134,6 +1134,7 @@ def cmd_send(
     if not to_file:
         check_line(f"[from {sender}] {message}", "message")
     message = secrets_hidden.hide(message)
+    to_file = to_file or len(message) > MAX_LINE  # a mask can be longer than the secret
     run, file = Path(args.run), None
     if sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
         tmux.guard(agent)

@@ -57,9 +57,10 @@ Each item here cost a seat a turn or more in an earlier run.
   refuses a run made on uncommitted changes. Committed inputs stay in the worktree.
 - Delete your scratch with `board scratch-rm <ID>`. The guard reads `$HOME` in a path, but refuses `rm` on a
   path another variable names, and drops the whole command it is in.
-- Gitignored output of a real run inside your worktree (a download, a data folder) is left in place. It goes
-  with `git worktree remove` after merge once the tree is clean and the output is no longer needed. Some CLIs refuse `rm -rf` outright, and
-  `board scratch-rm` covers only the scratch.
+- Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
+  services and save any needed output outside the tree. From the root checkout run `board worktree-rm <ID>`
+  for the clean tree you created. It deletes ignored files too. Send the lead its receipt or the path and
+  reason you kept it. Never force removal or delete a handed-over tree.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,

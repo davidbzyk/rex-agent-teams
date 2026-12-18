@@ -14,6 +14,7 @@
   board.py [--run RUN_DIR] ran [--bg] ID COMMAND...
   board.py [--run RUN_DIR] bg ID -- COMMAND...
   board.py [--run RUN_DIR] scratch-rm ID
+  board.py [--run RUN_DIR] worktree-rm ID
   board.py [--run RUN_DIR] norun ID WHY
   board.py [--run RUN_DIR] hold SEAT WHY
   board.py [--run RUN_DIR] release SEAT WHY
@@ -335,7 +336,7 @@ LOCKFILES = frozenset(
 )
 PR_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!, $reviews: String, $files: String) {"
-    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged headRefOid"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged headRefOid headRefName"
     " reviews(first: 100, after: $reviews) { nodes { commit { oid } }"
     " pageInfo { hasNextPage endCursor } }"
     " files(first: 100, after: $files) { nodes { path additions deletions }"
@@ -482,7 +483,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t["ran"] = None  # whichever of the PR and the run came first
         if op == "note" and e.get("spec") and not e.get("spec_text"):  # a new spec with no text: the old text is not its
             t["spec_text"] = None
-        if e.get("worktree_gone"):  # a carried ticket's worktree, gone with the earlier run's machine
+        if e.get("worktree_gone"):  # removed after merge or lost with an earlier run's machine
             t["worktree"] = None
         if op in ("put", "drop", "reopen", "block", "done"):  # the ticket moves on, its question with it
             t["ask"] = None
@@ -1828,6 +1829,80 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], bg: str |
     return 0
 
 
+def cleanup_due(t: dict[str, Any]) -> bool:
+    """An outcome ties the worktree to this attempt even after a squash merge."""
+    o = t["outcome"]
+    return bool(
+        t["state"] == "done" and merged_pr(t) and t["worktree"]
+        and o.get("merged_tree") == t["worktree"] and o.get("merged_branch") and o.get("head")
+        and o.get("for_seat") == t["owner"] and o.get("attempt") == t["reopens"]
+    )
+
+
+def remind_cleanup(t: dict[str, Any]) -> None:
+    if cleanup_due(t) and workdir(t):
+        print(f"{t['owner']}: if you created this tree, save needed output, run board worktree-rm {t['id']} "
+              f"from the root checkout and confirm removal of {t['worktree']}. Otherwise report who owns it.")
+
+
+def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
+    """The owner's explicit release of the worktree, including its ignored output. Keep the branch."""
+    seat = seat_of(args, run)
+    root = Path.cwd()
+    if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
+        raise Refused("clear inherited Git directory and index overrides before cleanup")
+
+    def linked() -> dict[Path, dict[str, str]]:
+        # NULs keep even a path with a newline from introducing another record.
+        listing = git(root, "worktree", "list", "--porcelain", "-z")
+        if not listing:
+            raise Refused("run worktree-rm from the root checkout")
+        rows = [dict(field.partition(" ")[::2] for field in block.split("\0"))
+                for block in listing.rstrip("\0").split("\0\0")]
+        if rows[0]["worktree"] != str(root) or "bare" in rows[0]:
+            raise Refused("run worktree-rm from the root checkout")
+        return {Path(row["worktree"]): row for row in rows[1:]}
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        events, bad = read_events(run)
+        if bad:
+            raise Refused("cannot clean up on an unreadable board")
+        t = ticket(tickets, args.id)
+        if seat != t["owner"] or not cleanup_due(t) or not ours(t["outcome"], store.store_for(run).run_id):
+            raise Refused(f"{args.id}: only its owner can remove the registered tree after done and a merged outcome")
+        # A later owner can inherit a tree. Only its first registration identifies who may release it.
+        first = next(e for e in events if str(e["id"]) == t["id"] and e.get("worktree") == t["worktree"])
+        if first["by"] != seat or not ours(first, store.store_for(run).run_id):
+            raise Refused(f"{args.id}: keep the inherited worktree registered by {first['by']}")
+        path = Path(t["worktree"])
+        trees = linked()
+        row = trees.get(path)
+        if not row or path.resolve() != path or not path.is_dir() or "locked" in row or "prunable" in row:
+            raise Refused(f"{path} must be an unlocked linked worktree of {root}")
+        if run.resolve().is_relative_to(path) or any(p != path and p.is_relative_to(path) for p in trees):
+            raise Refused(f"{path} contains the run or another worktree")
+        for other in tickets.values():
+            if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
+                raise Refused(f"{other['id']} still uses {path}")
+        if holds.left_running(str(path), seat, run):
+            raise Refused(f"stop the servers in {path} first")
+        o = t["outcome"]
+        if (row.get("HEAD") != o["head"] or row.get("branch") != "refs/heads/" + o["merged_branch"]
+                or git(path, "rev-parse", "--show-toplevel") != str(path)
+                or git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") != ""
+                or linked().get(path) != row):
+            raise Refused(f"keep {path}: expected a clean checkout of PR {t['pr']} at {o['head']}")
+        if git(root, "worktree", "remove", "--", str(path)) is None:
+            raise Refused(f"Git refused to remove {path}; inspect it and keep the worktree")
+        if os.path.lexists(path) or path in linked():
+            raise BoardError(f"could not verify removal of {path}")
+        return [event(seat, "note", args.id, worktree_gone=True, text=f"removed {path} from disk and git worktree list")]
+
+    receipt, = change(run, build)
+    print(f"{args.id}: {receipt['text']}")
+    return 0
+
+
 def cmd_scratch_rm(run: Path, args: argparse.Namespace) -> int:
     """`scratch-rm ID`: delete $HOME/.cache/ID, the ticket's scratch, for any CLI (Codex refuses `rm -rf`).
     ID is a ticket on the board, in its exact case."""
@@ -2002,6 +2077,8 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
     print(
         f"{args.id}: {'done' if args.done else 'in review'}, {seat} is free to take the next one"
     )
+    if args.done:
+        remind_cleanup(tickets_now(run)[args.id])
     return 0
 
 
@@ -2083,6 +2160,7 @@ def cmd_done(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{args.id}: done")
+    remind_cleanup(tickets_now(run)[args.id])
     return 0
 
 
@@ -2230,6 +2308,7 @@ def pr_facts(pr: int, cwd: str | None, repo: str | None) -> dict[str, Any]:
                 "rounds": len(heads),
                 "lines": lines,
                 "head": p.get("headRefOid"),
+                "branch": p.get("headRefName"),
             }
 
 
@@ -2244,6 +2323,10 @@ def outcome_event(
         # the grade's count (rounds_of); `rounds` stays GitHub's
         text=f"PR {pr} merged: {plural(max(1 + len(recorded(t, pr)), facts['rounds']), 'round')}, {facts['lines']} lines",
         pr=pr,
+        head=facts.get("head"),
+        merged_branch=facts.get("branch"),
+        merged_tree=t["worktree"],
+        attempt=t["reopens"],
         rounds=facts["rounds"],
         lines=facts["lines"],
         followup_of=parent,
@@ -2283,6 +2366,7 @@ def cmd_outcome(run: Path, args: argparse.Namespace) -> int:
     change(run, build)
     got = fold(read_events(run)[0])[args.id]
     print(f"{args.id}: {got['grade']} ({got['reason']}), {facts['lines']} lines")
+    remind_cleanup(got)
     return 0
 
 
@@ -2354,6 +2438,10 @@ def cmd_backfill(run: Path, args: argparse.Namespace) -> int:
     new = change(run, build) if found else []
     rest = f"; skipped: {', '.join(skipped)}" if skipped else ""
     print(f"recorded {plural(len(new), 'outcome')}{rest}")
+    if new:
+        current = tickets_now(run)
+        for e in new:
+            remind_cleanup(current[e["id"]])
     return 0
 
 
@@ -4804,6 +4892,8 @@ def build_parser() -> argparse.ArgumentParser:
     c = command("bg", "run any command detached in the ticket's worktree or scratch; a message says when it ends")
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
+    c = command("worktree-rm", "owner: remove a clean merged worktree and its ignored files from the root checkout")
+    c.add_argument("id")
     c = command("scratch-rm", "delete $HOME/.cache/ID, the ticket's scratch")
     c.add_argument("id")
     c = command("norun", "nothing in this ticket can be run (orchestrator or the person)")
@@ -4960,6 +5050,7 @@ HANDLERS = {
     "ready": cmd_ready,
     "bg": cmd_bg,
     "scratch-rm": cmd_scratch_rm,
+    "worktree-rm": cmd_worktree_rm,
     "comment": cmd_comment,
     "comments": cmd_comments,
     "show": cmd_show,

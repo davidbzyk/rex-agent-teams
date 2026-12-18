@@ -2421,3 +2421,80 @@ def test_a_handoff_keeps_600_characters_on_its_row_and_a_note_300(run, capsys):
     assert b(run, "--seat", "user", "drop", "T1", "z" * 301) == 2
     err = capsys.readouterr().err
     assert "shorten it to what was found" in err and "put the detail in a file" not in err
+
+
+@pytest.fixture
+def cleanup_tree(run, tmp_path, monkeypatch):
+    repo, tree = tmp_path / "repo", tmp_path / "work tree"
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    (repo / "file").write_text("base")
+    git(repo, "add", "file")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "worktree", "add", "-qb", "feature", str(tree))
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GH_REPO", raising=False)
+    assert b(run, "add", "a", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "note", "T1", "checkout", "--worktree", str(tree), "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--pr", "10", "--seat", "agent1") == 0
+    head = git(tree, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(board, "pr_facts", lambda *a: {
+        "merged": True, "rounds": 0, "lines": 1, "head": head, "branch": "feature",
+    })
+    return tree
+
+
+@pytest.mark.parametrize("first", ["done", "outcome"])
+def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys):
+    tree = cleanup_tree
+    actions = {"done": ("done", "T1", "--seat", "user"), "outcome": ("outcome", "T1", "--seat", "orchestrator")}
+    assert b(run, *actions.pop(first)) == 0
+    assert "worktree-rm" not in capsys.readouterr().out
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+    assert b(run, *next(iter(actions.values()))) == 0
+    reminder = capsys.readouterr().out
+    assert "agent1" in reminder and "board worktree-rm T1" in reminder
+    assert tree.exists()
+    assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert not tree.exists()
+    assert tickets(run)["T1"]["worktree"] is None
+    assert str(tree) not in git(Path.cwd(), "worktree", "list", "--porcelain")
+    assert git(Path.cwd(), "rev-parse", "feature") == git(Path.cwd(), "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("reason", ["untracked", "edits", "ahead", "branch", "shared", "locked", "inside", "redirect", "running", "reopened", "handed"])
+def test_worktree_rm_preserves_other_work(run, cleanup_tree, reason, monkeypatch):
+    tree = cleanup_tree
+    owner = "agent1"
+    if reason == "handed":
+        assert b(run, "reopen", "T1", "handover", "--seat", "user") == 0
+        owner = "agent4"
+        assert b(run, "take", "T1", "--seat", owner) == 0
+        assert b(run, "put", "T1", "--seat", owner) == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    if reason == "untracked":
+        git(tree, "config", "status.showUntrackedFiles", "no")
+        (tree / "new").write_text("save")
+    elif reason == "edits":
+        (tree / "file").write_text("changed")
+    elif reason == "ahead":
+        git(tree, "commit", "--allow-empty", "-qm", "local")
+    elif reason == "branch":
+        git(tree, "switch", "-qc", "other")
+    elif reason == "shared":
+        assert b(run, "add", "b", "--worktree", str(tree), "--seat", "user") == 0
+    elif reason == "locked":
+        git(tree, "worktree", "lock", str(tree))
+    elif reason == "inside":
+        monkeypatch.chdir(tree)
+    elif reason == "redirect":
+        monkeypatch.setenv("GIT_INDEX_FILE", str(tree / "other-index"))
+    elif reason == "running":
+        monkeypatch.setattr(board.holds, "left_running", lambda *a: ["server"])
+    elif reason == "reopened":
+        assert b(run, "reopen", "T1", "more", "--seat", "user") == 0
+        assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "worktree-rm", "T1", "--seat", owner) == 1
+    assert (tree / "file").is_file()

@@ -32,7 +32,8 @@ Run the acknowledgement command from this request once you are safe to stop. Sta
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down. A worktree stays until its PR merges, since its gitignored run output
    stays with it. After merge the creator confirms the tree is clean and output is no longer needed,
-   runs `git worktree remove <path>` from the root checkout and confirms cleanup to the lead.
+   runs `board worktree-rm <ID>` from the root checkout and sends its receipt to the lead. This
+   deletes ignored files too. On refusal, keep the tree and report the path and reason.
    Use `board scratch-rm <ID>` for finished scratch. Preserve dirty or handed-over work.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
@@ -58,7 +59,8 @@ detail, but it is deleted with the lane, so the handoff never points at it in pl
 
 ## The orchestrator
 
-At merge, confirm the creator’s cleanup or route outstanding cleanup to its owner before reassignment.
+At merge, get the creator's removal receipt before reassignment. Check `git worktree list` against
+the board at wind-down. Record any retained path, why it stays and who owns it in the handoff.
 At every merge, hold and stop, reconcile `board handoff` and `board left` with the project description
 and issue comments. Use the tracker tools to update superseded decisions, owners and unverified work.
 Redact secrets before writing and read back every saved update, including your own. Keep outstanding

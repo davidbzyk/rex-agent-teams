@@ -193,13 +193,14 @@ reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
 ticket stays on the page, marked "on no ticket: not told". A bot with no review summary whose checks at the head all ended, with one
 failed or none passed (out of quota, most often), holds nothing up. When `board ready` lists a bot under
-'did not review', continue with the bots that reviewed without requesting another run from that bot.
+'did not review', silently skip unavailable bots (including quota limits and paused reviews).
+Continue with the reviews that ran. Do not escalate or retry unavailable bots. If a bot only commented
+that it cannot review and has no active run, use `board ready <pr> --without <bot>` for that bot.
+Explicit exclusions leave open threads and required checks in force.
 If every bot declined, review the whole diff yourself before merging. Follow the repo's merge rules.
 With no checks, allow five minutes for a review to start. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. A check run
 (a build or a review) or bot still unfinished after an hour gives a `stalled` line that names each: if one is
-stuck, re-run that check or re-request that bot's review once. Escalate quota or paused reviews to the
-integration owner at the first notice, before merge. Request review again after recovery. Report declined
-reviews and explicit `--without` exclusions by name, even when ready passes. Only a
+stuck, re-run that check or re-request that available bot's review once. Only a
 PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
@@ -241,8 +242,11 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    recommend a branch rule (required approving reviews, required reviewers), name the seat or bot that can satisfy
    it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
 5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:
-   write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). QA
-   waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on
+   write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
+   At each merge, use `team send` to ask the creator to stop services, save needed output and run
+   `board worktree-rm <ticket>` from the root checkout. Get the removal receipt before reassignment.
+   If removal is unsafe, record the path, owner and reason in the handoff. Never force removal.
+   QA waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on
    the release commit, then its Migrate database and Deploy) with
    `board bg <the release's QA ticket> -- gh run watch <run id> --exit-status`, after
    `board note <qa ticket> "release from <sha>" --worktree <root checkout>` gives the ticket a folder

@@ -314,14 +314,16 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
 
 @pytest.mark.parametrize("skill, phrases", [
     ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body"]),
-    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "integration owner", "after recovery", "exclusions"]),
+    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "silently skip", "exclusions", "board worktree-rm"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict"]),
-    ("everyone/wind-down", ["creator", "before reassignment", "board left", "project description", "issue comments", "read back"]),
+    ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back"]),
 ])
 def test_seats_get_the_review_and_handoff_checks(skill, phrases):
     text = " ".join((roles.SKILLS / skill / "SKILL.md").read_text().split())
     for phrase in phrases:
         assert phrase in text
+    if skill == "orchestrator/orchestrator-loop":
+        assert "integration owner" not in text and "after recovery" not in text
     if skill == "builder/review-findings":
         assert "twenty minutes" not in text and "20 minutes" not in text
 
