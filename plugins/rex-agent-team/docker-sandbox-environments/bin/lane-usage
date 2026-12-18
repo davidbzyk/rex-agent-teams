@@ -60,5 +60,10 @@ while :; do
     wait=$(sed -n 's/^some avg10=\([0-9.]*\).*/\1/p' "$proc/pressure/memory" 2>/dev/null)
     # A full disk loses a line, never the lane.
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$load" "$cpus" "$mem" "$oom" "${wait:--}" >>"$out" 2>/dev/null
+    # LANE_RTK: what rtk has saved each seat, every 10 minutes (lane-rtk); stopped with this, before the save copies it.
+    if [[ -n ${LANE_RTK-} ]] && ((SECONDS - ${rtkat:--600} >= 600)); then
+        rtkat=$SECONDS
+        lane-rtk sample 2>/dev/null || :
+    fi
     sleep 15
 done

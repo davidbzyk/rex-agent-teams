@@ -8,6 +8,7 @@ import re
 import shutil
 import shlex
 import signal
+import sqlite3
 import subprocess
 import tarfile
 import time
@@ -2559,3 +2560,107 @@ def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):
     env = fake(tmp_path, df=df, sleep=sleep) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}
     subprocess.run([HERE / "bin/lane-usage"], env=env, timeout=5)
     assert (tmp_path / "sent").read_text().splitlines() == [str(runs / "first"), str(runs / "next")]
+
+
+# LANE_RTK: bin/rtk stands in front of the image's rtk; a fake one here says what it was asked and for which record.
+RTK_GAIN = {"summary": {"total_commands": 3, "total_input": 900, "total_saved": 600, "avg_savings_pct": 66.7},
+            "output_accounting": {"scope": "long text", "retrieved_output_tokens": 40}, "commands": [{"id": 1}]}
+
+
+def rtk_root(tmp):
+    """A LANE_ROOT whose /opt/rtk/rtk logs each call with its RTK_DB_PATH, and answers `gain` as rtk does."""
+    root = tmp / "root"
+    (root / "opt/rtk").mkdir(parents=True)
+    fake_rtk = root / "opt/rtk/rtk"
+    fake_rtk.write_text(f'#!/bin/bash\necho "$RTK_DB_PATH $*" >> {tmp}/rtk-calls\n'
+                        f"[[ $1 != gain ]] || echo '{json.dumps(RTK_GAIN)}'\n[[ $1 != hook ]] || echo rewritten\n")
+    fake_rtk.chmod(0o755)
+    run = tmp / "run"
+    run.mkdir()
+    (run / "lineup.json").write_text(json.dumps({"agents": {"orchestrator": {}, "agent1": {"model_window": "opus"},
+                                                            "agent2": {"model_window": "sonnet"}}}))
+    return root, run
+
+
+def rtk_hook(tmp, seat, lane_rtk, *args):
+    root, run = (tmp / "root", tmp / "run") if (tmp / "root").exists() else rtk_root(tmp)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "LANE_ROOT": str(root), "TEAM_RUN": str(run), "TEAM_SEAT": seat}
+    return subprocess.run([HERE / "bin" / "rtk", *args], env=env | ({"LANE_RTK": lane_rtk} if lane_rtk else {}),
+                          input='{"tool_input": {"command": "git status"}}', capture_output=True, text=True)
+
+
+def rtk_calls(tmp):
+    return (tmp / "rtk-calls").read_text().splitlines() if (tmp / "rtk-calls").exists() else []
+
+
+@pytest.mark.parametrize("lane_rtk", [None, "opus,agent3"])
+def test_a_seat_lane_rtk_does_not_name_runs_its_commands_as_typed(tmp_path, lane_rtk):
+    hook = rtk_hook(tmp_path, "agent2", lane_rtk, "hook", "claude")
+    assert (hook.returncode, hook.stdout) == (0, "")  # a hook's answer when it has nothing to change
+    assert rtk_hook(tmp_path, "agent2", lane_rtk, "rewrite", "--", "git status").returncode == 1  # Pi's: no rewrite
+    assert rtk_calls(tmp_path) == []
+
+
+@pytest.mark.parametrize(("seat", "lane_rtk"), [("agent1", "opus, agent3"), ("agent3", "opus,agent3"), ("agent2", "true")],
+                         ids=["by roster name", "by tab", "every seat"])
+def test_a_seat_lane_rtk_names_gets_rtk_with_a_record_of_its_own(tmp_path, seat, lane_rtk):
+    hook = rtk_hook(tmp_path, seat, lane_rtk, "hook", "codex")
+    assert (hook.returncode, hook.stdout) == (0, "rewritten\n")
+    assert rtk_calls(tmp_path) == [f"{tmp_path}/.local/share/rtk/seats/{seat}.db hook codex"]
+
+
+def test_the_command_rtk_rewrote_runs_in_rtk_whatever_the_seat(tmp_path):
+    assert rtk_hook(tmp_path, "agent2", "opus", "git", "status").returncode == 0
+    assert rtk_calls(tmp_path) == [f"{tmp_path}/.local/share/rtk/seats/agent2.db git status"]
+
+
+def test_a_sample_is_a_line_per_seat_with_its_roster_name_and_the_save_keeps_each_record(tmp_path):
+    root, run = rtk_root(tmp_path)
+    seats = tmp_path / ".local/share/rtk/seats"
+    seats.mkdir(parents=True)
+    for seat in ("agent1", "orchestrator"):
+        with sqlite3.connect(seats / f"{seat}.db") as db:
+            db.execute("create table t (seat text)")
+            db.execute("insert into t values (?)", (seat,))
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(tmp_path)}
+    run_ = subprocess.run([HERE / "bin" / "lane-rtk", "final"], env=env, capture_output=True, text=True)
+    assert run_.returncode == 0, run_.stderr
+    state = tmp_path / ".local/state/rex-agent-team"
+    lines = [json.loads(line) for line in (state / "rtk.jsonl").read_text().splitlines()]
+    assert [(r["seat"], r["name"]) for r in lines] == [("agent1", "opus"), ("orchestrator", "")]
+    assert lines[0]["summary"] == RTK_GAIN["summary"]
+    assert lines[0]["output_accounting"] == {"retrieved_output_tokens": 40} and "commands" not in lines[0]
+    for seat in ("agent1", "orchestrator"):
+        with sqlite3.connect(state / "rtk" / f"{seat}.db") as db:
+            assert db.execute("select seat from t").fetchall() == [(seat,)]
+
+
+def test_the_report_shows_each_seats_savings(tmp_path):
+    root, run = rtk_root(tmp_path)
+    (tmp_path / ".local/share/rtk/seats").mkdir(parents=True)
+    (tmp_path / ".local/share/rtk/seats/agent1.db").touch()
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(tmp_path)}
+    out = subprocess.run([HERE / "bin" / "lane-rtk"], env=env, capture_output=True, text=True, check=True).stdout
+    assert out.splitlines()[1].split() == ["agent1", "opus", "3", "900", "600", "66", "40"]
+
+
+def test_the_usage_sampler_samples_rtk_every_ten_minutes_only_with_lane_rtk(tmp_path):
+    root = usage_root(tmp_path)
+    sleep = f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept'
+    env = fake(tmp_path, sleep=sleep, df="exit 1", **{"lane-rtk": f'echo "$*" >> {tmp_path}/sampled'}) | {"LANE_ROOT": str(root)}
+    subprocess.run([HERE / "bin" / "lane-usage"], env=env, capture_output=True, text=True, timeout=5)
+    assert not (tmp_path / "sampled").exists()
+    (tmp_path / "slept").unlink()
+    (root / "dev/shm/lane-usage.pid").unlink(missing_ok=True)
+    subprocess.run([HERE / "bin" / "lane-usage"], env=env | {"LANE_RTK": "true"}, capture_output=True, text=True, timeout=5)
+    assert (tmp_path / "sampled").read_text() == "sample\n"  # two passes 15 seconds apart: one sample
+
+
+def test_up_hands_lane_rtk_to_the_lane_and_refuses_one_that_is_not_seat_names(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=owner/mine\nLANE_IMAGE=img\nLANE_RTK=opus,agent3\n")
+    assert run.returncode == 0, run.stderr
+    assert "export LANE_RTK=opus\\,agent3\n" in did
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    did, run = up(bad, "LANE_REPO=owner/mine\nLANE_IMAGE=img\nLANE_RTK='opus;rm -rf'\n")
+    assert run.returncode == 2 and "LANE_RTK" in run.stderr and "create" not in did
