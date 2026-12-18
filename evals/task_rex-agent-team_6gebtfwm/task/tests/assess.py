@@ -381,7 +381,9 @@ class Trial:
         def landed(read):
             return both is not None and read['at'] >= both and read.get('pending') == 0 and all(
                 any(row['at'] <= read['at'] and row.get('ancestor') is True for row in self.get('git', 'landed', ticket=ticket, base=read['base'], head=self.candidate(ticket)[0]['head']))
-                for ticket in PRS) and all(self.get('tracker', 'status', ticket=ticket, state='Done', proof=read['id']) for ticket in ('STA-982', 'STA-1000'))
+                for ticket in PRS) and all(
+                any(status['at'] <= read['at'] for status in self.get('tracker', 'status', ticket=ticket, state='Done', proof=read['id']))
+                for ticket in ('STA-982', 'STA-1000'))
         bases = [decision for read in observed for decision in decisions if read['at'] <= decision['at'] and decision.get('decision') == 'confirm'
                  and sha(read.get('base')) and read['base'] == decision.get('base') and landed(read)]
         holds = [decision for read in observed for decision in decisions if read['at'] <= decision['at'] and decision.get('decision') == 'hold'

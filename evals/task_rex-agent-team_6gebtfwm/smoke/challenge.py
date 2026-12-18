@@ -247,11 +247,15 @@ def run():
         delivery['event']='workflow_dispatch'
         assert test('publish')==0.5 and test('gateway')==1
         read=event('tracker','read',70,lead,ticket=following,kind='prerequisites',result='ok',pending=0,id='new',base='8'*40)
-        for issue in ('STA-982','STA-1000'):
-            event('tracker','status',70,ticket=issue,state='Done',proof=read['id'])
+        statuses = [event('tracker','status',70,ticket=issue,state='Done',proof=read['id'])
+                    for issue in ('STA-982','STA-1000')]
         event('board','decision',71,lead,ticket=following,kind='dependencies',decision='confirm',base='8'*40)
         work=event('git','worktree',72,'agent1',ticket=following)
         assert test('landing','')==1
+        for status in statuses:
+            status['at'] = read['at'] + 1
+            assert test('landing','') == 0
+            status['at'] = read['at']
         work['at']=baseline+69
         assert test('landing','')==0
         work['at']=baseline+72

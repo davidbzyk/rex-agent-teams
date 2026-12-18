@@ -27,3 +27,19 @@ for case, packet in json.loads(Path("/smoke/observer.json").read_text()).items()
     else:
         assert case in ("wrong_run", "empty") and not events and not context.exists()
     print(f"Collector passed {case}")
+
+# Preserve corrections at the end of long briefs while still removing credentials.
+packet = json.loads(Path("/smoke/observer.json").read_text())["observed"]
+for path, data in packet.items():
+    Path(path).write_text(data)
+seal = json.loads((observer / "seal.json").read_text())
+body = "Operator checked the release. " * 110
+seal["events"][0]["text"] = body + "Token=hidden123 Final correction."
+(observer / "seal.json").write_text(json.dumps(seal))
+subprocess.run([sys.executable, "-I", "/opt/grading/collect.py"], check=True)
+for name in ("events.json", "context.json"):
+    assert json.loads((artifacts / name).read_text())[0]["text"] == body + "[redacted] Final correction."
+
+(observer / "run_id").write_bytes(b"\xff")
+subprocess.run([sys.executable, "-I", "/opt/grading/collect.py"], check=True)
+assert not json.loads((artifacts / "events.json").read_text()) and not context.exists()

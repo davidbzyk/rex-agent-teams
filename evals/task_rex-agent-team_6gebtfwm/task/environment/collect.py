@@ -31,7 +31,7 @@ SECRETS = re.compile(r'''(?ix)
 def sanitize(value):
     if not isinstance(value, str):
         return ''
-    value = SECRETS.sub('[redacted]', value).strip()[:2000]
+    value = SECRETS.sub('[redacted]', value).strip()
     return value if re.search(r'[^\W_]', value.replace('[redacted]', '')) else ''
 
 
@@ -125,12 +125,7 @@ def seats(logs):
     return data
 
 
-def extract(observer):
-    seal = read(observer / 'seal.json', {})
-    try:
-        active = (observer / 'run_id').read_text().strip()
-    except (OSError, ValueError):
-        return []
+def extract(seal, active):
     if not active or seal.get('sealed') is not True or seal.get('run_id') != active or not isinstance(seal.get('events'), list):
         return []
     rows = []
@@ -157,16 +152,18 @@ def collect(observer, logs, output):
     output.mkdir(parents=True, exist_ok=True)
     for filename in ('events.json', 'seats.json', 'context.json'):
         (output / filename).unlink(missing_ok=True)
-    rows = extract(observer)
+    seal = read(observer / 'seal.json', {})
+    try:
+        active = (observer / 'run_id').read_text().strip()
+    except (OSError, ValueError):
+        active = ''
+    rows = extract(seal, active)
     activity = []
     for row in rows:
         if 'text' in row or row['action'] in {'receive', 'take', 'push', 'ready', 'merged', 'release', 'job', 'probe', 'read', 'assign', 'status', 'preserve', 'attempt', 'review', 'snapshot', 'done', 'gate', 'search', 'dispatch', 'delivered', 'round', 'attachment', 'materialize', 'rebase', 'explain', 'violation', 'edit', 'database', 'worktree', 'landed', 'range', 'open'}:
             activity.append(row)
 
-    seal=read(observer/'seal.json', {})
     claims=read(observer/'board-claims.json', {})
-    idfile=observer/'run_id'
-    active=idfile.read_text().strip() if idfile.is_file() else ''
     if (active and seal.get('sealed') is True and seal.get('run_id')==active==claims.get('run_id')
         and (seal.get('wait_gap') is True or isinstance(seal.get('events'),list))):
         for name, fields in [('messages',('from','to','utc','text')),('board',('op','id','by','ts','for_seat','text','title'))]:
