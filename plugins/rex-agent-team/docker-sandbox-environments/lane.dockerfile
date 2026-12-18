@@ -10,7 +10,7 @@ RUN curl -fsSL https://tailscale.com/install.sh -o /tmp/i && sh /tmp/i && rm /tm
 RUN mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf
 # What a repo's own checks and hooks call that Docker's image lacks, and ripgrep for the seats' search for
 # callers (seat-basics). Pi downloads fd if it is missing.
-RUN apt-get update && apt-get install -y --no-install-recommends fd-find ripgrep build-essential perl postgresql tmux \
+RUN apt-get update && apt-get install -y --no-install-recommends fd-find file ripgrep build-essential perl postgresql tmux \
  && rm -rf /var/lib/apt/lists/*
 
 # The CLIs, each from its own installer, as the user that runs them. Each names its version, the same
@@ -18,6 +18,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends fd-find ripgrep
 # both to upgrade. Antigravity's installer takes no version, so both install its newest.
 USER agent
 ENV PATH=/home/agent/.local/bin:/home/agent/.grok/bin:$PATH
+RUN if ! command -v uvx || ! command -v uv; then curl -fsSL https://astral.sh/uv/install.sh -o /tmp/uv.sh && sh /tmp/uv.sh && rm /tmp/uv.sh; fi
+RUN file --version && uvx --version && uv tool run --help >/dev/null
 RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.348 && rm /tmp/i
 RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.178.0 && rm /tmp/i
 RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i

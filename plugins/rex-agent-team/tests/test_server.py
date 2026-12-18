@@ -143,6 +143,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TEAM_REX", "fakerex")
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setenv("TEAM_PAUSE", "0")
+    monkeypatch.setenv("ORCHESTRA_WATCH", "0")  # the fake run must not start real watchers
     monkeypatch.setenv("ORCHESTRA_REGISTRY", str(tmp_path / "registry" / "agents.json"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     # The server's lineup without its Postgres store: these tests are about the seats, and must never
@@ -633,9 +634,16 @@ def test_a_new_run_starts_when_no_seat_is_running(env, with_store, monkeypatch):
         s.run = run
         return s
 
+    popen = subprocess.Popen
+
+    def no_watchers(argv, *args, **kwargs):
+        assert not any(Path(str(arg)).name in ("board.py", "minder.py", "pr_queue.py") for arg in argv)
+        return popen(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", no_watchers)
     monkeypatch.setattr(module.teamrun, "start", start_run)
     run_start(module, env, "--refresh-routing", str(env["work"]))
-    assert len(started) == 1 and labels(env)[:2] == ["orchestrator", "agent1"]
+    assert len(started) == 1 and [name for name in labels(env) if name != "board"] == SEATS
     first = state(env)["typed"][0][1]
     assert f"TEAM_SEAT=orchestrator TEAM_RUN={run};" in first
 
