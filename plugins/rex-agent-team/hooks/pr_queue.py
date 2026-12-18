@@ -56,12 +56,13 @@ import wake
 EVERY = 60  # seconds between reads
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
 COMPARE_FILES = 300  # GitHub's own limit: a comparison lists at most this many changed files
+COMPARED = ("clean", "stale")  # the states a comparison of the base decided
 STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
 QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { number headRefOid baseRefName mergeable mergeStateStatus authorAssociation author { __typename }"
+    " nodes { number headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } } } } } }"
 )
@@ -170,8 +171,9 @@ def overlap(pr: dict[str, Any]) -> list[str] | None:
     return sorted(p for p in paths(ours) & paths(theirs) if not p.endswith(".md"))
 
 
-def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
-    """(state, what is left) once GitHub is done with the PR's head; None while it is not."""
+def clear(pr: dict[str, Any], was: dict[str, Any] | None = None) -> tuple[str, str] | None:
+    """(state, what is left) once GitHub is done with the PR's head; None while it is not. `was` is the PR's
+    newest row: its comparison stands while neither the head nor the base tip has moved since."""
     if pr["mergeable"] == "CONFLICTING":
         return "conflict", "it conflicts with its base: rebase it and push"
     tips = pr["commits"]["nodes"]
@@ -197,6 +199,9 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:
         return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"
+    was = was or {}
+    if was.get("state") in COMPARED and (was.get("head"), was.get("base")) == (pr["headRefOid"], pr.get("baseRefOid")):
+        return was["state"], was.get("text", "")  # GitHub is not asked again each minute for the same two tips
     both = overlap(pr)
     if both is None:
         return "stale", (
@@ -226,13 +231,19 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
     here = os.environ["GH_REPO"].lower()  # PR numbers repeat across repos, and a run can move
     last = {e["pr"]: e for e in mine if e["op"] == "clear" and e.get("repo") == here}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched
-        got = clear(pr) if minder.insider(pr) else None
         was = last.get(pr["number"]) or {}
-        if not got or (was.get("head"), was.get("state"), was.get("open", [])) == (pr["headRefOid"], got[0], pr["open"]):
+        got = clear(pr, was) if minder.insider(pr) else None
+        if not got:
+            continue
+        base = pr.get("baseRefOid") if got[0] in COMPARED else None  # the base tip its comparison was of
+        same = (was.get("head"), was.get("state"), was.get("open", [])) == (pr["headRefOid"], got[0], pr["open"])
+        if same and was.get("base") == base:
             continue
         e = board.event(
             "pr-queue", "clear", board.NO_TICKET, pr=pr["number"], head=pr["headRefOid"], state=got[0],
-            open=pr["open"], key=uuid.uuid4().hex, text=f"PR {pr['number']}: {got[1]}", repo=here,
+            open=pr["open"], base=base, text=f"PR {pr['number']}: {got[1]}",
+            key=was["key"] if same and was.get("key") else uuid.uuid4().hex,  # only the base moved: told once already
+            repo=here,
         )  # fmt: skip
         board.change(run, lambda _, e=e: [e])
 

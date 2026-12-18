@@ -29,7 +29,7 @@ def rows(monkeypatch, tmp_path, reads):
     monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
     monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
-    monkeypatch.setattr(pr_queue, "clear", lambda pr: (pr["state"], "left"))
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: (pr["state"], "left"))
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
     for head, state, open_ids in reads:
         pr = {"number": 7, "headRefOid": head, "state": state, "open": open_ids}
@@ -140,7 +140,7 @@ def test_a_row_belongs_to_the_repo_it_was_read_in(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
     monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
-    monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: ("clean", "left"))
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
     monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {"id": "T1", "seat": "agent1", "owner": None})
     monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
@@ -162,7 +162,7 @@ def test_only_a_pr_on_one_of_the_runs_tickets_is_pinged(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
     monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
-    monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: ("clean", "left"))
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
     mine = {"id": "T1", "seat": "agent1", "owner": "agent1"}
     monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: mine if number == 7 else None)
@@ -195,7 +195,7 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
     monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
-    monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: ("clean", "left"))
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
     waiting = {"id": "T1", "seat": None, "owner": "agent1", "state": "waiting"}
     held = {"id": "T2", "seat": "agent2", "owner": "agent2", "state": "taken"}
@@ -301,7 +301,7 @@ def test_a_pr_waiting_on_the_user_is_pinged_once_per_head(monkeypatch, tmp_path)
     monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
     monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
-    monkeypatch.setattr(pr_queue, "clear", lambda pr: (pr["got"], "left"))
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: (pr["got"], "left"))
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
     tickets = {7: {"id": "T1", "seat": None, "owner": "agent1", "state": "waiting"},
                8: {"id": "T2", "seat": "agent2", "owner": "agent2", "state": "taken"}}  # fmt: skip
@@ -339,7 +339,7 @@ def watched(monkeypatch, state="taken"):
     monkeypatch.setenv("GH_REPO", "o/r")
     monkeypatch.setattr(pr_queue, "ours", lambda run: (log, [e for e in log if e.get("run_id") == "new"]))
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
-    monkeypatch.setattr(pr_queue, "clear", lambda pr: ("clean", "left"))
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: ("clean", "left"))
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend({**e, "run_id": "new"} for e in fn(None)))
     monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {"id": "T1", "seat": None, "owner": "agent1", "state": state})
     monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
@@ -451,9 +451,9 @@ def test_pr_queue_reads_each_minute_when_its_wake_pipe_cannot_be_made(monkeypatc
     assert passes[1] - passes[0] >= pr_queue.EVERY * 0.9  # with no pipe to wake it, it slept the minute out
 
 
-def done(monkeypatch, compares: dict) -> tuple[str, str] | None:
-    """clear() of a PR GitHub is done with (checks passed, every bot reviewed, no threads), on base `main`, with
-    `compares` as GitHub's answers to each compare it asks for; a compare not in it fails as GitHub would."""
+def done(monkeypatch, compares: dict, was: dict | None = None) -> tuple[str, str] | None:
+    """clear() of a PR GitHub is done with (checks passed, every bot reviewed, no threads), on base `main` at tip
+    b1, with `compares` as GitHub's answers to each compare it asks for; a compare not in it fails as GitHub would."""
     monkeypatch.setattr(pr_queue.minder, "unfinished", lambda number, cwd: [])
 
     def compare(base, head):
@@ -463,13 +463,37 @@ def done(monkeypatch, compares: dict) -> tuple[str, str] | None:
 
     monkeypatch.setattr(pr_queue, "compare", compare)
     tip = {"committedDate": "2020-01-01T00:00:00+00:00", "statusCheckRollup": {"state": "SUCCESS"}}
-    pr = {"number": 7, "headRefOid": "h1", "baseRefName": "main", "mergeable": "MERGEABLE",
+    pr = {"number": 7, "headRefOid": "h1", "baseRefName": "main", "baseRefOid": "b1", "mergeable": "MERGEABLE",
           "mergeStateStatus": "CLEAN", "open": [], "commits": {"nodes": [{"commit": tip}]}}  # fmt: skip
-    return pr_queue.clear(pr)
+    return pr_queue.clear(pr, was)
 
 
 def files(*names):
     return [{"filename": n} for n in names]
+
+
+def test_a_comparison_is_not_asked_again_while_neither_tip_moved(monkeypatch):
+    was = {"head": "h1", "base": "b1", "state": "stale", "text": "PR 7: main has changed a.py"}
+    assert done(monkeypatch, {}, was)[0] == "stale"  # every compare would fail, so stale is the earlier answer
+
+
+def test_a_comparison_is_asked_again_once_the_base_moved(monkeypatch):
+    was = {"head": "h1", "base": "b0", "state": "stale", "text": "PR 7: main has changed a.py"}
+    assert done(monkeypatch, {}, was)[0] == "clean"
+
+
+def test_a_base_that_moved_under_the_same_answer_is_a_row_told_once(monkeypatch, tmp_path):
+    log: list[dict] = []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: ("clean", "left"))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    for base in ("b1", "b1", "b2"):
+        pr_queue.record(tmp_path, {}, [{"number": 7, "headRefOid": "h1", "baseRefOid": base, "open": []}])
+    assert [e["base"] for e in log] == ["b1", "b2"]  # the base it was compared at is kept, for the next pass
+    assert log[0]["key"] == log[1]["key"]  # the same news: its ping is not sent again
 
 
 def test_a_pr_whose_base_changed_its_files_since_it_branched_is_stale(monkeypatch):
