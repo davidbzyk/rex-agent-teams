@@ -449,3 +449,60 @@ def test_pr_queue_reads_each_minute_when_its_wake_pipe_cannot_be_made(monkeypatc
     assert pr_queue.main(["--run", str(tmp_path)]) == 0
     assert len(passes) == 2 and len(said) == 1 and "no wake pipe" in said[0]  # it read twice, and said why once
     assert passes[1] - passes[0] >= pr_queue.EVERY * 0.9  # with no pipe to wake it, it slept the minute out
+
+
+def done(monkeypatch, compares: dict) -> tuple[str, str] | None:
+    """clear() of a PR GitHub is done with (checks passed, every bot reviewed, no threads), on base `main`, with
+    `compares` as GitHub's answers to each compare it asks for; a compare not in it fails as GitHub would."""
+    monkeypatch.setattr(pr_queue.minder, "unfinished", lambda number, cwd: [])
+
+    def compare(base, head):
+        if (base, head) not in compares:
+            raise pr_queue.board.BoardError("gh could not compare")
+        return compares[(base, head)]
+
+    monkeypatch.setattr(pr_queue, "compare", compare)
+    tip = {"committedDate": "2020-01-01T00:00:00+00:00", "statusCheckRollup": {"state": "SUCCESS"}}
+    pr = {"number": 7, "headRefOid": "h1", "baseRefName": "main", "mergeable": "MERGEABLE",
+          "mergeStateStatus": "CLEAN", "open": [], "commits": {"nodes": [{"commit": tip}]}}  # fmt: skip
+    return pr_queue.clear(pr)
+
+
+def files(*names):
+    return [{"filename": n} for n in names]
+
+
+def test_a_pr_whose_base_changed_its_files_since_it_branched_is_stale(monkeypatch):
+    compares = {
+        ("h1", "main"): {"ahead_by": 2, "merge_base_commit": {"sha": "mb"}, "files": files("a.py", "README.md")},
+        ("mb", "h1"): {"ahead_by": 1, "files": files("a.py", "b.py")},
+    }
+    state, text = done(monkeypatch, compares)
+    assert state == "stale" and "main has changed a.py since" in text and "rebase onto main" in text
+    assert "b.py" not in text and "README.md" not in text
+
+
+def test_a_pr_whose_base_moved_elsewhere_is_clean(monkeypatch):
+    compares = {
+        ("h1", "main"): {"ahead_by": 3, "merge_base_commit": {"sha": "mb"}, "files": files("README.md")},
+        ("mb", "h1"): {"ahead_by": 1, "files": files("a.py")},
+    }
+    assert done(monkeypatch, compares)[0] == "clean"
+
+
+def test_a_pr_whose_base_changed_only_the_same_markdown_is_clean(monkeypatch):
+    """Every PR adds a CHANGELOG line: that alone is no reason to rebase and restart the review bots."""
+    compares = {
+        ("h1", "main"): {"ahead_by": 2, "merge_base_commit": {"sha": "mb"}, "files": files("CHANGELOG.md", "x/SKILL.md")},
+        ("mb", "h1"): {"ahead_by": 1, "files": files("CHANGELOG.md", "x/SKILL.md", "a.py")},
+    }
+    assert done(monkeypatch, compares)[0] == "clean"
+
+
+def test_a_pr_level_with_its_base_is_clean_without_reading_its_files(monkeypatch):
+    compares = {("h1", "main"): {"ahead_by": 0, "merge_base_commit": {"sha": "mb"}, "files": []}}
+    assert done(monkeypatch, compares)[0] == "clean"  # a second compare would raise
+
+
+def test_a_compare_github_refuses_leaves_the_pr_clean(monkeypatch):
+    assert done(monkeypatch, {})[0] == "clean"

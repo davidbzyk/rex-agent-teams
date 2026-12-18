@@ -12,7 +12,9 @@ nothing is decided by one:
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
      conflicts with its base, or a check failed, or every check has finished and every review bot has
      reviewed the head. A bot still reviewing after ROUND makes it a `reviewing` row, which says to wait
-     (`board ready` waits for it too), and after STALL a `stalled` row, which says to restart it; a repo with no checks holds it up for NO_CHECKS. Each clear PR is written to the board's "Clear on
+     (`board ready` waits for it too), and after STALL a `stalled` row, which says to restart it; a repo with no checks holds it up for NO_CHECKS. A PR
+     with nothing left on it whose base branch has since changed files it changes too is a `stale` row, which
+     says to rebase: its tests ran on the older base. Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
@@ -34,8 +36,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -56,7 +60,7 @@ QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { number headRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
+    " nodes { number headRefOid baseRefName mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } } } } } }"
 )
@@ -126,6 +130,39 @@ def stalled(pr: dict[str, Any], going: list[str], pushed: float) -> tuple[str, s
     return "stalled", f"{'; '.join(going)}, {int(pushed // 60)}m after the push: {fix}"
 
 
+def compare(base: str, head: str) -> dict[str, Any]:
+    """GitHub's comparison of two commits or branches of $GH_REPO: the commits `head` has that `base` lacks
+    (`ahead_by`), the files they change, and the commit both start from."""
+    argv = ["gh", "api", f"repos/{{owner}}/{{repo}}/compare/{base}...{head}"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=60)
+        got = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        got = None
+    if not isinstance(got, dict):
+        raise board.BoardError(f"gh could not compare {base}...{head}")
+    return got
+
+
+def overlap(pr: dict[str, Any]) -> list[str]:
+    """The files the PR changes that its base branch has also changed since the PR branched from it: tests that
+    passed on the older base say nothing about the merge. Markdown is left out: no test runs it, and nearly every
+    PR adds a CHANGELOG line, so it alone would send every PR behind its base back for a rebase and a new review
+    round. Empty when GitHub cannot say, so a failed read never holds a PR up."""
+    base = pr.get("baseRefName")
+    if not base:
+        return []
+    try:
+        theirs = compare(pr["headRefOid"], base)
+        if not theirs.get("ahead_by"):
+            return []
+        ours = compare(theirs["merge_base_commit"]["sha"], pr["headRefOid"])
+    except (board.BoardError, KeyError, TypeError):
+        return []
+    mine = {f["filename"] for f in ours.get("files") or [] if not f["filename"].endswith(".md")}
+    return sorted(mine.intersection(f["filename"] for f in theirs.get("files") or []))
+
+
 def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
     """(state, what is left) once GitHub is done with the PR's head; None while it is not."""
     if pr["mergeable"] == "CONFLICTING":
@@ -153,6 +190,12 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:
         return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"
+    if both := overlap(pr):
+        more = f" and {len(both) - 5} more" if len(both) > 5 else ""
+        return "stale", (
+            f"{pr['baseRefName']} has changed {', '.join(both[:5])}{more} since this branch left it, which this PR"
+            f" changes too: rebase onto {pr['baseRefName']}, run the tests and push"
+        )
     return "clean", f"no open threads and checks done: run `board ready {pr['number']}`"
 
 
