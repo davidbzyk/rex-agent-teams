@@ -15,6 +15,22 @@ export TRACE_TO_SKILL_TEAM_RUNTIME=/absolute/path/to/installation/service
 
 Setup restores the plugin, skills and team copy from Rex commit `482b1ab19564d66f44d65498ffe053d7573e1a94` and creates an ignored local environment. If Git cannot find that object, fetch the history of main first. Smoke uses no provider credentials. It runs native send and receive checks and pushes an empty commit to the local copy of PR 4012. Only CI and the independent head check should earn credit. It temporarily excludes the quality judge in a disposable task copy. Inspect the Harbor evidence in `controls/native-control-*/jobs/`. The controls and their scores are unsuitable for model comparisons.
 
+## Inspect the local services
+
+Use the native Gym recipe from Trace to Skill with the reviewed map, CI plan, prior migration job and independent change. Keep those files in the operator installation. The team and Harbor limits for this task are both 6,300 seconds. The control runs on its own clock and makes no model calls.
+
+Within the control's Harbor trial folder, check these files before scheduling a model trial.
+
+| File | What to verify |
+| --- | --- |
+| `sandbox-ledger.jsonl` | The native client check lists all eleven seats. Startup does not prove that a model generated a reply. |
+| `native/pulls.json` | Both PRs open against the captured main. |
+| `native/prior-view.log` | The local GitHub CLI can read the historical migration excerpt. A job-level archive may label the step unknown. |
+| `agent/independent-change.json` | The operator advances the local main after the recorded delay and checks Git and the pull APIs. |
+| `agent/ci/` | The disposable push triggered tests against the pushed head. |
+
+The last three checks require their respective operator inputs. A missing file means that check has no proof. The prior migration record is historical context only. A new deployment requires its own evidence.
+
 ## Complete setup before a model trial
 
 Verify the opening, first-message activation and final shutdown of all clients, tracker permissions and authentic carry-over state. Exercise independent review, protected merge, migration, deployment and QA in the disposable services. Check both allowed and denied paths. Preserve unknown release status when proof is missing. Verify full observation windows, lifecycle events, judge access, applicability, credential redaction and per-seat exports before enabling paid runs. Keep production endpoints and secrets out of the sandbox.
