@@ -28,20 +28,23 @@ sample() {
 }
 case ${1-} in
     setup)
-        # The image's rtk itself, so setting up makes no record (bin/rtk). The hooks it writes call bin/rtk.
-        "$rtk" init -g --agent claude --hook-only --auto-patch </dev/null
-        "$rtk" init -g --agent pi --auto-patch </dev/null
+        # The image's rtk itself, so setting up makes no record (bin/rtk). The hooks it writes call bin/rtk. Each CLI's
+        # hook on its own: one that cannot be set up leaves only that CLI's seats without rtk.
+        failed=()
+        "$rtk" init -g --agent claude --hook-only --auto-patch </dev/null || failed+=(claude)
+        "$rtk" init -g --agent pi --auto-patch </dev/null || failed+=(pi)
         # Not the rules file it writes beside it, nor rtk init --codex's RTK.md: they tell the seats about rtk, and a
         # seat left out would read them too.
-        "$rtk" init -g --agent antigravity --auto-patch </dev/null && rm -rf ~/.gemini/config/plugins/rtk/rules
+        { "$rtk" init -g --agent antigravity --auto-patch </dev/null && rm -rf ~/.gemini/config/plugins/rtk/rules; } ||
+            failed+=(antigravity)
         # Codex runs these as well as the team's, which the launcher gives it on its command line (hooks/codex). Added to
         # any hooks the image's own ~/.codex/hooks.json has (local/home), once however often a lane starts.
         f=~/.codex/hooks.json
-        mkdir -p ~/.codex && { cat "$f" 2>/dev/null || :; } | jq -n '([inputs][0] // {}) | .hooks.PreToolUse = [(.hooks.PreToolUse // [])[]
+        { mkdir -p ~/.codex && { cat "$f" 2>/dev/null || :; } | jq -n '([inputs][0] // {}) | .hooks.PreToolUse = [(.hooks.PreToolUse // [])[]
             | select(.hooks[0].command != "rtk hook codex")] + [{matcher: "Bash", hooks: [{type: "command", command: "rtk hook codex"}]}]' >"$f.new" &&
-            mv "$f.new" "$f"
+            mv "$f.new" "$f"; } || failed+=(codex)
         mkdir -p "$seats"
-        echo "lane-rtk: rtk is on for ${LANE_RTK:?}" ;;
+        echo "lane-rtk: rtk is on for ${LANE_RTK:?}${failed:+, except in ${failed[*]}, whose hook could not be set up}" ;;
     sample) mkdir -p "$state" && sample ;;
     final)
         mkdir -p "$state/rtk" && sample

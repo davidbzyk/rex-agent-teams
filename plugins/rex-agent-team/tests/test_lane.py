@@ -2572,7 +2572,7 @@ def rtk_root(tmp):
     root = tmp / "root"
     (root / "opt/rtk").mkdir(parents=True)
     fake_rtk = root / "opt/rtk/rtk"
-    fake_rtk.write_text(f'#!/bin/bash\necho "$RTK_DB_PATH $*" >> {tmp}/rtk-calls\n'
+    fake_rtk.write_text(f'#!/bin/bash\n[[ " $* " != *" ${{RTK_FAIL:-@}} "* ]] || exit 1\necho "$RTK_DB_PATH $*" >> {tmp}/rtk-calls\n'
                         f"[[ $1 != gain ]] || echo '{json.dumps(RTK_GAIN)}'\n[[ $1 != hook ]] || echo rewritten\n")
     fake_rtk.chmod(0o755)
     run = tmp / "run"
@@ -2662,6 +2662,17 @@ def test_setting_up_gives_codex_rtk_s_hook_once_beside_the_image_s_own(tmp_path,
     commands = [h["command"] for m in hooks["PreToolUse"] for h in m["hooks"]]
     assert commands == (["mine"] if own else []) + ["rtk hook codex"]
     assert hooks.get("Stop") == (own and own["hooks"]["Stop"])
+
+
+def test_a_cli_whose_hook_cannot_be_set_up_leaves_the_others_with_rtk(tmp_path):
+    root, _ = rtk_root(tmp_path)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LANE_ROOT": str(root), "LANE_RTK": "true", "RTK_FAIL": "pi"}
+    setup = subprocess.run([HERE / "bin" / "lane-rtk", "setup"], env=env, capture_output=True, text=True)
+    assert setup.returncode == 0, setup.stderr
+    assert setup.stdout == "lane-rtk: rtk is on for true, except in pi, whose hook could not be set up\n"
+    agents = [(w := c.split())[w.index("--agent") + 1] for c in rtk_calls(tmp_path)]
+    assert agents == ["claude", "antigravity"]  # pi's init failed, and the rest went on
+    assert "rtk hook codex" in (tmp_path / ".codex/hooks.json").read_text()
 
 
 @pytest.mark.parametrize("set_up", [True, False], ids=["set up", "setup failed"])
