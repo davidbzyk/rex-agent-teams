@@ -21,6 +21,13 @@ Run the acknowledgement command from this request once you are safe to stop. Sta
    its state ("mistakes 8, 13, 17: answered, fixed"), and your redesign stops, one clause each. A mistake
    made in an earlier session of yours is listed as "not checked this session" unless a command in this
    session shows its state. Never copy a state line from another note or handoff. `board outcome` is the orchestrator's: ask for it.
+   Before removing any worktree, preserve commits on GitHub when existing permissions, reviews
+   and holds allow it. With no PR, use `board bg <id> -- git push -u origin HEAD`. If the PR head
+   must stay put and a separate push is authorized, use
+   `board bg <id> -- git push origin HEAD:refs/heads/<branch>-held`. Wait for the result and verify
+   the remote SHA against local HEAD. Record the branch and SHA in the handoff. If blocked or the push
+   fails, leave the worktree intact and report the local commits and edits for the lane save.
+   Never upload a bundle or patch to the tracker.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down. A worktree stays until its PR merges, since its gitignored run output
@@ -42,7 +49,8 @@ Update `board handoff` at every stop and at PR open, not only at the end. Before
 check with `pgrep -fl -- '[<first character>]<rest of the ticket id>|[<first character>]<rest of the worktree path>'`
 (for example `'[B]ASE-1-X|[/]home/me/wt'`). The brackets stop the pattern from matching the shell that runs
 it. A plain pattern always matches that shell. On a lane every seat is the same user, so `pgrep -u` lists
-them all.
+them all. Run that `pgrep` in a Bash call of its own: any other mention of the ticket id or path in the
+same call (`pg_ctl -D <path>`, `board handoff <id>`) makes it match its own shell.
 
 The handoff holds what you found and what is left, in words. A file in the run folder may hold more
 detail, but it is deleted with the lane, so the handoff never points at it in place of the finding.

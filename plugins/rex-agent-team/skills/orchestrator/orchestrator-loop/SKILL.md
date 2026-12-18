@@ -21,7 +21,9 @@ Before the first assignment:
 - In a cloud lane, read `$HOME/.lane-sign-ins` and ask the user once, in your first reply, for any
   browser sign-in it lacks, naming `./lane sign-in <lane> <name>` on their Mac.
 - In a cloud lane, read `$HOME/.lane-keys` (each service key Docker's proxy holds, by variable and host),
-  and in the same first reply name any key the backlog needs that it lacks.
+  and in the same first reply name any key the backlog needs that it lacks. Include a key for
+  `uploads.linear.app` if a seat needs a private Linear file (see `docs/trackers.md`). Ask for the
+  proxy configuration, never for a secret in chat.
 - In a cloud lane, run `lane-commits` and put its `start` line (where the repo stood on GitHub and in the
   lane's clone before any seat started) at the top of the Pick-up-here issue as you open it.
 - Every rung that has seats has a ticket. Write mechanical tickets for the LOW seats, or do not start them.
@@ -186,8 +188,10 @@ member or collaborator) whose head GitHub has finished with (every check done an
 reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
 ticket stays on the page, marked "on no ticket: not told". A bot with no review summary whose checks at the head all ended, with one
-failed or none passed (out of quota, most often), holds nothing up, and a repo with no checks
-holds it up for five. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. A check run
+failed or none passed (out of quota, most often), holds nothing up. When `board ready` lists a bot under
+'did not review', continue with the bots that reviewed without requesting another run from that bot.
+If every bot declined, review the whole diff yourself before merging. Follow the repo's merge rules.
+With no checks, allow five minutes for a review to start. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. A check run
 (a build or a review) or bot still unfinished after an hour gives a `stalled` line that names each: if one is
 stuck, re-run that check or re-request that bot's review once, and if a review bot cannot review, use
 `board ready <pr> --without <bot>`. Only a
