@@ -143,6 +143,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TEAM_REX", "fakerex")
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setenv("TEAM_PAUSE", "0")
+    monkeypatch.setenv("ORCHESTRA_WATCH", "0")  # the fake run must not start real watchers
     monkeypatch.setenv("ORCHESTRA_REGISTRY", str(tmp_path / "registry" / "agents.json"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     # The server's lineup without its Postgres store: these tests are about the seats, and must never
@@ -533,6 +534,20 @@ def run_start(module, env, *args):
     r = start(env, *args)
     assert r.returncode == 0, r.stderr
     sys.stderr.write(r.stderr)  # for the tests that read it with capsys
+
+
+def test_reconnecting_a_fake_server_starts_no_background_watchers(env, with_store, monkeypatch):
+    module, run, _ = with_store
+    seed(env, SEATS, run=str(run))
+    popen = subprocess.Popen
+
+    def check_launch(argv, *args, **kwargs):
+        if kwargs.get("start_new_session"):
+            pytest.fail(f"detached process in a fake run: {argv}")
+        return popen(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", check_launch)
+    run_start(module, env, "--missing-only", str(env["work"]))
 
 
 def test_seats_started_into_a_running_run_join_it_and_the_board_window_serves_it(env, with_store):
