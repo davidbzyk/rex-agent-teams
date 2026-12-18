@@ -1390,6 +1390,7 @@ def test_the_usage_sampler_tells_the_orchestrator_once_when_processes_are_killed
     run_dir = tmp_path / ".local/state/rex-agent-team/mac/runs/r1"
     run_dir.mkdir(parents=True)
     (run_dir / "lineup.json").write_text("{}")
+    (root / "dev/shm/lane-usage.run").write_text(f"{run_dir}\n")
     # Kills go 2, 5, 7 over three lines: the second kill comes inside ten minutes of the first line sent.
     sleep = (
         f'n=$(cat {tmp_path}/n 2>/dev/null || echo 0); echo $((n + 1)) > {tmp_path}/n; ((n < 2)) || kill $PPID; '
@@ -1422,7 +1423,7 @@ echo "root 5000000 1 ${free[n]} 99% /"
 (( n != 6 ))"""
     sleep = """n=$(($(cat "$HOME/n") + 1))
 echo "$n" > "$HOME/n"
-if (( n == 1 )); then mkdir "$HOME/runs/r1"; touch "$HOME/runs/r1/lineup.json"; fi
+if (( n == 1 )); then mkdir "$HOME/runs/r1"; touch "$HOME/runs/r1/lineup.json"; echo "$HOME/runs/r1" > "$LANE_ROOT/dev/shm/lane-usage.run"; fi
 if (( n == 2 )); then echo "oom_kill 5" > "$LANE_ROOT/proc/vmstat"; fi
 (( n < 10 )) || kill "$PPID" """
     runs = tmp_path / "runs"
@@ -1469,7 +1470,9 @@ def test_one_usage_sampler_runs_and_the_save_stops_it_and_nothing_else(tmp_path)
         os.killpg(other.pid, 9)
     pack = (HERE / "sync" / "pack.sh").read_text()
     assert -1 < pack.index("lane-usage --stop") < pack.index("sha256sum")
-    assert "nohup lane-usage " in (HERE / "bin" / "lane-start").read_text()
+    start = (HERE / "bin" / "lane-start").read_text()
+    assert "export LANE_USAGE_RUN=/dev/shm/lane-usage.run" in start
+    assert start.index('rm -f "$LANE_USAGE_RUN"') < start.index("nohup lane-usage ") < start.index("exec /opt/lane/plugin/launch/mac")
 
 
 def test_the_save_stops_the_usage_sampler_after_the_vms_clock_is_set_again(tmp_path):
@@ -2542,13 +2545,15 @@ def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):
     (runs / "old").mkdir(parents=True)
     old = runs / "old/lineup.json"
     old.write_text("{}")
-    os.utime(old, (1, 1))
+    os.utime(old, (2_000_000_000, 2_000_000_000))  # VM clock moved back since the previous run
     (tmp_path / ".lane.json").write_text("{}")  # lane-start writes this before the sampler starts
     df = "echo header; echo 'root 5000000 1 12 99% /'"
     sleep = """if [[ ! -d $HOME/runs/first ]]; then
         mkdir "$HOME/runs/first"; touch "$HOME/runs/first/lineup.json"
+        echo "$HOME/runs/first" > "$LANE_ROOT/dev/shm/lane-usage.run"
     elif [[ ! -d $HOME/runs/next ]]; then
         mkdir "$HOME/runs/next"; touch "$HOME/runs/next/lineup.json"
+        echo "$HOME/runs/next" > "$LANE_ROOT/dev/shm/lane-usage.run"
     elif [[ ! -f $HOME/again ]]; then touch "$HOME/again"
     else kill "$PPID"; fi"""
     env = fake(tmp_path, df=df, sleep=sleep) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}

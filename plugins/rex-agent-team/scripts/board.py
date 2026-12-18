@@ -1757,7 +1757,7 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
         head = ask(["git", "-C", where_, "rev-parse", "HEAD"]) if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
         dirty = git_ and bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
         try:  # pipefail: `tests | tail` failed when the tests did
-            code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
+            code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False, pass_fds=(fd,)).returncode
         except OSError as e:
             raise BoardError(f"cannot run bash: {e.strerror}")
     text = f"ran `{' '.join(line.split())}`: exit {code}"

@@ -28,13 +28,11 @@ before=$(oom_kills)  # the count is since the VM booted
 told=0 toldat=-600  # the kills last told to the orchestrator, and when: at most one line every 10 minutes
 low=
 reserve=$((3 * 1024 * 1024))  # KiB: a full lane disk stopped board writes on 2026-12-17
-latest_run() {
+# lane-start clears this file and launch/mac publishes the run after writing its roster.
+active_run() {
     local run
-    run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
-        run=${run%%$'\n'*} && [[ -n $run ]] || return 1
-    # lane-start rewrites .lane.json before launch/mac writes this session's lineup.
-    [[ ! $run -ot $HOME/.lane.json ]] || return 1
-    printf '%s' "${run%/*}"
+    IFS= read -r run 2>/dev/null < "$root/dev/shm/lane-usage.run" && [[ -n $run ]] || return 1
+    printf '%s' "$run"
 }
 tell() {
     "$root/opt/lane/plugin/bin/team" --run "$1" send orchestrator "$2" --from minder --when-idle >/dev/null 2>&1
@@ -48,13 +46,13 @@ while :; do
     oom=$(oom_kills)
     [[ -n $oom && -n $before ]] && oom=$((oom - before)) || oom=-
     if [[ $oom != - ]] && ((oom > told && SECONDS - toldat >= 600)) && \
-        run=$(latest_run) && tell "$run" "VM killed $((oom - told)) process(es) for memory (total $oom, ${mem%%$'\t'*} MiB free, load $load on $cpus CPUs): hold new pushes and full test runs until free memory is back over 1 GB"; then
+        run=$(active_run) && tell "$run" "VM killed $((oom - told)) process(es) for memory (total $oom, ${mem%%$'\t'*} MiB free, load $load on $cpus CPUs): hold new pushes and full test runs until free memory is back over 1 GB"; then
         told=$oom toldat=$SECONDS
     fi
     if free=$(LC_ALL=C df -Pk / 2>/dev/null | awk 'NR == 2 {print $4}') && [[ $free =~ ^[0-9]+$ ]]; then
         if ((10#$free >= reserve)); then
             low=
-        elif run=$(latest_run) && [[ $run != "$low" ]] &&
+        elif run=$(active_run) && [[ $run != "$low" ]] &&
             tell "$run" "Low disk space on / ($free KiB free, below 3 GiB). Defer heavy work and ask owners to clean up merged worktrees and finished scratch."; then
             low=$run
         fi

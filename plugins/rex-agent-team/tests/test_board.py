@@ -2571,3 +2571,17 @@ def test_worktree_rm_allows_a_new_creator_after_a_recorded_removal(run, cleanup_
     assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
     assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 0
     assert not tree.exists()
+
+
+def test_worktree_rm_waits_for_a_child_of_a_finished_foreground_run(run, cleanup_tree, tmp_path, monkeypatch):
+    pid = tmp_path / "child.pid"
+    monkeypatch.setenv("CHILD_PID", str(pid))
+    assert b(run, "--seat", "agent1", "ran", "T1", "--", 'sleep 30 & echo $! > "$CHILD_PID"') == 0
+    child = int(pid.read_text())
+    try:
+        assert b(run, "done", "T1", "--seat", "user") == 0
+        assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+        assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+        assert cleanup_tree.is_dir()
+    finally:
+        os.kill(child, 15)

@@ -146,13 +146,16 @@ def replace_block_id(env, label: str, block_id: str) -> None:
     edit_session(env, reopen)
 
 
-def test_a_new_run_is_named_after_the_lineups_team(env, capsys):
+def test_a_new_run_is_named_after_the_lineups_team(env, capsys, monkeypatch):
+    active = env["tmp"] / "lane-usage.run"
+    monkeypatch.setenv("LANE_USAGE_RUN", str(active))
     # a lane's lineup is named after the lane, and its board's title is the run's name
     lane = env["tmp"] / "lane.json"
     lane.write_text(json.dumps(json.loads(env["lineup"].read_text()) | {"lineup": "my-lane"}))
     assert up(env, "--workspace", "my-lane", lineup=lane) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
     assert run.name == datetime.now().strftime("%m-%d-%y") + "-my-lane"
+    assert active.read_text() == f"{run}\n"
 
 
 def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
