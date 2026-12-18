@@ -842,6 +842,29 @@ def test_tailscale_starts_again_whenever_it_stops_and_rejoins_with_no_key(tmp_pa
     assert all("--state=/run/tailscale/" in s and "mem:" not in s for s in started)
 
 
+def test_tailscale_starts_where_the_sandbox_refuses_to_shield_it_from_the_memory_killer(tmp_path):
+    started = tmp_path / "started"
+    root = tmp_path / "root"
+    root.mkdir()
+    env = fake(
+        tmp_path,
+        # The lane's own root paths, put under tmp
+        sudo=f'set -- "${{@//\\/run\\/tailscale/{root}}}"; exec "${{@//\\/tmp\\/tailscaled.log/{root}/tailscaled.log}}"',
+        mktemp=f': > {tmp_path}/key; echo {tmp_path}/key',
+        choom='echo "choom: failed to set score adjust value: Permission denied" >&2; exit 1',
+        tailscale="",
+        **{"lane-tailscaled": f": > {started}"},
+    )
+    env["PATH"] = env["PATH"].replace(":", f":{HERE / 'bin'}:", 1)
+    run = subprocess.run([HERE / "bin/lane-join", "x", "100.64.0.1"], input="tskey", env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    for _ in range(50):
+        if started.exists():
+            break
+        time.sleep(0.05)
+    assert started.exists()
+
+
 def test_a_lane_joins_the_network_of_your_own_proxy(tmp_path):
     did, run = up(tmp_path, PROXY + "LANE_TAILSCALE_KEY=tskey-auth-x\n")
     assert run.returncode == 0, run.stderr

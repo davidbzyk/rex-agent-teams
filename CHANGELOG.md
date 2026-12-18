@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A cloud lane starts on a host that refuses to shield Tailscale from the memory killer, where it stopped at `failed to connect to local tailscaled`; Tailscale starts there unshielded.
 - `LANE_RTK=true ./lane up <lane>` tries rtk, which shortens the shell output a seat reads, on every seat, or on the seats it names (`LANE_RTK=opus,terra`) so the rest are the comparison. `./lane rtk <lane>` shows what it saved each seat. The run keeps a sample every 10 minutes and each seat's record. Off by default.
 - Review messages keep the finding and link while dropping bot images, HTML comments and collapsed prompts.
 - Seats verify authorized pushes before handing off commits. The orchestrator stages Linear files for seats using a key scoped to `uploads.linear.app` in Docker's proxy.
