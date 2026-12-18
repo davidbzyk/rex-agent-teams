@@ -99,8 +99,13 @@ check="lane-ready --check"
 [[ -z ${MCP_GATEWAY_URL-} ]] || check="lane-mcp --check; m=\$?; $check && [ \$m = 0 ]"
 set=$(c=$check awk '/^setup_check = / { print "setup_check = \"" ENVIRON["c"] "\""; next } 1' "$run")
 printf '%s\n' "$set" > "$run"
-# LANE_RTK: rtk's hooks, before any seat starts; a lane whose setup fails still starts, without rtk.
-[[ -z ${LANE_RTK-} ]] || lane-rtk setup || echo "lane-start: rtk could not be set up; the seats run without it" >&2
+# LANE_RTK: rtk's hooks, before any seat starts. A lane whose setup fails still starts, without rtk: with LANE_RTK gone
+# from here and every shell, a hook setup did install hands each command back as typed (bin/rtk).
+if [[ -n ${LANE_RTK-} ]] && ! lane-rtk setup; then
+    echo "lane-start: rtk could not be set up; the seats run without it" >&2
+    unset LANE_RTK
+    echo "unset LANE_RTK" >>~/.lane-env
+fi
 rex server start >/dev/null 2>&1 || true
 # How busy the VM is over the run, kept with its record. It writes its id within milliseconds, long before a save can
 # run; a save that still caught it writing would fail its checksum and refuse, not keep a bad copy.

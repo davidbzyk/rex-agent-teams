@@ -2664,6 +2664,22 @@ def test_setting_up_gives_codex_rtk_s_hook_once_beside_the_image_s_own(tmp_path,
     assert hooks.get("Stop") == (own and own["hooks"]["Stop"])
 
 
+@pytest.mark.parametrize("set_up", [True, False], ids=["set up", "setup failed"])
+def test_a_lane_whose_rtk_setup_fails_runs_every_seat_without_rtk(tmp_path, set_up):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("# LANE_RTK: rtk's hooks") : start.index("rex server start")]
+    (tmp_path / ".lane-env").write_text("export LANE_RTK=true\n")
+    env = fake(tmp_path, **{"lane-rtk": "exit 0" if set_up else "exit 1"}) | {"LANE_RTK": "true"}
+    run = subprocess.run(["bash", "-c", step + 'echo "here=${LANE_RTK-}"; . ~/.lane-env; echo "shell=${LANE_RTK-}"'],
+                         env=env, capture_output=True, text=True)  # fmt: skip
+    assert run.stdout.split() == (["here=true", "shell=true"] if set_up else ["here=", "shell="]), run.stderr
+    root, _ = rtk_root(tmp_path)  # and so the hooks it did install hand every command back as typed
+    gate = subprocess.run([HERE / "bin" / "rtk", "hook", "claude"], input="{}", capture_output=True, text=True,
+                          env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LANE_ROOT": str(root), "TEAM_SEAT": "agent1"}
+                          | ({"LANE_RTK": "true"} if set_up else {}))  # fmt: skip
+    assert (gate.stdout == "rewritten\n") is set_up
+
+
 def test_the_save_keeps_rtk_s_records_once_no_seat_can_add_to_them():
     pack = (HERE / "sync" / "pack.sh").read_text()
     assert pack.index('kill -s "$signal"') < pack.index("lane-rtk final") < pack.index("stage=$(mktemp")
