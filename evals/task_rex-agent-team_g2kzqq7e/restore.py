@@ -11,6 +11,16 @@ TASK = HERE / "task"
 PLUGIN = "482b1ab19564d66f44d65498ffe053d7573e1a94:plugins/rex-agent-team"
 
 
+def contents(tree):
+    files = {}
+    for path in tree.rglob("*"):
+        if path.is_symlink():
+            raise SystemExit(f"Unexpected symlink at {path}")
+        if path.is_file():
+            files[path.relative_to(tree)] = (path.stat().st_mode & 0o100, path.read_bytes())
+    return files
+
+
 def restore():
     with tempfile.TemporaryDirectory(dir=HERE) as temp:
         root = Path(temp)
@@ -42,14 +52,6 @@ def restore():
             if dest.resolve() != dest:
                 raise SystemExit(f"Unexpected symlink at {dest}")
             if dest.exists():
-
-                def contents(tree):
-                    return {
-                        p.relative_to(tree): p.read_bytes()
-                        for p in tree.rglob("*")
-                        if p.is_file()
-                    }
-
                 if contents(dest) != contents(src):
                     raise SystemExit(
                         f"Local snapshot changed at {dest}. Use a clean checkout."

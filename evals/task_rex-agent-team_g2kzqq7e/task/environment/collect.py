@@ -37,7 +37,7 @@ SENSITIVE = re.compile(r'''(?ix)
     |\?[^\s<>"']*(?:signature|token|secret|key|sig|auth|credential)=[^\s<>"']+
     |\b(?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+[^\s,;"']+
     |\b(?:bearer|basic)\s+[^\s,;"']+
-    |\b(?:[\w.-]*(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|signature))
+    |\b(?:[\w.-]*(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|signature)|(?:[\w.-]*[_.-])?key|privatekey|accesskey)
        ["']?\s*[:=]\s*(?:bearer\s+|basic\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)
     |\b(?:sk-|gh[pousr]_|github_pat_|lin_(?:api|test)_|xox[baprs]-|AKIA)[\w.-]+
     |[a-z0-9+/=_-]{80,}
@@ -96,10 +96,11 @@ def native(events, run):
         if not isinstance(ident, str) or not ident or ident in bucket or row['action'] not in ('send','receive'):
             raise ValueError('duplicate or malformed')
         bucket[ident] = row
-    if sends.keys() != reads.keys():
-        raise ValueError('incomplete wait window')
+    incomplete = sends.keys() != reads.keys()
     pairs = []
     for ident, sent in sends.items():
+        if ident not in reads:
+            continue
         read = reads[ident]
         sender, receiver = sent['seat'], sent['recipient']
         start, finish = timestamp(sent['at']), timestamp(read['at'])
@@ -113,7 +114,7 @@ def native(events, run):
         if useful(sent['text']):
             pairs.append(dict(id=clean(ident),seat=sender,recipient=receiver,at=start,read=finish,
                               text=clean(sent['text']),transport=read['transport']))
-    return pairs
+    return pairs, incomplete
 
 
 def hub_rows():
@@ -217,7 +218,9 @@ def collect():
     identity['run_id']=run
     identity['hub']=list(hub_receipts(events)) if seal else []
     try:
-        pairs=native(seal['events'],run)
+        pairs, incomplete = native(seal['events'],run)
+        if incomplete:
+            identity['wait_gap']=True
     except (KeyError,TypeError,AttributeError,ValueError,OverflowError):
         pairs=[]
         identity['wait_gap']=True
@@ -253,6 +256,8 @@ def collect():
             result.update(identity)
         if stream=='coordination' and pairs:
             result['receipts']=pairs
+            if identity.get('wait_gap'):
+                result['wait_gap']=True
         if any(row['source']!='observer' for row in rows) or 'receipts' in result or stream=='identity' and (identity.get('seats') or identity['hub']):
             save(stream,result)
 

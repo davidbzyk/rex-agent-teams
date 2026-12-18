@@ -1,5 +1,6 @@
 """Offline contract checks for the exported task. No providers or operator install."""
 import hashlib
+import runpy
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +13,57 @@ ROOT = Path(__file__).resolve().parent
 
 
 class ReplayTests(unittest.TestCase):
+    def test_executable_snapshot(self):
+        contents = runpy.run_path(str(ROOT / "restore.py"))["contents"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = root / "launch"
+            runner.write_text("exit 0")
+            runner.chmod(0o755)
+            expected = contents(root)
+            runner.chmod(0o644)
+            self.assertNotEqual(expected, contents(root))
+
+    def test_example_override_targets_real_member(self):
+        keys = [line[2:].split("=")[0] for line in (ROOT / ".env.example").read_text().splitlines()
+                if line.startswith("# TEAM_SEAT_")]
+        settings = dict(zip(keys, ("https://api.example.test", "placeholder", "provider"), strict=True))
+        routes = runpy.run_path(str(ROOT / "run_team.py"))["seat_routes"](settings, shared=True)
+        self.assertEqual(list(routes), ["agent1"])
+
+    def test_sandbox_uses_supported_python(self):
+        image = (ROOT / "task/environment/Dockerfile").read_text().split("FROM python:")[1]
+        self.assertGreaterEqual(tuple(map(int, image.split("-")[0].split("."))), (3, 14))
+
+    def test_partial_wait_window(self):
+        collector = runpy.run_path(str(ROOT / "task/environment/collect.py"))
+        send = dict(channel="team", run_id="trial", authenticated=True, action="send",
+                    seat="orchestrator", recipient="agent1", accepted=True, text="hello", at=1)
+        read = dict(channel="team", run_id="trial", authenticated=True, action="receive",
+                    seat="agent1", source="orchestrator", result="ok", transport="wait", at=2)
+        rows = [dict(send, id="seen"), dict(read, message="seen")]
+        native = collector["native"]
+        complete, gap = native(rows, "trial")
+        self.assertFalse(gap)
+        self.assertEqual([item["id"] for item in complete], ["seen"])
+        for extra in (dict(send, id="new"), dict(read, message="unknown")):
+            self.assertEqual(native(rows + [extra], "trial"), (complete, True))
+        with tempfile.TemporaryDirectory() as tmp:
+            import json
+            root = Path(tmp)
+            output = root / "artifacts"
+            collect = collector["collect"]
+            collect.__globals__.update(ROOT=root, HUB=root / "hub", OUT=output)
+            (root / "run_id").write_text("trial")
+            seal = dict(sealed=True, run_id="trial", events=rows + [dict(send, id="new")])
+            (root / "seal.json").write_text(json.dumps(seal))
+            collect()
+            result = json.loads((output / "coordination.json").read_text())
+            self.assertTrue(result["wait_gap"])
+            self.assertEqual(result["receipts"], complete)
+        with self.assertRaises(ValueError):
+            native(rows + [dict(send, id="bad", authenticated=False)], "trial")
+
     def test_registered_smoke_and_shell_override(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -32,7 +84,6 @@ class ReplayTests(unittest.TestCase):
             registry = home / ".config/trace-to-skill/team-runtimes" / digest
             registry.parent.mkdir(parents=True)
             registry.write_text(str(service) + "\n")
-            import runpy
             contract = runpy.run_path(str(ROOT / "run_team.py"))["SERVICE_CONTRACT"]
             launcher = home / "run_team.py"
             launcher.write_text(launcher.read_text().replace(contract, digest))
@@ -51,6 +102,9 @@ class ReplayTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("collect", ROOT / "task/environment/collect.py")
         collector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(collector)
+        for field in ("private_key", "AWS_SECRET_ACCESS_KEY", "key", "privateKey"):
+            self.assertEqual(collector.clean(f"{field}=short-value"), "[redacted]")
+        self.assertEqual(collector.clean("monkey=animal"), "monkey=animal")
         with tempfile.TemporaryDirectory() as tmp:
             root = collector.ROOT = Path(tmp)
             collector.OUT = root / "artifacts"
@@ -109,7 +163,10 @@ esac
             gh.write_text('#!/bin/sh\necho ' + 'a' * 40 + '\n')
             git.chmod(0o700)
             gh.chmod(0o700)
-            run = subprocess.run(["sh"], input=code, text=True, cwd=root, check=True,
+            solver = root / "solve.sh"
+            solver.write_text(code)
+            solver.chmod(0o700)
+            run = subprocess.run([str(solver)], text=True, cwd=root, check=True,
                                  capture_output=True, env={"PATH": tmp + ":" + os.environ["PATH"]})
             for base in ("1", "2"):
                 for command in ("merge-base", "diff --stat", "merge-tree --write-tree"):

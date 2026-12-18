@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User and Organization Model replay preserves paired deliveries when a message is unread, masks additional key labels and checks snapshot launcher permissions. Its task image uses Python 3.14.
+
 - The User and Organization Model control now uses the registered runtime, checks the latest local forge base and restricts egress. Its judge recognizes existing PRs and evidenced pricing holds.
 
 - Published three redacted seat trajectories and a verifier-only replay of the User and Organization Model diagnostic trial.
