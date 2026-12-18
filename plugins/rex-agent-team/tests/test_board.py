@@ -2498,3 +2498,60 @@ def test_worktree_rm_preserves_other_work(run, cleanup_tree, reason, monkeypatch
         assert b(run, "done", "T1", "--seat", "user") == 0
     assert b(run, "worktree-rm", "T1", "--seat", owner) == 1
     assert (tree / "file").is_file()
+
+
+@pytest.mark.parametrize("command", [("bg",), ("ran", "--bg")])
+def test_worktree_rm_waits_for_detached_jobs_without_a_server(run, cleanup_tree, command, monkeypatch, tmp_path):
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    real = subprocess.Popen
+    stub = tmp_path / "send.py"
+    stub.write_text("")
+    jobs = []
+
+    def launch(argv, **kwargs):
+        # Hold the real detached shell on a pipe so removal races neither a sleep nor its startup.
+        argv[2] = argv[2].replace(str(SCRIPTS / "team.py"), str(stub))
+        kwargs["stdin"] = subprocess.PIPE
+        jobs.append(real(argv, **kwargs))
+        return jobs[-1]
+
+    with monkeypatch.context() as m:
+        m.setattr(board.subprocess, "Popen", launch)
+        assert b(run, "--seat", "agent1", *command, "T1", "--", "read line") == 0
+    job, = jobs
+    try:
+        assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+        assert cleanup_tree.is_dir() and job.poll() is None
+    finally:
+        job.communicate(b"done\n", timeout=10)
+    assert job.returncode == 0
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+
+
+@pytest.mark.parametrize("failure", ["views", "append"])
+def test_worktree_rm_can_finish_the_receipt_after_a_store_failure(run, cleanup_tree, monkeypatch, failure):
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+
+    def full(*args):
+        raise board.BoardError("disk full")
+
+    with monkeypatch.context() as m:
+        if failure == "views":
+            m.setattr(board, "views", full)
+        else:
+            m.setattr(board.store.FileStore, "append_events", full)
+        assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 2
+    assert not cleanup_tree.exists() and tickets(run)["T1"]["worktree"] == str(cleanup_tree)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["worktree"] is None
+
+
+def test_worktree_rm_never_releases_a_replacement_at_the_same_path(run, cleanup_tree):
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    git(Path.cwd(), "worktree", "remove", str(cleanup_tree))
+    git(Path.cwd(), "worktree", "add", "-q", str(cleanup_tree), "feature")
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+    assert cleanup_tree.is_dir()
