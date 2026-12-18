@@ -2555,3 +2555,19 @@ def test_worktree_rm_never_releases_a_replacement_at_the_same_path(run, cleanup_
     git(Path.cwd(), "worktree", "add", "-q", str(cleanup_tree), "feature")
     assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
     assert cleanup_tree.is_dir()
+
+
+def test_worktree_rm_allows_a_new_creator_after_a_recorded_removal(run, cleanup_tree):
+    tree = cleanup_tree
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert b(run, "reopen", "T1", "more work", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent4") == 0
+    git(Path.cwd(), "worktree", "add", "-q", str(tree), "feature")
+    assert b(run, "note", "T1", "new checkout", "--worktree", str(tree), "--seat", "agent4") == 0
+    assert b(run, "put", "T1", "--pr", "11", "--seat", "agent4") == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 0
+    assert not tree.exists()

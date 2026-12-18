@@ -1906,10 +1906,18 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         t = ticket(tickets, args.id)
         if seat != t["owner"] or not cleanup_due(t) or not ours(t["outcome"], store.store_for(run).run_id):
             raise Refused(f"{args.id}: only its owner can remove the registered tree after done and a merged outcome")
-        # A later owner can inherit a tree. Only its first registration identifies who may release it.
-        first = next(e for e in events if str(e["id"]) == t["id"] and e.get("worktree") == t["worktree"])
-        if first["by"] != seat or not ours(first, store.store_for(run).run_id):
-            raise Refused(f"{args.id}: keep the inherited worktree registered by {first['by']}")
+        # The first registration since removal owns this checkout. A handoff keeps it,
+        # while a new checkout on a reopened ticket can reuse the same path.
+        first = None
+        for e in reversed(events):
+            if str(e["id"]) != t["id"]:
+                continue
+            if e.get("worktree_gone"):
+                break
+            if e.get("worktree") == t["worktree"]:
+                first = e
+        if not first or first.get("by") != seat or not ours(first, store.store_for(run).run_id):
+            raise Refused(f"{args.id}: keep the inherited worktree; you did not register it in this run")
         path = Path(t["worktree"])
         trees = linked()
         row = trees.get(path)
