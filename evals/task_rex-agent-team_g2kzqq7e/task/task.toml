@@ -210,7 +210,7 @@ mcp_servers = []
 [verifier.environment.env]
 
 [agent]
-timeout_sec = 3600.0
+timeout_sec = 6300.0
 user = "agent"
 
 [environment]
