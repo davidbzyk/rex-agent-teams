@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Added an offline smoke check for the User and Organization Model hybrid eval, including the evidence collector and 50 weighted tests.
+
 - The PR queue marks a PR `stale` when nothing else is left on it but its base branch has since changed files it also changes (Markdown aside), so the orchestrator has it rebased and retested before merging instead of merging tests that ran on an older base.
 
 - The User and Organization Model grader retains complete observer windows, matches redesign decisions to the defect class and recognizes verified successful runs without a recovery incident.
